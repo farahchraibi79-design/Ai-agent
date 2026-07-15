@@ -1,0 +1,7 @@
+node_modules/
+data/data.json
+data/secret.key
+uploads/*
+!uploads/.gitkeep
+npm-debug.log
+.DS_Store

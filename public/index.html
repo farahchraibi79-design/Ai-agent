@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <title>VibeClip — Vidéos courtes</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎬</text></svg>" />
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- ===== Vue Flux ===== -->
+    <main id="view-feed" class="view active">
+      <header class="feed-tabs">
+        <button class="feed-tab" data-tab="following">Abonnements</button>
+        <button class="feed-tab active" data-tab="foryou">Pour toi</button>
+      </header>
+      <div id="feed-scroller" class="feed-scroller"></div>
+      <div id="feed-empty" class="feed-empty hidden">
+        <div class="empty-emoji">🎬</div>
+        <p id="feed-empty-text">Aucune vidéo pour le moment</p>
+      </div>
+    </main>
+
+    <!-- ===== Vue Découvrir ===== -->
+    <main id="view-discover" class="view">
+      <div class="page-scroll">
+        <div class="search-bar">
+          <span class="search-icon">🔍</span>
+          <input id="search-input" type="search" placeholder="Rechercher des créateurs, des hashtags…" autocomplete="off" />
+        </div>
+        <div id="discover-home">
+          <h2 class="section-title">Tendances</h2>
+          <div id="trending-tags" class="tag-cloud"></div>
+          <h2 class="section-title">Créateurs populaires</h2>
+          <div id="trending-creators" class="creator-list"></div>
+        </div>
+        <div id="search-results" class="hidden">
+          <h2 class="section-title">Créateurs</h2>
+          <div id="result-users" class="creator-list"></div>
+          <h2 class="section-title">Vidéos</h2>
+          <div id="result-posts" class="post-grid"></div>
+        </div>
+      </div>
+    </main>
+
+    <!-- ===== Vue Créer ===== -->
+    <main id="view-create" class="view">
+      <div class="page-scroll">
+        <h1 class="page-title">Créer une publication</h1>
+        <div class="create-type-toggle">
+          <button id="type-visual" class="type-btn active">🎨 Visuel animé</button>
+          <button id="type-video" class="type-btn">📹 Vidéo</button>
+        </div>
+
+        <div id="create-preview" class="create-preview">
+          <span id="preview-emoji" class="preview-emoji">✨</span>
+        </div>
+
+        <div id="visual-options" class="form-block">
+          <label class="form-label">Emoji</label>
+          <input id="input-emoji" class="form-input" value="✨" maxlength="12" />
+          <label class="form-label">Couleurs du fond</label>
+          <div id="gradient-choices" class="gradient-choices"></div>
+          <label class="form-label">Animation</label>
+          <div id="animation-choices" class="chip-row"></div>
+        </div>
+
+        <div id="video-options" class="form-block hidden">
+          <label class="form-label">Fichier vidéo (60 Mo max)</label>
+          <input id="input-video" type="file" accept="video/*" class="form-input" />
+          <p id="upload-status" class="form-hint"></p>
+        </div>
+
+        <div class="form-block">
+          <label class="form-label">Description</label>
+          <textarea id="input-caption" class="form-input" rows="3" maxlength="300"
+            placeholder="Décris ta vidéo… Ajoute des #hashtags !"></textarea>
+          <label class="form-label">Musique</label>
+          <input id="input-music" class="form-input" placeholder="Son original" maxlength="80" />
+        </div>
+
+        <button id="btn-publish" class="btn-primary">Publier 🚀</button>
+      </div>
+    </main>
+
+    <!-- ===== Vue Activité ===== -->
+    <main id="view-activity" class="view">
+      <div class="page-scroll">
+        <h1 class="page-title">Activité</h1>
+        <div id="activity-list" class="activity-list"></div>
+      </div>
+    </main>
+
+    <!-- ===== Vue Profil ===== -->
+    <main id="view-profile" class="view">
+      <div class="page-scroll">
+        <div id="profile-header"></div>
+        <div id="profile-posts" class="post-grid"></div>
+      </div>
+    </main>
+
+    <!-- ===== Navigation ===== -->
+    <nav id="bottom-nav">
+      <button class="nav-btn active" data-view="feed"><span class="nav-icon">🏠</span><span>Accueil</span></button>
+      <button class="nav-btn" data-view="discover"><span class="nav-icon">🧭</span><span>Découvrir</span></button>
+      <button class="nav-btn nav-create" data-view="create"><span class="create-plus">＋</span></button>
+      <button class="nav-btn" data-view="activity"><span class="nav-icon">💌</span><span>Activité</span></button>
+      <button class="nav-btn" data-view="profile"><span class="nav-icon">👤</span><span>Profil</span></button>
+    </nav>
+
+    <!-- ===== Panneau commentaires ===== -->
+    <div id="comments-sheet" class="sheet hidden">
+      <div class="sheet-backdrop"></div>
+      <div class="sheet-panel">
+        <div class="sheet-header">
+          <span id="comments-title">Commentaires</span>
+          <button class="sheet-close" id="comments-close">✕</button>
+        </div>
+        <div id="comments-list" class="comments-list"></div>
+        <form id="comment-form" class="comment-form">
+          <input id="comment-input" placeholder="Ajouter un commentaire…" maxlength="300" autocomplete="off" />
+          <button type="submit">➤</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- ===== Visionneuse de publication ===== -->
+    <div id="post-viewer" class="post-viewer hidden">
+      <button id="viewer-close" class="viewer-close">✕</button>
+      <div id="viewer-content"></div>
+    </div>
+
+    <!-- ===== Modale d'authentification ===== -->
+    <div id="auth-modal" class="modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-panel">
+        <h2 id="auth-title">Connexion à VibeClip</h2>
+        <p class="auth-sub">Comptes de démo : <code>lea.danse</code>, <code>chef.karim</code>… — mot de passe <code>demo1234</code></p>
+        <form id="auth-form">
+          <input id="auth-username" class="form-input" placeholder="Nom d’utilisateur" autocomplete="username" required />
+          <input id="auth-displayname" class="form-input hidden" placeholder="Nom affiché" maxlength="40" />
+          <input id="auth-password" class="form-input" type="password" placeholder="Mot de passe" autocomplete="current-password" required />
+          <p id="auth-error" class="form-error"></p>
+          <button type="submit" class="btn-primary" id="auth-submit">Se connecter</button>
+        </form>
+        <button id="auth-toggle" class="auth-toggle">Pas encore de compte ? S’inscrire</button>
+        <button id="auth-close" class="auth-toggle">Continuer sans compte</button>
+      </div>
+    </div>
+
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <script src="/js/app.js"></script>
+</body>
+</html>
