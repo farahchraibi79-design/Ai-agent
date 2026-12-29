@@ -1,0 +1,15 @@
+// Contact sheets of the skier under the game's own light: node tools/skier/studio.mjs out.png '{"poses":[{"flex":0.4}],"views":[[-1.2,1.3,-3.2,30]],"outfit":0,"time":"noon"}'
+// view = [right, up, forward, fov, target right, target up, target forward] ; pose = fields of the player state plus "bones": {name: [x,y,z] degrees}.
+import { createServer } from 'node:http'; import { readFile } from 'node:fs/promises'; import { createRequire } from 'node:module'; import { extname, join, dirname } from 'node:path'; import { fileURLToPath } from 'node:url';
+const HERE = dirname(fileURLToPath(import.meta.url)), WWW = join(HERE, '../../www'), TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.glb': 'model/gltf-binary' };
+const [out = 'studio.png', arg = '{}', timeout = 100] = process.argv.slice(2);
+// the uniforms exactly as game.js creates them
+const src = await readFile(join(WWW, 'src/game.js'), 'utf8'), uline = src.match(/const V = [\s\S]*?const u = \{[\s\S]*?\};/)?.[0], imports = [...src.matchAll(/^import .* from '\.\/(core|world)\/.*$/gm)].map((m) => m[0].replace("'./", "'/src/")).join('\n');
+const uniforms = `import * as THREE from 'three';\n${imports}\nexport const game = () => { ${uline} return u; };`;
+const server = createServer(async (q, r) => { const p = decodeURIComponent(q.url.split('?')[0]); try { const b = p === '/studio.html' ? await readFile(join(HERE, 'studio.html')) : p === '/studio-uniforms.js' ? uniforms : await readFile(join(WWW, p)); r.writeHead(200, { 'content-type': TYPES[extname(p)] ?? 'application/octet-stream' }); r.end(b); } catch { r.writeHead(404); r.end(); } });
+await new Promise((ok) => server.listen(0, ok)); const url = `http://127.0.0.1:${server.address().port}/studio.html`;
+let pw; try { pw = createRequire(import.meta.url)('playwright'); } catch { pw = createRequire('/opt/node22/lib/node_modules/')('playwright'); }
+const browser = await pw.chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] }), page = await browser.newPage(); let bad = 0; const t0 = Date.now();
+page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !m.text().includes('GPU stall')) { console.log(m.type(), m.text().slice(0, 1800)); bad += m.type() === 'error'; } }); page.on('pageerror', (e) => { bad++; console.log('PAGEERROR', e.stack?.slice(0, 1200)); });
+try { await page.goto(`${url}#${encodeURIComponent(arg)}`, { timeout: timeout * 1000 }); await page.waitForFunction(() => window.__READY === true, null, { timeout: timeout * 1000, polling: 200 }); const box = await page.locator('#sheet').boundingBox(); await page.setViewportSize({ width: Math.ceil(box.width), height: Math.ceil(box.height) }); await page.locator('#sheet').screenshot({ path: out }); console.log(`ok ${out} ${((Date.now() - t0) / 1000).toFixed(1)}s`, JSON.stringify(await page.evaluate(() => window.__INFO))); } catch (e) { bad++; console.log('FAILED', e.message.slice(0, 300)); }
+await browser.close(); server.close(); process.exit(bad ? 1 : 0);

@@ -16,7 +16,7 @@ export async function loadMap(id, onProgress = () => {}) {
   worker.onmessage = ({ data }) => { const j = jobs.get(data.id); jobs.delete(data.id); data.error ? j.no(new Error(data.error)) : j.ok(data); };
   worker.onerror = (e) => { for (const j of jobs.values()) j.no(new Error(e.message || 'map worker failed')); };
   const run = (job) => new Promise((ok, no) => { jobs.set(++n, { ok, no }); worker.postMessage({ ...job, id: n }); });
-  const grid = (g, kind) => run({ kind, url: dir + g.file, w: g.w, h: g.h, min: g.min, q: g.q, x0: g.x0, z0: g.z0, res: g.res, masks: g.masks && dir + g.masks }).then(tick);
+  const grid = (g, kind) => run({ kind, url: dir + g.file, w: g.w, h: g.h, min: g.min, q: g.q, x0: g.x0, z0: g.z0, res: g.res, masks: g.masks && dir + g.masks, pistes: g.masks && json.pistes }).then(tick);
   try {
     const [near, far, outer, trees] = await Promise.all([grid(json.near, 'near'), grid(json.far, 'far'), grid(json.outer, 'outer'),
       fetch(dir + json.trees.file).then((r) => r.arrayBuffer()).then(tick)]);

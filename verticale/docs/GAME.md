@@ -62,4 +62,17 @@ Dynamic-Island aware, works from 320 px wide to iPad. All text in natural French
   `reward` = `{ xp, xpParts:[{label, xp}], level, levelUp, progress 0..1, unlocked:[{type:'map'|'skis'|'outfit'|'mode', id, name}], newRecord, medal, medalUp, challengesDone:[{text, xp}] }`.
 * `career.js` exports a ready `career` singleton: `career.profile`, `career.level`, `career.progress` (0..1 to the next level), `career.isUnlocked(type, id)`, `career.unlockText(item)` (« Niveau 4 »), `career.record(mapId, courseId)`, `career.medal(mapId, courseId)`,
   `career.medalCount()`, `career.challenges` (3 active: `{id, text, progress, goal, done, xp}`), `career.reset()`.
+* Free skiing is marked per kilometre (`freeMedals(metres)`); a piste that joins another one carries on without a break; the record belongs to the piste where the descent began.
+* `game.replay` also has `progress` 0..1 and a writable `paused`; `game.setReplaySpeed(v)`. `game.drive({skill})` hands the current run to the autopilot. `game.transition(fn)` dips to black around fn. `game.setQuality(name)`.
+* The frame-time governor (`modes/governor.js`) only scales the 3D picture (`post.setSize`), never the canvas, and only when the quality setting is `auto`.
 * `catalog.js` exports `MODES`, `MOUNTAINS`, `DISCIPLINES`, `SKI_SETS`, `RIVALS`, `MEDALS`, `TIMES`, `WEATHERS`, all plain data with French names.
+
+## Interface: notes for the other owners (owner: ui)
+* `ui/ui.js` boots, owns the screens (`ui/screens/*`, factories `(ui, params) -> {root, enter, leave, update, back, key}`), and runs the flows: `ui.play(patch)` selects, loads if needed and starts;
+  `ui.pause()`, `ui.resume()`, `ui.restart()`, `ui.quit()`, `ui.go(name)`, `ui.back()`, `ui.toast(text)`. `ui.update(dt)` comes after the simulation and before the picture, so a screen may place the camera
+  (`ui/stage.js`: garage and photo orbit; `ui/panorama.js`: home belvedere, alternating with the TV cameras).
+* Controls: `core/input.js` merges keyboard, gamepad, touch (`ui/touch.js`) and tilt. In the air the same thumbs do tricks: `input.airborne` is set by the UI every frame. `flip` + = nose up = pull back.
+  Grab names sent: `safety mute japan nose tail`. `input.source` = last device used (`touch|keyboard|gamepad`), it drives hints and the visible focus.
+* Baked menu data, from the maps only: `node tools/ui/bake.mjs` (relief pictures, elevation profiles, home viewpoint; run it after any change of `assets/maps`, `tests/ui.test.mjs` fails when it is stale),
+  then `node tools/ui/stills.mjs` (splash and mountain pictures, taken in the game; run it when the look changes). Splash and first home shot are the same viewpoint.
+* Capture any screen: `node tools/shot.mjs out.png "ui=1&screen=course&attract=1"` (`home mountain course garage career settings credits`).

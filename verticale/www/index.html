@@ -3,15 +3,61 @@
 <head>
 <meta charset="utf-8">
 <title>Verticale</title>
+<meta name="description" content="Ski alpin en 3D sur de vraies montagnes : slalom, géant, descente, freestyle et poudreuse.">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Verticale">
 <meta name="theme-color" content="#0d1b2a">
+<meta name="color-scheme" content="dark">
+<style>
+/* First paint: navy, wordmark, progress. Nothing here waits for a file. */
+html,body{margin:0;height:100%;overflow:hidden;background:#0d1b2a;color:#f4f8fb}
+#view{position:fixed;inset:0;width:100%;height:100%;display:block}
+#boot{position:fixed;inset:0;z-index:50;background:#0d1b2a;transition:opacity .6s ease;font:500 15px/1.35 Archivo,-apple-system,BlinkMacSystemFont,sans-serif}
+#boot.out{opacity:0;pointer-events:none}
+#boot img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .7s ease}
+#boot img.in{opacity:1}
+#boot .shade{position:absolute;inset:0;background:linear-gradient(rgba(13,27,42,.5),rgba(13,27,42,0) 30%,rgba(13,27,42,0) 52%,rgba(13,27,42,.86))}
+#boot .wm{position:absolute;left:50%;top:max(24%,calc(env(safe-area-inset-top) + 40px));width:min(62vw,340px);transform:translateX(-50%)}
+#boot .foot{position:absolute;left:0;right:0;bottom:max(34px,calc(env(safe-area-inset-bottom) + 26px));margin:auto;width:min(calc(100vw - 48px),420px)}
+#boot .prog{height:3px;background:rgba(244,248,251,.28);overflow:hidden;border-radius:2px}
+#boot .prog i{display:block;height:100%;background:#f4f8fb;transform-origin:0 50%;transform:scaleX(.03);transition:transform .35s ease-out}
+#boot p{margin:0 0 10px;min-height:20px}
+#boot button{display:none;margin-top:14px;height:48px;padding:0 20px;border:0;border-radius:6px;background:#e4002b;color:#fff;font:700 16px/1 Archivo,-apple-system,sans-serif}
+#boot.fail button{display:inline-block}#boot.fail .prog{display:none}
+</style>
+<link rel="preload" href="assets/ui/fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/ui.css">
+<link rel="icon" href="assets/ui/mark.svg" type="image/svg+xml">
 <script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/"}}</script>
+<link rel="modulepreload" href="vendor/three/three.core.js">
+<link rel="modulepreload" href="vendor/three/three.module.js">
 </head>
 <body>
-<canvas id="view"></canvas>
+<canvas id="view" aria-hidden="true"></canvas>
 <div id="ui"></div>
+<div id="boot" role="status">
+<img alt="" id="boot-still"><div class="shade"></div>
+<svg class="wm" viewBox="-6 -760 5270 776" role="img" aria-label="Verticale"><path fill="#f4f8fb" d="M0-700H205L432-172 660-700H865L545 0H320Z"/><path fill="#e4002b" d="M262-700H603L494-448H370Z"/><path fill="#f4f8fb" transform="translate(838 0)" d="M381 12Q276 12 200 -17Q123 -46 82 -108Q41 -169 41 -264Q41 -356 82 -418Q123 -479 197 -510Q272 -540 372 -540Q477 -540 550 -510Q624 -481 663 -420Q702 -360 702 -268V-228H233Q235 -187 252 -160Q269 -133 302 -120Q335 -107 382 -107Q409 -107 432 -112Q456 -118 473 -129Q490 -139 500 -154Q510 -168 511 -186H701Q701 -139 677 -103Q654 -66 611 -40Q568 -15 509 -1Q451 12 381 12ZM234 -325H505Q505 -348 496 -365Q487 -383 470 -395Q453 -407 430 -414Q407 -421 380 -421Q335 -421 305 -409Q274 -397 256 -375Q238 -354 234 -325Z M791 0V-528H943L957 -441H964Q979 -473 1002 -495Q1025 -517 1054 -528Q1084 -540 1118 -540Q1138 -540 1155 -537Q1172 -534 1186 -528V-380H1106Q1072 -380 1048 -369Q1024 -359 1008 -341Q993 -322 985 -298Q978 -274 978 -244V0Z M1494 12Q1431 12 1387 -3Q1343 -18 1321 -53Q1298 -88 1298 -149V-401H1205V-528H1305L1343 -685H1486V-528H1621V-401H1486V-188Q1486 -152 1500 -133Q1515 -115 1559 -115H1621V-6Q1607 -1 1583 3Q1560 7 1535 10Q1511 12 1494 12Z M1707 -598V-725H1894V-598ZM1707 0V-528H1894V0Z M2317 12Q2217 12 2142 -18Q2067 -49 2027 -110Q1986 -171 1986 -264Q1986 -357 2027 -418Q2067 -480 2142 -509Q2217 -539 2317 -539Q2383 -539 2442 -526Q2500 -512 2543 -485Q2587 -457 2612 -415Q2636 -373 2636 -318H2448Q2448 -348 2431 -369Q2415 -390 2385 -401Q2356 -413 2316 -413Q2269 -413 2238 -396Q2208 -379 2192 -348Q2177 -318 2177 -277V-251Q2177 -210 2193 -179Q2209 -149 2241 -132Q2274 -115 2324 -115Q2363 -115 2393 -127Q2422 -139 2439 -161Q2456 -183 2456 -211H2636Q2636 -154 2612 -112Q2587 -69 2544 -42Q2500 -15 2442 -1Q2383 12 2317 12Z M2918 12Q2873 12 2833 5Q2793 -2 2764 -19Q2734 -36 2717 -66Q2700 -96 2700 -142Q2700 -204 2731 -240Q2763 -277 2821 -294Q2878 -312 2958 -318Q3038 -323 3135 -323V-344Q3135 -371 3122 -388Q3108 -405 3083 -413Q3057 -421 3019 -421Q2990 -421 2964 -416Q2938 -411 2922 -401Q2906 -390 2906 -372V-365H2717Q2716 -369 2716 -372Q2716 -376 2716 -380Q2716 -428 2752 -464Q2787 -500 2856 -520Q2925 -540 3026 -540Q3119 -540 3185 -522Q3251 -505 3287 -467Q3322 -429 3322 -365V-153Q3322 -136 3330 -125Q3338 -115 3355 -115H3403V-7Q3389 -1 3359 6Q3330 12 3294 12Q3248 12 3219 3Q3190 -7 3174 -24Q3159 -40 3151 -61H3144Q3118 -39 3084 -22Q3050 -5 3009 3Q2968 12 2918 12ZM2976 -106Q2998 -106 3025 -111Q3052 -116 3077 -127Q3102 -138 3118 -155Q3135 -172 3135 -197V-229Q3049 -229 2994 -221Q2939 -213 2912 -196Q2885 -180 2885 -155Q2885 -135 2898 -124Q2911 -114 2932 -110Q2953 -106 2976 -106Z M3454 0V-725H3641V0Z M4072 12Q3967 12 3891 -17Q3814 -46 3773 -108Q3732 -169 3732 -264Q3732 -356 3773 -418Q3814 -479 3888 -510Q3963 -540 4063 -540Q4168 -540 4241 -510Q4315 -481 4354 -420Q4393 -360 4393 -268V-228H3924Q3926 -187 3943 -160Q3960 -133 3993 -120Q4026 -107 4073 -107Q4100 -107 4123 -112Q4147 -118 4164 -129Q4181 -139 4191 -154Q4201 -168 4202 -186H4392Q4392 -139 4368 -103Q4345 -66 4302 -40Q4259 -15 4200 -1Q4142 12 4072 12ZM3925 -325H4196Q4196 -348 4187 -365Q4178 -383 4161 -395Q4144 -407 4121 -414Q4098 -421 4071 -421Q4026 -421 3996 -409Q3965 -397 3947 -375Q3929 -354 3925 -325Z"/></svg>
+<div class="foot"><p id="boot-text">Préparation de la piste</p><div class="prog"><i id="boot-bar"></i></div><button type="button" id="boot-retry" onclick="location.reload()">Réessayer</button></div>
+</div>
+<script>
+// Splash logic that must run before any module: choose the still, and never leave a dead screen behind.
+(function () {
+  var boot = document.getElementById('boot'); if (/[?&]shot\b/.test(location.search)) { boot.remove(); return; }
+  var map = 'chamonix'; try { map = (JSON.parse(localStorage.getItem('verticale.last')) || {}).map || map; } catch (e) {}
+  var img = document.getElementById('boot-still'); img.onload = function () { img.classList.add('in'); }; img.onerror = function () { img.remove(); };
+  img.src = 'assets/ui/still-' + map + (innerWidth > innerHeight ? '-l' : '-p') + '.webp';
+  function fail(e) { if (!document.getElementById('boot') || boot.classList.contains('out')) return; boot.classList.add('fail');
+    var gl = false; try { gl = !!document.createElement('canvas').getContext('webgl2'); } catch (x) {}
+    document.getElementById('boot-text').textContent = gl ? 'Le chargement a échoué. Vérifier la connexion, puis réessayer.' : 'Cet appareil ne permet pas la 3D (WebGL 2).'; }
+  addEventListener('error', function (e) { if (e.message || (e.target && e.target.tagName === 'SCRIPT')) fail(e); }, true); addEventListener('unhandledrejection', fail);
+  window.__bootFail = fail;
+})();
+</script>
 <script type="module" src="./src/main.js"></script>
 </body>
 </html>

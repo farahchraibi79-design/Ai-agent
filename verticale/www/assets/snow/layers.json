@@ -1,0 +1,37 @@
+{
+ "chop": {
+  "height": 0.04705,
+  "slope": 0.7259,
+  "tile": 6.0
+ },
+ "cliff": {
+  "height": 40.01727,
+  "slope": 9.3937,
+  "tile": 260.0
+ },
+ "forest": {
+  "height": 21.25807,
+  "slope": 8.6309,
+  "tile": 190.0
+ },
+ "grain": {
+  "height": 0.01766,
+  "slope": 0.7021,
+  "tile": 1.6
+ },
+ "rock": {
+  "height": 0.73454,
+  "slope": 5.4554,
+  "tile": 7.0
+ },
+ "scrape": {
+  "height": 0.03233,
+  "slope": 1.1606,
+  "tile": 4.5
+ },
+ "wind": {
+  "height": 0.16262,
+  "slope": 0.5816,
+  "tile": 9.0
+ }
+}

@@ -1,0 +1,45 @@
+/**
+ * Visibility of the key light, compiled into every patched material: three cascades (two in one atlas) times the long-range
+ * terrainSun(), or times the floodlight map at night.
+ *   float keyShadow( vec3 rel, vec3 n )      cascades only. rel = vAerial (camera -> point), n = world normal of the geometry
+ *   float keyVisibility( vec3 rel, vec3 n )  what directionalLights[0] is multiplied by
+ */
+export const SHADOW_PARS = /* glsl */`
+uniform highp sampler2DShadow uShadowNear, uShadowFar;
+uniform mat4 uShadowView; uniform vec4 uShadowBox[ 3 ], uShadowTexel, uShadowSize; uniform float uTerrainSun;
+#ifdef KEY_FLOOD
+uniform sampler2D uFloodMap; uniform vec4 uFloodBox;
+#endif
+float shadowTent( highp sampler2DShadow map, vec2 uv, vec2 size, float z ) { // 3x3 tent in four bilinear comparisons, no noise
+  z = min( z, 1.0 ); // float depth buffers do not clamp the reference
+  vec2 p = uv * size, b = floor( p + 0.5 ), s = p + 0.5 - b; b = ( b - 0.5 ) / size;
+  vec2 w0 = 3.0 - 2.0 * s, w1 = 1.0 + 2.0 * s, o0 = ( ( 2.0 - s ) / w0 - 1.0 ) / size, o1 = ( s / w1 + 1.0 ) / size;
+  return ( w0.x * w0.y * texture( map, vec3( b + o0, z ) ) + w1.x * w0.y * texture( map, vec3( b + vec2( o1.x, o0.y ), z ) )
+    + w0.x * w1.y * texture( map, vec3( b + vec2( o0.x, o1.y ), z ) ) + w1.x * w1.y * texture( map, vec3( b + o1, z ) ) ) * 0.0625;
+}
+float keyShadow( vec3 rel, vec3 n ) {
+  vec3 p = ( uShadowView * vec4( rel, 1.0 ) ).xyz, q = mat3( uShadowView ) * n, a; vec2 c; float e, f, w = 1.0, s = 0.0, g = 0.0;
+  #if ! defined( attribute ) && ! defined( VERTEX_STAGE ) // three defines "attribute" in vertex shaders only
+  g = max( length( dFdx( p.xy ) ), length( dFdy( p.xy ) ) ); // metres per pixel: coarser cascades take over like mip levels
+  #endif
+  a = p + q * uShadowTexel.x * 1.6; c = ( a.xy - uShadowBox[ 0 ].xy ) * uShadowBox[ 0 ].z; e = max( abs( c.x ), abs( c.y ) );
+  if ( e < 0.49 ) { f = ( 1.0 - smoothstep( 0.43, 0.49, e ) ) * ( 1.0 - smoothstep( 2.0, 4.5, g / uShadowTexel.x ) ); s += f * shadowTent( uShadowNear, vec2( 0.25 + c.x * 0.5, 0.5 + c.y ), uShadowSize.xy, ( uShadowBox[ 0 ].w - a.z - uShadowTexel.x * 0.6 ) * uShadowTexel.w ); w -= f; }
+  if ( w > 0.0 ) {
+    a = p + q * uShadowTexel.y * 1.6; c = ( a.xy - uShadowBox[ 1 ].xy ) * uShadowBox[ 1 ].z; e = max( abs( c.x ), abs( c.y ) );
+    if ( e < 0.49 ) { f = ( 1.0 - smoothstep( 0.43, 0.49, e ) ) * ( 1.0 - smoothstep( 2.0, 4.5, g / uShadowTexel.y ) ) * w; s += f * shadowTent( uShadowNear, vec2( 0.75 + c.x * 0.5, 0.5 + c.y ), uShadowSize.xy, ( uShadowBox[ 1 ].w - a.z - uShadowTexel.y * 0.6 ) * uShadowTexel.w ); w -= f; }
+    if ( w > 0.0 ) {
+      a = p + q * uShadowTexel.z * 1.6; c = ( a.xy - uShadowBox[ 2 ].xy ) * uShadowBox[ 2 ].z; e = max( abs( c.x ), abs( c.y ) );
+      if ( e < 0.49 ) { f = ( 1.0 - smoothstep( 0.4, 0.49, e ) ) * w; s += f * shadowTent( uShadowFar, 0.5 + c, uShadowSize.zw, ( uShadowBox[ 2 ].w - a.z - uShadowTexel.z * 0.6 ) * uShadowTexel.w ); w -= f; }
+    }
+  }
+  return s + w;
+}
+float keyVisibility( vec3 rel, vec3 n ) {
+  vec2 xz = cameraPosition.xz + rel.xz;
+  #ifdef KEY_FLOOD
+  vec2 u = ( xz - uFloodBox.xy ) * uFloodBox.zw; float t = texture2D( uFloodMap, u ).r;
+  #else
+  float t = uTerrainSun > 0.0 ? mix( 1.0, terrainSun( xz ), uTerrainSun ) : 1.0;
+  #endif
+  return t > 0.004 ? t * keyShadow( rel, n ) : 0.0;
+}`;

@@ -1,0 +1,91 @@
+/** The sky itself: sky-view tables, photographic cloud layer, sun or moon disc. Drawn after the opaque world, only where nothing else is. */
+import * as THREE from 'three';
+import { AERIAL_PARS } from '../atmosphere.glsl.js';
+
+const FRAG = /* glsl */`
+varying vec3 vDir;
+uniform sampler2D tBase, tMie; uniform float uDiscCos, uDisc, uGlare, uCloud, uEnv; uniform vec3 uBody, uBodyColor, uBounce, uCloudSun;
+#ifdef CLOUDS
+uniform sampler2D tCloud; uniform vec2 uCloudWarp; uniform vec4 uCloudMap; // rotation offset, elevation scale, elevation power
+#endif
+#ifdef MOON
+uniform sampler2D tMilky; uniform mat3 uEquator; uniform float uMilky;
+#endif
+${AERIAL_PARS}
+float shn( vec2 p ) { return fract( sin( dot( p, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 ); }
+float vnoise( vec2 p ) { vec2 i = floor( p ), f = p - i; f = f * f * ( 3.0 - 2.0 * f ); return mix( mix( shn( i ), shn( i + vec2( 1., 0. ) ), f.x ), mix( shn( i + vec2( 0., 1. ) ), shn( i + 1.0 ), f.x ), f.y ); }
+void main() {
+  vec3 v = normalize( vDir ); float c = dot( v, uBody ), el = asin( clamp( v.y, -1.0, 1.0 ) ) * 0.6366198;
+  vec2 h = normalize( v.xz + 1e-6 ), s = normalize( uBody.xz + 1e-6 ); float az = acos( clamp( dot( h, s ), -1.0, 1.0 ) ) * 0.3183099;
+  vec2 uv = vec2( sqrt( az ), 0.5 + 0.5 * sqrt( max( el, 0.003 ) ) ); // below the horizon: the last haze
+  vec3 sky = texture2D( tBase, uv ).rgb, mie = texture2D( tMie, uv ).rgb; float glare = airGlare( c );
+  vec3 col = sky + mie * mix( miePhase( uAirMie.w, c ), glare, uGlare );
+  float sun = uDisc * smoothstep( uDiscCos, mix( uDiscCos, 1.0, 0.18 ), c );
+  #ifdef MOON
+  { vec3 t = normalize( cross( vec3( 0., 1., 0. ), uBody ) ), b = cross( uBody, t ); vec2 p = vec2( dot( v, t ), dot( v, b ) ) / sqrt( 1.0 - uDiscCos * uDiscCos ); float m = vnoise( p * 2.1 + 3.0 ) * 0.6 + vnoise( p * 5.0 + 9.0 ) * 0.4; sun *= 0.55 + 0.6 * smoothstep( 0.25, 0.65, m );
+    vec3 q = v * uEquator; vec2 e = vec2( atan( q.y, q.x ) * 0.15915494, asin( clamp( q.z, -1.0, 1.0 ) ) * 0.31830989 + 0.5 ); float g = texture2D( tMilky, e ).g; g *= 0.55 + 0.9 * vnoise( q.xy * 9.0 + q.z * 7.0 ) * vnoise( q.yz * 23.0 + 5.0 );
+    col += vec3( 0.62, 0.72, 1.0 ) * g * uMilky * exp( - 0.2 / max( v.y + 0.03, 0.02 ) ); }
+  #endif
+  float T = 1.0;
+  #ifdef CLOUDS
+  if ( v.y > 0.0 ) {
+    vec4 k = cloudAt( v, el ) * uCloud; T = 1.0 - k.a; float air = exp( - uCloudMap.w / ( v.y + 0.03 ) ); // distant clouds sink into the haze
+    col = col * ( 1.0 - k.a * air ) + k.rgb * air * ( 1.0 + 1.1 * pow( max( c, 0.0 ), 24.0 ) ); // thin cloud glows around the sun
+  }
+  #endif
+  col += uBodyColor * sun * T * T;
+  if ( uEnv > 0.5 ) { // image-based light: snow slopes around instead of the void, no disc (the directional light has it)
+    col = col - uBodyColor * sun * T * T; col = mix( uBounce, col, smoothstep( - 0.02, 0.16, v.y ) );
+  }
+  if ( uVeil.x > 0.0 ) {
+    float a = 1.0; vec3 f = veil( v, 4000.0 ).rgb;
+    #ifndef MOON
+    float thin = uVeil.y > 0.5 ? exp( - 1.35 * veilBank( cameraPosition + v * 140.0 ) * veilBank( cameraPosition + v * 40.0 ) / max( v.y + 0.12, 0.12 ) ) : 0.0; a = 1.0 - thin * smoothstep( 0.05, 0.4, v.y );
+    f += uVeilSun * ( smoothstep( uDiscCos - 1.2e-5, 1.0, c ) * 34.0 * ( 1.0 - uEnv ) ) * uGlare * exp( - 1.6 * veilBank( cameraPosition + v * 90.0 ) );
+    #endif
+    if ( uEnv > 0.5 ) f = mix( uBounce, f, smoothstep( - 0.05, 0.1, v.y ) );
+    col = mix( col, f, a );
+  }
+  gl_FragColor = vec4( min( col, vec3( 200.0 ) ), 1.0 );
+}`;
+
+const CLOUD_FN = /* glsl */`
+vec4 cloudAt( vec3 v, float el ) { // tCloud: upper half premultiplied colour (square-root encoded), lower half opacity
+  float a = atan( v.x, - v.z ) * 0.15915494 + uCloudMap.x, y = clamp( pow( el * uCloudMap.y, uCloudMap.z ), 0.0, 1.0 );
+  vec2 w = v.xz / ( v.y + 0.25 ); vec2 d = vec2( vnoise( w * 90.0 ) + 0.5 * vnoise( w * 210.0 ), vnoise( w * 90.0 + 31.0 ) + 0.5 * vnoise( w * 210.0 + 17.0 ) ) - 0.75; // sub-texel fibres
+  vec2 uv = vec2( a, y ) + d * uCloudWarp; uv.y = clamp( uv.y, 0.003, 0.997 );
+  vec3 c = texture2D( tCloud, vec2( uv.x, 0.5 + uv.y * 0.5 ) ).rgb; float o = texture2D( tCloud, vec2( uv.x, uv.y * 0.5 ) ).g;
+  return vec4( c * c * uCloudSun, o );
+}`;
+
+/** Real cloud layer cut out of a CC0 sky photograph (tools/sky/bake_clouds.py). Resolves to null when the file is missing. */
+export async function loadClouds(name) {
+  try {
+    const t = await new THREE.TextureLoader().loadAsync(new URL(`../../../assets/sky/${name}.webp`, import.meta.url).href);
+    t.colorSpace = THREE.NoColorSpace; t.generateMipmaps = false; t.minFilter = t.magFilter = THREE.LinearFilter; t.wrapS = THREE.RepeatWrapping; return t;
+  } catch { console.warn(`sky ${name} missing`); return null; }
+}
+
+export function half(array, w, h, filter = THREE.LinearFilter) {
+  const d = new Uint16Array(array.length); for (let i = 0; i < d.length; i++) d[i] = THREE.DataUtils.toHalfFloat(Math.min(60000, array[i]));
+  const t = new THREE.DataTexture(d, w, h, THREE.RGBAFormat, THREE.HalfFloatType); t.minFilter = t.magFilter = filter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true; return t;
+}
+
+export class Dome {
+  constructor(u, view, { moon, clouds, radius }) {
+    this.tex = [half(view.base, view.W, view.H), half(view.mie, view.W, view.H)];
+    this.uniforms = { ...u, tBase: { value: this.tex[0] }, tMie: { value: this.tex[1] }, uDiscCos: { value: Math.cos(radius) }, uDisc: { value: 1 }, uGlare: { value: 1 }, uCloud: { value: 1 }, uEnv: { value: 0 },
+      uBody: { value: new THREE.Vector3() }, uBodyColor: { value: new THREE.Vector3() }, uBounce: { value: new THREE.Vector3() }, uCloudSun: { value: new THREE.Vector3(1, 1, 1) },
+      tCloud: { value: clouds }, uCloudMap: { value: new THREE.Vector4(0, 1, 0.8, 0.04) }, uCloudWarp: { value: new THREE.Vector2(0.0007, 0.0016) }, tMilky: { value: null }, uEquator: { value: new THREE.Matrix3() }, uMilky: { value: 0 } };
+    const make = (extra) => new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, uniforms: { ...this.uniforms, ...extra }, defines: { ...(moon ? { MOON: 1 } : {}), ...(clouds ? { CLOUDS: 1 } : {}) },
+      vertexShader: 'varying vec3 vDir; void main(){ vDir = position; vec4 p = projectionMatrix * vec4( mat3( viewMatrix ) * position, 1.0 ); gl_Position = p.xyww; }', fragmentShader: clouds ? FRAG.replace('void main()', `${CLOUD_FN}\nvoid main()`) : FRAG });
+    this.geometry = new THREE.SphereGeometry(1, 48, 24); this.material = make({}); this.envMaterial = make({ uEnv: { value: 1 } });
+    this.mesh = new THREE.Mesh(this.geometry, this.material); this.mesh.renderOrder = 1000; this.mesh.frustumCulled = false;
+  }
+  /** Prefiltered environment map of the sky above snow. */
+  environment(renderer) {
+    const s = new THREE.Scene(), m = new THREE.Mesh(this.geometry, this.envMaterial), gen = new THREE.PMREMGenerator(renderer); m.frustumCulled = false; s.add(m);
+    const rt = gen.fromScene(s, 0, 0.1, 10); gen.dispose(); return rt;
+  }
+  dispose() { this.tex.forEach((t) => t.dispose()); this.uniforms.tCloud.value?.dispose(); this.uniforms.tMilky.value?.dispose(); this.geometry.dispose(); this.material.dispose(); this.envMaterial.dispose(); }
+}

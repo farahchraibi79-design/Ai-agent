@@ -1,0 +1,44 @@
+// Visits every screen of the interface on emulated devices, saves a picture of each and reports layout faults and console errors.
+//   node tools/ui/check.mjs [outDir=/tmp/verticale-ui] [p,l,s,sl,ip,il]     (iPhone portrait/landscape, small iPhone, iPad)     SAFE=1 adds the Dynamic Island insets
+// The real game code runs (rules, physics, input, menus) with the 3D world stubbed, so it takes seconds and works without a GPU.
+import http from 'node:http';
+import { createRequire } from 'node:module';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { extname, join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const require = createRequire(import.meta.url); let pw; try { pw = require('playwright'); } catch { pw = createRequire('/opt/node22/lib/node_modules/')('playwright'); }
+
+const [out = '/tmp/verticale-ui', which = 'p,l,s,sl,ip,il'] = process.argv.slice(2), ROOT = fileURLToPath(new URL('../../www/', import.meta.url)), SIZE = { p: [390, 844], l: [844, 390], s: [320, 568], sl: [667, 375], ip: [820, 1180], il: [1180, 820] };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
+const stub = (name, extra = '') => `export class ${name} { constructor(ctx) { this.ctx = ctx; } async init() {} update() {} dispose() {} setVisible() {} ${extra} }`;
+const STUBS = { '/src/world/sky.js': stub('Sky'), '/src/world/terrain.js': stub('Terrain'), '/src/world/tracks.js': stub('Tracks'), '/src/world/vegetation.js': stub('Vegetation'), '/src/world/rocks.js': stub('Rocks'), '/src/world/props.js': stub('Props', 'setCourse() {} hitGate() {}'), '/src/fx/particles.js': stub('Particles'), '/src/core/post.js': stub('Post', 'setSize() {} render() {}'), '/src/player/skier.js': stub('Skier', 'setOutfit() {} setSkis() {}') };
+const server = http.createServer((q, r) => {
+  const p = normalize(decodeURIComponent(new URL(q.url, 'http://x').pathname)); try { let b = STUBS[p] ?? readFileSync(join(ROOT, p === '/' ? 'index.html' : p)); if (p === '/') b = String(b).replace('<div id="ui">', '<img src="/assets/ui/still-chamonix-p.webp" alt="" style="position:fixed;inset:0;width:100%;height:100%;object-fit:cover"><div id="ui">'); r.writeHead(200, { 'content-type': TYPES[p === '/' ? '.html' : extname(p)] ?? 'application/octet-stream', 'cache-control': 'no-store' }).end(b); } catch { r.writeHead(404).end(); }
+}); await new Promise((ok) => server.listen(0, ok)); const url = `http://localhost:${server.address().port}/`;
+
+/** Runs in the page: clipped or tiny text, small targets, things outside the screen or on top of each other. */
+function audit() {
+  const bad = [], W = innerWidth, H = innerHeight, box = (n) => n.getBoundingClientRect(), vis = (n) => { const r = box(n), c = getComputedStyle(n); return r.width > 2 && r.height > 2 && c.visibility !== 'hidden' && c.display !== 'none' && !n.closest('[inert],.sr,.seg.iconly span'); }, root = document.querySelector('.screen:not([inert])') ?? document.querySelector('.hud'), id = (n) => `${n.tagName.toLowerCase()}.${[...n.classList].join('.')} "${(n.textContent || n.getAttribute('aria-label') || '').trim().slice(0, 26)}"`, SCROLL = '.strip,.list,.modes,.pager,.wrap,.board,.body,.side';
+  for (const n of root.querySelectorAll('*')) {
+    if ((n.closest('svg') && n.tagName !== 'svg') || !vis(n)) continue; const r = box(n);
+    if ([...n.childNodes].some((c) => c.nodeType === 3 && c.textContent.trim())) { const f = parseFloat(getComputedStyle(n).fontSize); if (f < 12) bad.push(`text of ${f} px: ${id(n)}`); if (n.scrollWidth > n.clientWidth + 1 && getComputedStyle(n).display !== 'inline') bad.push(`clipped: ${id(n)}`); }
+    if (!n.closest(SCROLL) && !n.closest('.scrim,.view,.fall') && (r.left < -1 || r.right > W + 1 || r.top < -1 || r.bottom > H + 1)) bad.push(`outside: ${id(n)}`); if (n.matches('button,a,input') && (r.width < 40 || r.height < 36)) bad.push(`small target ${Math.round(r.width)}x${Math.round(r.height)}: ${id(n)}`);
+  }
+  const b = [...root.querySelectorAll('button,a,input')].filter((n) => vis(n) && !n.closest(SCROLL)); b.forEach((m, i) => b.slice(i + 1).forEach((n) => { const p = box(m), q = box(n); if (!m.contains(n) && !n.contains(m) && Math.min(p.right, q.right) - Math.max(p.left, q.left) > 2 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 2) bad.push(`overlap: ${id(m)} / ${id(n)}`); })); return [...new Set(bad)];
+}
+const career = { v: 3, xp: 2400, medals: { 'chamonix/gs1': 'silver' }, records: { 'chamonix/gs1': { time: 78.42, date: '2026-12-20' } }, totals: { runs: 24, distance: 48200, drop: 16890, topSpeed: 118, airTime: 34.2, crashes: 6, tricks: 21, time: 3000, gates: 512 } }, last = { map: 'chamonix', mode: 'gs', course: 'gs1', time: 'afternoon', weather: 'clear', skis: 'geant' };
+const browser = await pw.chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] }); let faults = 0;
+for (const vp of which.split(',')) {
+  const [w, h] = SIZE[vp], ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1, hasTouch: true, isMobile: true, locale: 'fr-FR' }), errors = []; mkdirSync(`${out}/${vp}`, { recursive: true }); let n = 0;
+  await ctx.addInitScript((seed) => { for (const k in seed) localStorage.setItem(`verticale.${k}`, JSON.stringify(seed[k])); }, { career, last, coached: true }); const page = await ctx.newPage(); page.on('console', (m) => m.type() === 'error' && errors.push(m.text().slice(0, 300))); page.on('pageerror', (e) => errors.push(String(e.stack ?? e).slice(0, 400)));
+  const run = (f, a) => page.evaluate(f, a), shot = async (name) => { await page.waitForTimeout(350); await page.screenshot({ path: `${out}/${vp}/${String(++n).padStart(2, '0')}-${name}.png` }); for (const f of [...await run(audit), ...errors.splice(0)]) { faults++; console.log(`${vp} ${name}: ${f}`); } }, go = (s) => run((s) => __game.ui.go(s), s), back = () => run(() => __game.ui.back());
+  await page.goto(url); await page.waitForFunction(() => window.__game?.ui?.booted, null, { timeout: 90000 }); if (process.env.SAFE) await page.addStyleTag({ content: w > h ? ':root{--sb:21px!important;--sl:59px!important;--sr:59px!important}' : ':root{--st:59px!important;--sb:34px!important}' }); await page.waitForTimeout(800); await shot('home');
+  for (const s of ['mountain', 'course', 'garage', 'career', 'settings', 'credits']) { await go(s); await shot(s); if (s === 'course') for (const m of ['duel', 'free', 'gs']) { await run((m) => document.querySelector(`.mode[data-m=${m}]`).click(), m); await shot(`course-${m}`); } if (s === 'garage') { await run(() => document.querySelectorAll('.s-garage .seg button')[1].click()); await shot('garage-outfits'); } await back(); }
+  for (const mode of ['gs', 'free', 'park', 'avalanche', 'duel', 'school']) {
+    await run((mode) => { __game.ui.lastResults = null; return __game.ui.play({ mode, course: null, piste: null }); }, mode); await page.waitForTimeout(500); if (mode === 'gs') await shot('countdown'); await run(() => { __game.drive(); for (let i = 0; i < 900; i++) __game.simulate(1 / 60); }); await shot(`run-${mode}`);
+    if (mode === 'gs') { await run(() => __game.ui.pause()); await shot('pause'); await go('photo'); await shot('photo'); await back(); await run(() => __game.ui.resume()); }
+    await run(() => { for (let i = 0; i < 60 * 240 && !__game.ui.lastResults; i++) __game.simulate(1 / 60); if (!__game.ui.lastResults) { __game.finishNow(); for (let i = 0; i < 60; i++) __game.simulate(1 / 60); } }); await page.waitForTimeout(1500); await shot(`results-${mode}`); if (mode === 'gs') { await go('replay'); await page.waitForTimeout(500); await shot('replay'); await back(); } await run(() => __game.ui.quit()); await page.waitForTimeout(600);
+  }
+  await ctx.close(); console.log(`${vp}: ${n} screens in ${out}/${vp}`);
+}
+await browser.close(); server.close(); console.log(faults ? `${faults} fault(s)` : 'no fault'); process.exit(faults ? 1 : 0);

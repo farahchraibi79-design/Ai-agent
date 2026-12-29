@@ -70,13 +70,35 @@ Grids: `near` = 1 m Float32 heights (`data,w,h,res,x0,z0,normals(Uint8 xz),masks
 * `near_masks.png` RGB = piste, mogul, rock. `near_aux.png` RGB = piste direction x,z (0..255 ↔ -1..1), sky visibility (AO).
 * `far_color.jpg` sRGB ground albedo (de-lit). `far_masks.png` RGB = snow, rock, forest.
 * `trees.bin`: per tree Int16 x*10, Int16 z*10, Uint8 height*10, Uint8 seed.
+* Optional fields: `pistes[].length`, `pistes[].drop` (m), `lifts[].name`. Height samples sit exactly at `x0 + i*res`; texel `i` of every mask, colour and aux image covers
+  `[x0 + i*res, x0 + (i+1)*res)` (its own `res` when the image is smaller than the grid). `near_aux` B already includes the shade of the real forest canopy.
+* `tools/geo/bake.py [ids]` rebuilds the maps from open data (layout in `tools/geo/sites.py`), `tools/geo/check.py` validates them. A bake writes rough medal times: run `node tools/calibrate.mjs` after it.
 
 `near` ≤ 2048 samples per side at 2 m (so ≤ 4096 at 1 m). Kickers are analytic (`world/features.js`).
-`world/relief.js` adds metre-scale relief in the loading worker (pure function, no imports beyond `core/math.js`).
+`world/relief.js` adds metre-scale relief in the loading worker (pure functions, no DOM, no three.js).
 
 ### Sun visibility
 `world/sunmap.glsl.js` exports `terrainSun(vec2 worldXZ)` (0 in the shadow of a mountain, 1 in the sun), compiled into every
 patched material. The terrain owner fills it (textures added to `ctx.u`), the sky owner multiplies the directional light by it.
+`ctx.u.uSunFade` (x, y metres) = camera distances over which the forest shadows of the map take over from the shadow cascades.
+
+### Terrain and snow
+* Near ground: quadtree of instanced 16x16 blocks (`world/terrain/lod.js`, 12.5 cm cells at the skis), displaced in the vertex shader from
+  the same grids as `map.height` (equal within a millimetre). Beyond: one static error-driven mesh (`rtin.js`). Both are culled in
+  `scene.onBeforeRender` for whatever camera draws the scene. Tiers: `TERRAIN_TIERS` in `world/terrain.js`, overridable with `ctx.quality.terrain`.
+* For other shaders: `HEIGHT_PARS` (`world/terrain/height.glsl.js`, `terrainHeight(vec2 xz)`) + uniforms `ctx.terrain.heightUniforms`.
+* `ctx.terrain.condition.value` (Vector4: corduroy, fresh snow, wear 0..1) can be changed at any time.
+* `ctx.tracks.addSegment(a, b, width m, depth 0..1, side, {skid, powder, metres}?)`, `addMark(x, z, radius, metres)` (landing, fall, hole),
+  `clear()`. The player's own marks are recorded from `state.skis`, `land`, `pole` and `crashed`; do not add them twice.
+* Relief is added by `applyRelief()` (`world/relief.js`) while loading; moguls and corduroy follow the frame of the pistes (`world/terrain/pisteframe.js`).
+* Detail textures: `tools/snow/gen_textures.py` -> `assets/snow/`.
+
+### Forest and rocks
+`world/nature/scatter.js`: instances live in one float texture; every view (camera, each shadow cascade) owns an index texture filled in
+`onBeforeRender` / `onBeforeShadow`, so any camera works, also while the game is paused. Trees: near mesh, mid mesh, impostor (8 azimuths x 2
+elevations); undergrowth (saplings, bushes, stumps, logs) and rocks have their own sets. `ctx.vegetation.shake(x, z, strength 0..1)` swings the
+nearest tree and drops its snow (called by itself on a `crash` with cause `tree` and when the skier brushes the boughs). Assets are baked by
+`tools/nature/{branches,trees,rocks}.py` (bpy + Cycles; needs `pip install OpenEXR`), see the usage line of each script.
 
 ## Player state (`game.physics.state` = `ctx.player`)
 
@@ -89,12 +111,33 @@ Fields as created by `createSkierState()` in `player/physics.js`:
 `skis[2]{pos,quat,edge,load,contact}` (0 = left, 1 = right).
 `physics.reset(x,z,headingDeg,speed)`, `physics.step(dt,input)` at a fixed 120 Hz. Pure JS + three math only: it must run in Node.
 
+Physics API: `physics.configure({ski, assist, snow})` at any time: `ski` = key of `SKIS` (`player/physics/skis.js`: `slalom geant descente
+allmountain freeride freestyle`; `skiForDiscipline(discipline)` maps a course to its ski), `assist` 0 simulation..1 forgiving (default 1),
+`snow` `{ice, slush, fresh}` 0..1 each. `physics.recover(x?,z?,headingDeg?,speed?)` puts a crashed skier back on his skis (by itself ~1 s after he
+comes to rest unless `configure({autoRecover:false})`).
+Extra state fields: `com` Vector3 centre of mass (rotations in the air turn around it, so aim cameras at it), `velCom`, `wobble` 0..1 loss of
+balance, `push` 0..1 poling/skating effort and `pushPhase` 0..1 of its cycle, `wedge` rad half-angle of a snowplough, `crouch` 0..1 jump
+being loaded, `carve` 0..1 how clean the turn is, `curve` 1/m signed
+curvature of the path (+ = right), `surface.ice`, `landIn` s until touchdown, `turnCap` 1/m tightest turn available now, `ski` = the SKIS entry, `crashKind`.
+Per ski: `quat` is the real attitude of the ski, edge roll and snowplough angle included; `edge` repeats the roll; `load` is its share of `state.load`.
+Autopilot: `createAutopilot(getState, course, piste, {skill 0..1, style:'race'|'free'|'park', seed})` returns `pilot(dt, input)`, to call once per physics
+step; `pilot.path`, `pilot.progress`, `pilot.finished`. Medal times come from it: run `node tools/calibrate.mjs` after any change of a course or of the
+physics. `tools/headless-map.mjs` loads the real mountains in Node (tests, tools).
+Signs: `skid` + = skis pointing right of the velocity, `air.yaw`/`spin` + = clockwise seen from above (to the right), `air.pitch`/`flip` + = nose up (backflip), `air.roll` + = leaning right.
+Obstacle fields: `r` radius m, `top` = height above the ground in m (absent = infinitely tall), `kind`.
+
 Input state: `{steer -1..1, tuck 0..1, brake 0..1, jump bool (hold to load, release to pop), spin -1..1, flip -1..1, grab}`.
+
+## Props (`ctx.props`)
+`setCourse(course|null)`, `hitGate(i, side -1|1, speed m/s)`, `startWand(open)` (also follows `run:countdown` / `run:go`; `openGate()` = `startWand(true)`), `setLabels(bool)` peak
+names (`?labels=1` in captures). The crowd reacts to the distance of the skier and to `run:finish`; the timing board shows `game.mode.hud().time`. Everything solid is one
+`BatchedMesh`, the people another; poles, cloth, nets, dye, ropes, halos and smoke are one draw each. Models are written in Python: `tools/props/build.py` (textures: `textures.py`).
+While the camera is behind the racer in the start hut only its low walls are drawn. Obstacles of gates carry `gate` (index) and `side`; nets and boards are `net`, pylons, masts and signs `post`.
 
 ## Events (`ctx.bus`)
 
 `takeoff {speed}` · `land {impact m/s, airTime, clean 0..1, rotation:{yaw,pitch}}` · `crash {speed, cause}` · `recover` ·
-`gate {index, ok, split}` · `gatehit {index, side, speed}` · `pole {side}` · `trick {name, points}` ·
+`gate {index, ok, split, missed}` · `gatehit {index, side, speed}` · `pole {side}` · `trick {name, points}` ·
 `run:start {mode, course}` · `run:countdown {n}` · `run:go` · `run:end {…results}` · `ui:tap`.
 
 ## Debug URL and captures
@@ -103,5 +146,33 @@ Input state: `{steer -1..1, tuck 0..1, brake 0..1, jump bool (hold to load, rele
 Query: `map course mode piste time weather q`, `t` seconds skied by the autopilot before the picture, `at=x,z,heading,speed`
 start override, `cam=x,yAboveGround,z,tx,tyAboveGround,tz[,fov]` fixed camera, or `rel=right,up,forward[,fov]` camera
 relative to the skier looking at them, `camera=chase|fpv|…`, `ui=1` to include the interface, `frames`.
+Runs: `skis rival skill=0..1 from=metres step=n auto=0` (no pilot), `countdown=1` keeps the start sequence (skipped otherwise), `end=1` finishes the run,
+`replay=s` films the run again and stops after s seconds, `attract=1` shows the menu backdrop.
 Always **look** at your captures (Read tool on the PNG) and iterate: visual quality is judged from them.
 `npm test` runs `tests/*.test.mjs` (node --test, no browser).
+
+## Light, air and units (`world/sky*`, `core/post*`)
+**Unit**: 1.0 = radiance of a white matte surface facing the clear noon sun, so that sun has an irradiance of about pi. All times of day stay in this scale
+(night is lifted to fit); `ctx.env.look.exposure` (1.1 noon .. 2.2 sunset) and the filmic table of `core/post/grade.js` do the rest. Sunlit snow lands at 0.5..1.0,
+snow in the shade at 0.06..0.2 and blue, a bright lamp is 5..20. Everything is drawn in linear HDR to a half-float target: never tone map or encode in a material.
+
+* Lit materials (`MeshStandard/Physical/Lambert/Phong`) patched by `ctx.materials` get, with no other work: the key light (`directionalLights[0]`, sun or
+  floodlights) times `keyVisibility()`, the moon at night (`directionalLights[1]`), sky + snow bounce through `scene.environment` (no ambient or hemisphere
+  light exists; do not add any), and `applyAerial()`. Shadows apply whatever `receiveShadow` says; `material.defines.NO_KEY_SHADOW = 1` opts out. `castShadow` works as usual.
+* Custom shaders with `fog: true` or the chunk text can call: `applyAerial(rgb, cameraToPoint)`, `keyVisibility(cameraToPoint, worldNormal)` (0..1: cascades x mountains, or x
+  floodlight pools at night), `keyShadow(...)` (cascades only), `skyVeil(dir)`.
+* Uniforms in `ctx.u`: `uSunDir` direction to the **key light**, `uSunColor` its irradiance (radiance of lit white = `uSunColor / pi`), `uSkyColor` radiance of a white
+  horizontal surface in the shade, `uFogColor` colour of the distance, `uFogDensity` 1/m, `uWind` m/s, `uAir*` air, `uVeil*` weather veil, `uShadow*` cascades.
+* `ctx.env`: `sunDir` (sun or moon in the sky), `keyDir`, `keyColor`, `skyColor`, `night`, `visibility` (m), `wind` (Vector3 m/s), `snowfall` 0..1, `azimuth`, `elevation`.
+* `fx` given to `post.render`: `speed` 0..1 ground streaks (skier stays sharp), `impact` 0..1 colour split + darkening, `fade` 0..1 (1 = black), `focus` metres (depth of field) or null.
+* Skies are cut from CC0 photographs by `tools/sky/bake_clouds.py`; stars by `tools/sky/bake_stars.py`.
+
+## Particles and sound
+`ctx.particles`: spray of the player, the duel rival and the holiday skiers comes by itself from their state (`skis[i].pos/quat/edge/load/contact`, `spray`,
+`spraySide`, `skid`, `wedge`, `surface.powder`). `burst(pos, kind, strength = 1, dir?)` with kind `puff land crash hockey powder pole gate tree cloud
+avalanche`; `addSkier(state)` / `removeSkier(state)`; `clear()` after a teleport. Weather comes from `ctx.env.snowfall` and `ctx.env.wind`.
+Its shaders evaluate `applyAerial()` and `keyVisibility()` in the **vertex** stage: keep those two free of `gl_FragCoord` and `discard` (derivatives read as 0).
+
+`ctx.audio`: `play(name, {gain, rate, pan, delay, at})`, `setScene('menu'|'run'|'results'|'silent')`, `setDanger(0..1)`, `setExternalMusic(on)`, `duck()`; names in
+`core/audio.js`. Race events, pause, settings and phases are picked up from the bus. Loops and score are baked by `tools/audio/*.py` into `assets/audio` (budget 4 MB);
+`tools/audio/check.py` measures them and `tools/audio/render.mjs` renders a whole simulated run through the real engine to a WAV file.
