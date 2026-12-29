@@ -10,8 +10,8 @@ on:
       runner:
         description: Runner image
         type: choice
-        options: [xcode-27, macos-26]
-        default: xcode-27
+        options: [macos-26, xcode-27]
+        default: macos-26
 
 permissions:
   contents: read
@@ -23,8 +23,9 @@ concurrency:
 jobs:
   app:
     name: App
-    # xcode-27: GitHub's current macOS image, with the latest stable Xcode. ios/ci/ci.py picks the newest version installed on it.
-    runs-on: ${{ inputs.runner || 'xcode-27' }}
+    # macos-26 is the standard arm64 image; ios/ci/ci.py picks the newest Xcode installed on it. xcode-27 runners were never
+    # assigned to this repository (job cancelled after 15 min in the queue), so that image stays opt-in.
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 30
     defaults:
       run:
