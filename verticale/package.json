@@ -1,0 +1,12 @@
+{
+  "name": "verticale",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Verticale, jeu de ski alpin 3D pour iPhone et iPad",
+  "type": "module",
+  "scripts": {
+    "start": "node tools/serve.mjs",
+    "test": "node --test tests/",
+    "shot": "node tools/shot.mjs"
+  }
+}
