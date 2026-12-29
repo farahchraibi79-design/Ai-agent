@@ -1,0 +1,74 @@
+/** What a camera knows about the mountain: smoothed snow, clearance, trees and buildings around it, lines of sight. No allocation per call. */
+import { clamp, clamp01, smoothstep } from '../../core/math.js';
+
+const N = 4, W = Array.from({ length: N + 1 }, (_, k) => 0.5 + 0.5 * Math.cos((Math.PI * k) / (N + 1))), SUM = W[0] + 2 * W.slice(1).reduce((a, b) => a + b, 0);
+
+/** The snow as a camera crosses it: a jump becomes a hump of the same height without its cliff, which lets the lens down again like a flight does. */
+export function swell(map, x, z) {
+  let h = map.ground(x, z); const F = map.features;
+  if (F) for (let i = 0; i < F.length; i++) {
+    const f = F[i], dx = x - f.x, dz = z - f.z, L = f.length, over = 7 + f.height * 4; if (dx * dx + dz * dz > (L + over + f.width) ** 2) continue; const u = dx * f.sx + dz * f.sz; if (u < -L * 1.2 || u > over) continue;
+    const v = Math.abs(dz * f.sx - dx * f.sz); h += f.height * (u < 0 ? smoothstep(-L * 1.2, 0, u) : 1 - smoothstep(0, over, u)) * (1 - smoothstep(f.width / 2 - 1.5, f.width / 2 + 2.5, v));
+  }
+  return h;
+}
+/**
+ * The same averaged over `half` metres on both sides along (dx, dz). The mountain is known in advance, so bumps, moguls and corduroy vanish
+ * without the delay a filter in time would add.
+ */
+export function smoothHeight(map, x, z, dx, dz, half) {
+  let h = swell(map, x, z) * W[0]; const q = half / (N + 1);
+  for (let k = 1; k <= N; k++) h += (swell(map, x + dx * q * k, z + dz * q * k) + swell(map, x - dx * q * k, z - dz * q * k)) * W[k];
+  return h / SUM;
+}
+
+/** Radius a lens must keep from the axis of obstacle o, `h` metres above its foot. Conifers are cones: wide low down, thin at the top. */
+export function girth(o, h) {
+  const top = o.top ?? 99, over = clamp01((top + 0.3 - h) * 2.5); if (!over) return 0;
+  if (o.kind === 'tree') return over * (top > 2.5 && top < 60 ? o.r + (o.crown ?? top * 0.2) * clamp01(1 - h / top) : o.r + 0.2);
+  return over * (o.kind === 'gate' ? 0.35 : o.kind === 'net' ? 0.3 : o.r);
+}
+
+// ---- pushing a lens out of trees, posts and walls -----------------------------------------------------------------------------------
+const Z = { map: null, x: 0, z: 0, y: 0, ux: 0, uz: 0, len: 1, left: 0, right: 0, skip: null, soft: 0 };
+function crowd(o) {
+  if (o === Z.skip || o.kind === 'person') return; const dx = o.x - Z.x, dz = o.z - Z.z, along = dx * Z.ux + dz * Z.uz, on = clamp(along, 0, Z.len * 0.75), lat = dx * -Z.uz + dz * Z.ux, d = Math.hypot(lat, (along - on) * 0.3); if (d > 4.5) return;   // lat > 0: on the right; felt from far away along the way
+  const g = girth(o, Z.y - Z.map.height(o.x, o.z)); if (!g) return; const core = Math.min(g, o.r + 0.15), need = core + (g - core) * Z.soft + Math.min(0.65, g * 2); if (d >= need) return;
+  const push = (need - d) * (1 - 0.6 * (on / Z.len)) * (Math.abs(lat) / (Math.abs(lat) + 0.15)); if (lat > 0) Z.right = Math.max(Z.right, push); else Z.left = Math.max(Z.left, push);
+}
+/**
+ * How far a lens at (x, y, z) looking along the unit vector (ux, uz) at a subject `len` metres away should move to its right (+) or left (-)
+ * to keep clear of what stands around it and in front of it.
+ */
+export function sidestep(ctx, x, y, z, ux, uz, len, soft = 0.7, skip = null) {
+  if (!ctx.obstacles) return 0; Z.map = ctx.map; Z.x = x; Z.y = y; Z.z = z; Z.ux = ux; Z.uz = uz; Z.len = Math.max(1, len); Z.left = Z.right = 0; Z.soft = soft; Z.skip = skip;
+  ctx.obstacles.query(x + ux * len * 0.35, z + uz * len * 0.35, 6 + len * 0.35, crowd); return Z.left - Z.right;
+}
+
+const H = { map: null, x: 0, y: 0, z: 0, gap: 0, ox: 0, oz: 0 };
+function solid(o) {
+  if (o.kind === 'person' || o.kind === 'gate') return; const dx = H.x - o.x, dz = H.z - o.z, d = Math.hypot(dx, dz) || 1e-3, r = Math.min(o.r, 4) + 0.3; if (d >= r || H.y - H.map.height(o.x, o.z) > (o.top ?? 99) + 0.25) return;
+  if (r - d > H.gap) { H.gap = r - d; H.ox = (dx / d) * (r - d); H.oz = (dz / d) * (r - d); }
+}
+/** Last resort: a lens inside a trunk or a wall is moved out at once. Writes into p, returns true if it moved. */
+export function expel(ctx, p) {
+  if (!ctx.obstacles) return false; let moved = false; H.map = ctx.map;
+  for (let i = 0; i < 3; i++) { H.x = p.x; H.y = p.y; H.z = p.z; H.gap = 0; ctx.obstacles.query(p.x, p.z, 0.35, solid); if (!H.gap) break; p.x += H.ox; p.z += H.oz; moved = true; }
+  return moved;
+}
+
+// ---- lines of sight -----------------------------------------------------------------------------------------------------------------
+const S = { map: null, x: 0, y: 0, z: 0, ux: 0, uz: 0, half: 0, hit: false };
+function blocks(o) {
+  if (S.hit || o.kind === 'gate' || o.kind === 'person' || o.kind === 'net') return; const dx = o.x - S.x, dz = o.z - S.z, a = clamp(dx * S.ux + dz * S.uz, -S.half, S.half), d = Math.hypot(dx - S.ux * a, dz - S.uz * a); if (d > 5) return;
+  const g = girth(o, S.y - S.map.height(o.x, o.z)); if (g && d < g * (o.kind === 'tree' ? 0.85 : 1) + 0.15) S.hit = true;
+}
+/** Share of the line from a camera at (x, y, z) to a subject at (tx, ty, tz) that is free, 0..1: 1 = he is in full view. Snow, trees, rocks, buildings. */
+export function sight(ctx, x, y, z, tx, ty, tz, woods = true) {
+  const { map, obstacles } = ctx, dx = tx - x, dy = ty - y, dz = tz - z, L = Math.hypot(dx, dz), n = Math.min(28, Math.max(3, Math.ceil(L / 5))); S.map = map; S.ux = dx / (L || 1); S.uz = dz / (L || 1); S.half = L / n / 2;
+  for (let i = 1; i < n; i++) {
+    const t = i / n; S.x = x + dx * t; S.y = y + dy * t; S.z = z + dz * t; const over = S.y - map.height(S.x, S.z); if (over < 0.12) return t;
+    if (woods && obstacles && over < 34) { S.hit = false; obstacles.query(S.x, S.z, Math.min(6, 1.5 + S.half), blocks); if (S.hit) return t; }
+  }
+  return 1;
+}

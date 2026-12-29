@@ -18,9 +18,9 @@ export const TIMES = {
   sunset: { dim: 0.84, el: 5.4, az: [232, 256], aerosol: 0.75, air: 1.7, haze: { b: 0.06, h: 0.55, rise: 0.2 }, sun: DAY * 1.1, clouds: { file: 'sunset', cover: 1, light: 1.1, white: [0.441, 0.399, 0.353] },
     wb: 0.3,
     look: { adapt: [0.85, 1.9], exposure: 1.9, bloom: 0.07, shafts: 0.1, streak: 0.05, grain: 0.012, grade: { saturation: 0.96, contrast: 1.05, shadows: [0.91, 0.99, 1.06], highlights: [1.01, 0.985, 0.99] } } },
-  night: { dim: 0.085, el: 38, az: [140, 205], aerosol: 0.4, air: 1.6, haze: { b: 0.03, h: 0.35, rise: 0.15 }, sun: 0.3, tint: [0.62, 0.8, 1.25], clouds: { file: 'afternoon', cover: 0.7, light: 0.5, warp: 0.35, white: [1, 1, 1], turn: 0.3 }, night: true, flood: 0.6,
+  night: { dim: 0.085, el: 38, az: [140, 205], aerosol: 0.4, air: 1.6, haze: { b: 0.03, h: 0.35, rise: 0.15 }, sun: 0.3, tint: [0.62, 0.8, 1.25], clouds: { file: 'afternoon', cover: 0.7, light: 0.5, warp: 0.35, white: [1, 1, 1], turn: 0.3 }, night: true, flood: 0.88,
     wb: 0.0,
-    look: { adapt: [0.8, 1.25], key: 0.12, exposure: 1.4, bloom: 0.085, shafts: 0, streak: 0.05, grain: 0.016, vignette: 0.5, veil: 0.12, grade: { saturation: 1.05, contrast: 1.03, shadows: [0.92, 0.98, 1.1], lift: [0.002, 0.004, 0.009] } } },
+    look: { adapt: [0.8, 1.2], key: 0.15, exposure: 1.4, bloom: 0.085, shafts: 0, streak: 0.05, grain: 0.016, vignette: 0.5, veil: 0.12, grade: { saturation: 1.05, contrast: 1.03, shadows: [0.92, 0.98, 1.1], lift: [0.002, 0.004, 0.009] } } },
 };
 
 /**
@@ -30,5 +30,5 @@ export const TIMES = {
 export const WEATHER = {
   clear: { visibility: 60000, snowfall: 0, wind: [2.2, 0, 1.0] },
   snow: { visibility: 860, snowfall: 0.8, wind: [3.4, 0, 1.6], banks: 0.4, swirl: 0.1, level: 0.62, key: 0.42, ground: 0.92, warm: 0.12, glow: 0.12, look: { grain: 0.012, bloom: 0.09, shafts: 0, vignette: 0.25, lens: 0 } },
-  fog: { visibility: 170, snowfall: 0.06, wind: [1.5, 0, 0.7], banks: 0.9, swirl: 0.26, level: 0.64, key: 0.6, ground: 0.86, warm: 0.3, glow: 0.75, look: { grain: 0.012, bloom: 0.12, shafts: 0, vignette: 0.25, lens: 0 } },
+  fog: { visibility: 170, snowfall: 0.06, wind: [1.5, 0, 0.7], banks: 0.9, swirl: 0.26, level: 0.64, key: 0.6, ground: 0.94, warm: 0.3, glow: 0.75, look: { grain: 0.012, bloom: 0.12, shafts: 0, vignette: 0.25, lens: 0 } },
 };

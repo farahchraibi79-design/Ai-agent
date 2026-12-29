@@ -148,6 +148,7 @@ def helmet(h=.0016):
     p.add(smax(smax(d + .010, y - .10, .01), np.maximum(-(d + .026), (edge + .003 - y)), .004), DARK)                                         # liner
     brim = smax(smax(np.abs(y - edge - .0045 + .10 * (z + .14)) - .0042, d - .0065, .003), np.maximum(-(d + .012), az - 62) , .003); p.add(np.where(az < 75, brim, 9).astype(np.float32), DARK, .002)
     rim = smax(np.abs(y - edge - .003) - .0030, np.abs(d + .001) - .0022, .001); p.add(np.where(az > 58, rim, 9).astype(np.float32), DARK, .001)
+    p.paint(np.isin(p.zone, (MAIN, SECOND)) & (d > -.007), MAIN); p.paint((p.zone == MAIN) & (d > -.007) & (y > line + .0004), SECOND)          # crisp colour break along the step
     # rear fit dial and goggle strap clip
     p.add(smax(np.sqrt(x ** 2 + (y + .030) ** 2) - .0165, np.abs(z - .104) - .0075, .003), DARK, .002)
     if Part.at is not None:
@@ -252,5 +253,5 @@ def pack_straps(put, jv, jt, jn, locate):
         _, _, c, nn, d = locate(w, jv, jt, .12, jn); dd = np.maximum(lift - d, 0); w = w + nn * dd[:, None]; m = nn.copy(); m[1:-1] = m[1:-1] * .5 + (m[:-2] + m[2:]) * .25; out.append(ribbon(w, m, width, thick, n))
     for k in (-1, 1):
         lay([[k * .062, 1.395, .165], [k * .075, 1.47, .115], [k * .092, 1.515, .04], [k * .105, 1.50, -.04], [k * .112, 1.44, -.115], [k * .118, 1.36, -.155]], .058, .011, .008, 11); lay([[k * .118, 1.37, -.155], [k * .130, 1.28, -.15], [k * .160, 1.18, -.10], [k * .185, 1.10, .0], [k * .150, 1.03, .12]], .022, .0025, .004, 9)
-        lay([[k * .128, 1.035, .150], [k * .172, 1.03, .06], [k * .17, 1.02, -.05], [k * .10, 1.01, -.125], [k * .02, 1.00, -.15]], .034, .0045, .005, 10)
+        lay([[k * .112, 1.015, .185], [k * .165, 1.03, .09], [k * .17, 1.02, -.05], [k * .10, 1.01, -.125], [k * .02, 1.00, -.15]], .034, .0045, .005, 10)
     lay([[-.115, 1.33, -.155], [0, 1.325, -.165], [.115, 1.33, -.155]], .018, .0025, .006, 6); return out

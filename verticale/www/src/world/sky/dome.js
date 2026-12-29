@@ -40,7 +40,7 @@ void main() {
   if ( uVeil.x > 0.0 ) {
     float a = 1.0; vec3 f = veil( v, 4000.0 ).rgb;
     #ifndef MOON
-    float thin = uVeil.y > 0.5 ? exp( - 1.35 * veilBank( cameraPosition + v * 140.0 ) * veilBank( cameraPosition + v * 40.0 ) / max( v.y + 0.12, 0.12 ) ) : 0.0; a = 1.0 - thin * smoothstep( 0.05, 0.4, v.y );
+    float thin = uVeil.y > 0.5 ? exp( - 1.35 * veilBank( cameraPosition + v * 140.0 ) * veilBank( cameraPosition + v * 40.0 ) / max( v.y + 0.12, 0.12 ) ) : 0.0; a = 1.0 - thin * smoothstep( 0.3, 0.7, v.y ) * ( 0.25 + 0.75 * smoothstep( 0.6, 0.98, c ) ); // blue holes high up, away from the ridges
     f += uVeilSun * ( smoothstep( uDiscCos - 1.2e-5, 1.0, c ) * 34.0 * ( 1.0 - uEnv ) ) * uGlare * exp( - 1.6 * veilBank( cameraPosition + v * 90.0 ) );
     #endif
     if ( uEnv > 0.5 ) f = mix( uBounce, f, smoothstep( - 0.05, 0.1, v.y ) );

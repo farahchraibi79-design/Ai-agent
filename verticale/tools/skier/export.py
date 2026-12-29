@@ -2,7 +2,7 @@
 import sys
 import numpy as np
 import body, cloth, equipment as E, garments as G, gear as g
-from assemble import BUILD, OUT, bib_uv, log
+from assemble import BUILD, OUT, bib_uv, garment_charts, log
 from body import BONES, INDEX, NAMES, PARENT, norm
 from glb import Glb, top4, weld
 from topo import *
@@ -35,7 +35,9 @@ class Mesh:
 
 
 def load(name):
-    z = np.load(f'{BUILD}/low_{name}.npz'); return z
+    z = dict(np.load(f'{BUILD}/low_{name}.npz'))
+    if name == 'cloth': y = z['trousers_rest'][:, 1]; k = np.clip((y - .94) / .07, 0, 1); z['trousers_v'] = z['trousers_v'] - z['trousers_n'] * (.012 * k * k * (3 - 2 * k))[:, None]   # the waistband stays under the jacket in every pose
+    return z
 
 
 def place(M, bone, B, v, n):
@@ -63,7 +65,7 @@ def hero_meshes(B, M):
     for S in 'LR': part('boot_shell', 'boots', f'foot_{S}', 'boot'); part('boot_cuff', 'boots', f'shin_{S}', 'boot'); part('glove', 'gloves', f'hand_{S}', 'hand')
     part('backpack', 'backpack', 'chest'); bp = out['backpack']; bp.w[0][:, INDEX['chest']] = .62; bp.w[0][:, INDEX['spine2']] = .38
     jm = {k: c[f'jacket_{k}'] for k in ('v', 't', 'n', 'w')}; R, t = M['chest']; put = lambda p: (p - B.apos['chest']) @ R.T + t
-    for v, f in g.pack_straps(put, jm['v'], jm['t'], jm['n'], cloth.locate): k, b, *_ = cloth.locate(v, jm['v'], jm['t'], .15, jm['n']); bp.add(v, tris(f), normals(v, f), np.einsum('nk,nkj->nj', b, jm['w'][jm['t'][k]]), np.tile(sw[4 if np.ptp(np.linalg.norm(v[:4] - v[0], axis=1)) < .03 else 1], (len(v), 1)))
+    for v, f in g.pack_straps(put, jm['v'], jm['t'], jm['n'], cloth.locate): k, b, *_ = cloth.locate(v, jm['v'], jm['t'], .15, jm['n']); bp.add(v, tris(f), normals(v, f), np.einsum('nk,nkj->nj', b, jm['w'][jm['t'][k]]), np.tile(sw[4], (len(v), 1)))
     v, f, n, uv = g.lens(); vv, nn = place(M, 'head', B, v, n); out['goggles_lens'].add(vv, tris(f), nn, rigid(len(v), 'head'), uv)
     # chin strap: from the ear pads under the chin
     for sx in (-1, 1):
@@ -72,8 +74,11 @@ def hero_meshes(B, M):
 
 
 def bib(B, M, mesh):
-    """Bib picture coordinates of the race suit vertices (from the A-pose position)."""
-    r = load('race'); v = mesh.arrays()[0]; k, b, *_ = cloth.locate(v, r['race_v'], r['race_t'], .08, r['race_n']); return bib_uv(np.einsum('nk,nkj->nj', b, r['race_rest'][r['race_t'][k]]))
+    """Bib picture coordinates of the race suit vertices. Front and back follow the UV charts, so no triangle runs from one side to the other."""
+    r = load('race'); m = {k: r[f'race_{k}'] for k in ('v', 't', 'n', 'w', 'rest')}; ch, *_ = garment_charts(B, m, 'race'); z = m['rest'][m['t']].mean(1)[:, 2]; back = np.array([z[ch == c].mean() > -.015 for c in range(ch.max() + 1)])[ch]
+    v, t = mesh.arrays()[:2]; k, b, *_ = cloth.locate(v, m['v'], m['t'], .08, m['n']); p = np.einsum('nk,nkj->nj', b, m['rest'][m['t'][k]]); kt = cloth.locate(v[t].mean(1), m['v'], m['t'], .08, m['n'])[0]; side = np.zeros(len(v), bool)
+    for c in range(3): side[t[:, c]] = back[kt]
+    return bib_uv(p, side)
 
 
 def decimate_uv(v, t, uv, target):

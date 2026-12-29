@@ -5,7 +5,7 @@ the median reflectance of snow as a function of (direct sun, sky view) is tabula
 relative to snow under the same light. Scenes are fused with weights that favour direct light, which empties the shadows.
 """
 import numpy as np
-from scipy.ndimage import gaussian_filter, map_coordinates, shift, zoom, binary_opening, median_filter, uniform_filter
+from scipy.ndimage import gaussian_filter, map_coordinates, shift, zoom
 from common import cached, sentinel_band, sentinel_scene
 from light import normals, sun_visibility, sky_view
 

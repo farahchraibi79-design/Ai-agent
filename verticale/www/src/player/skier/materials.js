@@ -32,24 +32,24 @@ export class SkierMaterials {
 
   cloth(name, c) {
     const { cloth_n: n, cloth_m: m } = this.tex, u = { uC0: col(c[0]), uC1: col(c[1]), uC2: col(c[2]), uC3: col(c[3]), tWeave: { value: weaveTexture() }, uSnow: this.snow, uDust: { value: name === 'pants' ? 0.55 : 0.25 }, uFlutter: this.flutter };
-    const mat = new THREE.MeshPhysicalMaterial({ map: m, normalMap: n, roughness: 0.64, metalness: 0, sheen: 0.5, sheenRoughness: 0.5, specularIntensity: 0.5 }); mat.name = name; mat.sheenColor.set(c[0]).lerp(new THREE.Color(1, 1, 1), 0.35).multiplyScalar(0.5);
+    const mat = new THREE.MeshPhysicalMaterial({ map: m, normalMap: n, roughness: 0.64, metalness: 0, sheen: 0.5, sheenColor: 0xffffff, sheenRoughness: 0.5, specularIntensity: 0.5 }); mat.name = name;
     return this.make(mat, { key: 'skier-cloth', uniforms: u, vertexPars: `uniform float uTime;${FLUTTER.pars}`, vertex: FLUTTER.apply, fragmentPars: `uniform vec3 uC0, uC1, uC2, uC3; uniform sampler2D tWeave; ${SNOW} float vAo = 1.0, snowK = 0.0;`,
       fragment: (f) => f.replace('#include <map_fragment>', glsl`vec3 mk = texture2D( map, vMapUv ).rgb; vAo = 0.12 + 0.88 * mk.r; mk.gb = smoothstep( 0.35, 0.65, mk.gb ); diffuseColor.rgb = mix( mix( uC0, uC1, mk.g ), mix( uC2, uC3, mk.g ), mk.b ); diffuseColor.rgb = mix( vec3( dot( diffuseColor.rgb, vec3( 0.3, 0.55, 0.15 ) ) ), diffuseColor.rgb, 0.9 ) * ( 0.86 + 0.12 * snowPatch( vMapUv * 38.0 ) ); ${DUST}`)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix( roughnessFactor - 0.16 * mk.g * mk.b, 0.9, snowK );')
-        .replace('#include <normal_fragment_maps>', glsl`vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0; vec3 wv = texture2D( tWeave, vNormalMapUv * 96.0 ).xyz * 2.0 - 1.0; mapN.xy = mapN.xy * normalScale + wv.xy * 0.22 * ( 1.0 - mk.g * mk.b ); normal = normalize( tbn * mapN );`)
-        .replace('#include <lights_fragment_end>', AO) });
+        .replace('#include <normal_fragment_maps>', glsl`vec3 mapN = vec3( texture2D( normalMap, vNormalMapUv ).xy * 2.0 - 1.0, 0.0 ); mapN.z = sqrt( max( 0.04, 1.0 - dot( mapN.xy, mapN.xy ) ) ); vec3 wv = texture2D( tWeave, vNormalMapUv * 96.0 ).xyz * 2.0 - 1.0; mapN.xy = mapN.xy * normalScale + wv.xy * 0.22 * ( 1.0 - mk.g * mk.b ); normal = normalize( tbn * mapN );`)
+        .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.sheenColor = ( diffuseColor.rgb * 0.7 + 0.05 ) * 0.5;').replace('#include <lights_fragment_end>', AO) });
   }
 
   /** Speed suit: stretch fabric with a light gloss; zone 1 + 2 is the bib, printed at run time (second uv set, attribute bibUv). */
   race(c, bib, paper) {
     const { race_n: n, race_m: m } = this.tex, u = { uC0: col(c[0]), uC1: col(c[1]), uC2: col(c[2]), uC3: col(paper), tBib: { value: bib }, tWeave: { value: weaveTexture() }, uSnow: this.snow, uDust: { value: 0.3 } };
-    const mat = new THREE.MeshPhysicalMaterial({ map: m, normalMap: n, roughness: 0.47, metalness: 0, sheen: 0.35, sheenRoughness: 0.4, specularIntensity: 0.75 }); mat.name = 'racesuit'; mat.sheenColor.set(c[0]).lerp(new THREE.Color(1, 1, 1), 0.4).multiplyScalar(0.4);
+    const mat = new THREE.MeshPhysicalMaterial({ map: m, normalMap: n, roughness: 0.47, metalness: 0, sheen: 0.35, sheenColor: 0xffffff, sheenRoughness: 0.4, specularIntensity: 0.75 }); mat.name = 'racesuit';
     return this.make(mat, { key: 'skier-race', uniforms: u, vertexPars: 'attribute vec2 bibUv; varying vec2 vBib;', vertex: (v) => v.replace('#include <begin_vertex>', '#include <begin_vertex>\nvBib = bibUv;'), fragmentPars: `uniform vec3 uC0, uC1, uC2, uC3; uniform sampler2D tWeave, tBib; varying vec2 vBib; ${SNOW} float vAo = 1.0, snowK = 0.0;`,
       fragment: (f) => f.replace('#include <map_fragment>', glsl`vec3 mk = texture2D( map, vMapUv ).rgb; vAo = 0.12 + 0.88 * mk.r; mk.gb = smoothstep( 0.35, 0.65, mk.gb ); float bib = mk.g * mk.b; vec3 paper = uC3; vec4 ink = texture2D( tBib, vBib ); vec2 inside = step( abs( vBib - 0.5 ), vec2( 0.5 ) ); paper = mix( paper, ink.rgb, ink.a * inside.x * inside.y );
           diffuseColor.rgb = mix( mix( uC0, uC1, mk.g ), mix( uC2, paper, mk.g ), mk.b ); ${DUST}`)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix( mix( roughnessFactor, 0.58, bib ), 0.9, snowK );')
-        .replace('#include <normal_fragment_maps>', glsl`vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0; vec3 wv = texture2D( tWeave, vNormalMapUv * 130.0 ).xyz * 2.0 - 1.0; mapN.xy = mapN.xy * normalScale + wv.xy * 0.12; normal = normalize( tbn * mapN );`)
-        .replace('#include <lights_fragment_end>', AO) });
+        .replace('#include <normal_fragment_maps>', glsl`vec3 mapN = vec3( texture2D( normalMap, vNormalMapUv ).xy * 2.0 - 1.0, 0.0 ); mapN.z = sqrt( max( 0.04, 1.0 - dot( mapN.xy, mapN.xy ) ) ); vec3 wv = texture2D( tWeave, vNormalMapUv * 130.0 ).xyz * 2.0 - 1.0; mapN.xy = mapN.xy * normalScale + wv.xy * 0.12; normal = normalize( tbn * mapN );`)
+        .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.sheenColor = ( diffuseColor.rgb * 0.7 + 0.05 ) * 0.35;').replace('#include <lights_fragment_end>', AO) });
   }
 
   /** One material for all the clothes (or all the gear) of a distant skier: the vertex colour picks two or four entries of a palette. */
@@ -64,13 +64,14 @@ export class SkierMaterials {
 
   /** Painted plastic, padded textile and metal parts sharing the gear atlas. */
   gear(name, [a, b], { coat = 0, rough = 0.4, dark = 0.022, vertex = false, soft = null } = {}) {
-    const mat = new THREE.MeshPhysicalMaterial({ roughness: rough, metalness: 0, clearcoat: coat, clearcoatRoughness: 0.06, envMapIntensity: 1 }); mat.name = name; if (vertex) mat.vertexColors = true; else { mat.map = this.tex.gear_m; mat.normalMap = this.tex.gear_n; if (coat) { mat.clearcoatNormalMap = this.tex.gear_n; mat.clearcoatNormalScale.set(0.6, 0.6); } }
+    const mat = new THREE.MeshPhysicalMaterial({ roughness: rough, metalness: 0, clearcoat: coat, clearcoatRoughness: 0.06, envMapIntensity: 1 }); mat.name = name; if (vertex) mat.vertexColors = true; else { mat.map = this.tex.gear_m; mat.normalMap = this.tex.gear_n; }
     const dusty = vertex ? '' : DUST, mask = vertex ? 'vColor.rgb' : 'texture2D( map, vMapUv ).rgb', u = { uC0: col(a), uC1: col(b), uSoft: col(soft ?? '#1a1c20'), uDark: { value: dark }, uSnow: this.snow, uDust: { value: name === 'boots' ? 0.7 : 0 } };
     return this.make(mat, { key: `skier-gear${vertex ? 'v' : ''}`, uniforms: u, fragmentPars: `uniform vec3 uC0, uC1, uSoft; uniform float uDark; ${SNOW} float vAo = 1.0, zSoft = 0.0, zDark = 0.0, zMetal = 0.0, snowK = 0.0;`,
       fragment: (f) => f.replace(vertex ? '#include <color_fragment>' : '#include <map_fragment>', glsl`vec3 mk = ${mask}; vAo = 0.12 + 0.88 * mk.r; zMetal = smoothstep( 0.7, 0.85, mk.b ); float mid = smoothstep( 0.2, 0.35, mk.b ) * ( 1.0 - zMetal ); zSoft = mid * smoothstep( 0.2, 0.35, mk.g ); zDark = mid - zSoft;
           diffuseColor.rgb = mix( uC0, uC1, smoothstep( 0.4, 0.6, mk.g ) * ( 1.0 - mid ) ); diffuseColor.rgb = mix( diffuseColor.rgb, vec3( uDark ), zDark ); diffuseColor.rgb = mix( diffuseColor.rgb, uSoft, zSoft ); diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.56, 0.57, 0.59 ), zMetal ); ${dusty}`)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix( mix( mix( roughnessFactor, 0.52, zDark ), 0.88, zSoft ), 0.3, zMetal ); roughnessFactor = mix( roughnessFactor, 0.9, snowK );')
         .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = zMetal * ( 1.0 - snowK );')
+        .replace('#include <clearcoat_normal_fragment_maps>', '#ifdef USE_CLEARCOAT\nclearcoatNormal = normalize( mix( nonPerturbedNormal, normal, 0.6 ) );\n#endif')
         .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>\n${coat ? 'material.clearcoat *= ( 1.0 - max( max( zDark, zSoft ), max( zMetal, snowK ) ) );' : ''}`)
         .replace('#include <lights_fragment_end>', AO) });
   }

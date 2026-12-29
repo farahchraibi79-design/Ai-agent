@@ -50,8 +50,7 @@ def sky_view(H, res, reach=6000, dirs=16):
     for k in range(dirs):
         a = 2 * math.pi * k / dirs
         dx, dz = math.cos(a), math.sin(a)
-        t = np.maximum(_march(H.astype(np.float32), res, dx, dz, -1.0, reach, 1.25), -(-(n[..., 0] * dx + n[..., 2] * dz) / n[..., 1]) * 0 - 9)
-        g = np.arctan(np.maximum(t, 0))                     # horizon elevation
+        g = np.arctan(np.maximum(_march(H.astype(np.float32), res, dx, dz, -1.0, reach, 1.25), 0))      # horizon elevation
         # Integral of max(n.w,0) over the azimuth slice between the horizon and the zenith (Dozier and Frew).
         out += np.maximum(0, n[..., 1] * np.cos(g) ** 2 + (n[..., 0] * dx + n[..., 2] * dz) * (math.pi / 2 - g - np.sin(g) * np.cos(g)))
     return np.clip(out / dirs, 0, 1)

@@ -26,7 +26,7 @@ export function scatterRocks(map, info, obstacles) {
   if (cand.length > budget) { cand.sort((p, q) => p[9] - q[9]); cand.length = budget; }
   for (const [x, z, c, d, e, rock, slope, sx, sz, , talus] of cand) {
     const big = talus < 0.3 && (rock > 0.3 || (field(x, z) > 0.74 && slope > 0.45)), v = big ? (c < 0.24 ? 3 : c < 0.42 ? 4 : c < 0.64 ? 5 : c < 0.80 ? 1 : c < 0.92 ? 2 : 0) : (c < 0.34 ? 0 : c < 0.58 ? 6 : c < 0.80 ? 1 : c < 0.95 ? 2 : 3), s = (0.5 + 0.7 * d * d + (big ? 0.2 : 0)) * (v === 0 ? 0.8 + e : 1), R = I[v].R * s; if (!clear.free(x, z, R + 1.5)) continue;
-    const sink = Math.min(I[v].H * s * 0.42, R * slope * 0.38) + 0.04, y = map.ground(x, z) - sink, yaw = Math.atan2(sx, sz) + (e - 0.5) * 1.5 + (v === 4 ? 1.57 : 0), tint = clamp01(0.5 + (e - 0.5) * 0.9); if (T.add(x, y, z, s, yaw, v, tint, sx, sz, I[v].H * s, R) < 0) break;
+    const sink = Math.min(I[v].H * s * 0.5, R * slope * 0.55) + 0.05, y = map.ground(x, z) - sink, yaw = Math.atan2(sx, sz) + (e - 0.5) * 1.5 + (v === 4 ? 1.57 : 0), tint = clamp01(0.5 + (e - 0.5) * 0.9); if (T.add(x, y, z, s, yaw, v, tint, sx, sz, I[v].H * s, R) < 0) break;
     const co = Math.cos(yaw), si = Math.sin(yaw); for (let q = 0; I[v][`c${q * 4}`] !== undefined; q++) { const cx = I[v][`c${q * 4}`] * s, cz = I[v][`c${q * 4 + 1}`] * s, rr = I[v][`c${q * 4 + 2}`] * s, ox = x + cx * co + cz * si, oz = z + cz * co - cx * si, top = y + I[v][`c${q * 4 + 3}`] * s - map.ground(ox, oz); if (rr > 0.16 && top > 0.22) obstacles.add({ x: ox, z: oz, r: rr, top, kind: 'rock' }); }
   }
   return T.finish();

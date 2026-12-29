@@ -39,16 +39,20 @@ export class Shadows {
     this.lights = [this.near, this.far].map((shadow) => ({ shadow, isPointLight: false, name: 'key' }));
     // Light space: z toward the light, x horizontal.
     const z = this.dir, x = new THREE.Vector3(0, 1, 0).cross(z).normalize(), y = z.clone().cross(x); this.rot = new THREE.Matrix4().makeBasis(x, y, z); this.inv = this.rot.clone().transpose(); this.quat = new THREE.Quaternion().setFromRotationMatrix(this.rot);
-    this.c = [0, 1, 2].map(() => new THREE.Vector3(1e9, 0, 0)); this.t = new THREE.Vector3(); this.f = new THREE.Vector3(); this.m = new THREE.Matrix4(); this.frame = 0; this.dirty = true;
+    this.c = [0, 1, 2].map(() => new THREE.Vector3(1e9, 0, 0)); this.t = new THREE.Vector3(); this.f = new THREE.Vector3(); this.q = new THREE.Vector3(); this.m = new THREE.Matrix4(); this.frame = 0; this.dirty = true;
     const u = ctx.u, tx = this.half.map((h, i) => (2 * h) / this.sizes[i]); u.uShadowNear.value = this.near.map.depthTexture; u.uShadowFar.value = this.far.map.depthTexture;
     u.uShadowTexel.value.set(tx[0], tx[1], tx[2], 1 / RANGE); u.uShadowSize.value.set(size * 2, size, this.sizes[2], this.sizes[2]);
-    const map = ctx.renderer.shadowMap; this.original = map.render; this.last = null;
-    map.render = (lights, scene, camera) => { if (scene !== ctx.scene) return this.original.call(map, lights, scene, camera); this.update(camera); this.original.call(map, this.lights, scene, camera); };
+    this.hook();
+  }
+  /** Takes over the renderer's shadow pass for the game scene. Again after a lost context: three then creates a new shadow map object. */
+  hook() {
+    const { ctx } = this, map = this.map = ctx.renderer.shadowMap, original = this.original = map.render; this.dirty = true;
+    map.render = (lights, scene, camera) => { if (scene !== ctx.scene) return original.call(map, lights, scene, camera); this.update(camera); original.call(map, this.lights, scene, camera); };
   }
   /** Places the cascades for this camera; called by the renderer just before the shadow pass. */
   update(camera) {
     const { focus, u } = this.ctx, cam = this.t.setFromMatrixPosition(camera.matrixWorld), fwd = this.f.set(0, 0, -1).transformDirection(camera.matrixWorld), far = cam.distanceTo(focus);
-    const refresh = this.dirty || ++this.frame % 6 === 0; const centre = new THREE.Vector3();
+    const refresh = this.dirty || ++this.frame % 6 === 0, centre = this.q;
     for (let i = 0; i < 3; i++) {
       const h = this.half[i]; if (i === 2 && !refresh && this.c[2].distanceTo(centre.copy(cam).applyMatrix4(this.inv)) < h * 0.5) continue;
       // Ahead of the camera when the skier is close to it, around the skier when he is filmed from far away.
@@ -61,7 +65,7 @@ export class Shadows {
     }
     cam.applyMatrix4(this.inv); u.uShadowView.value.copy(this.inv); const e = u.uShadowView.value.elements; e[12] = cam.x; e[13] = cam.y; e[14] = cam.z; // applied to camera-relative vectors
   }
-  dispose() { this.ctx.renderer.shadowMap.render = this.original; this.near.dispose(); this.far.dispose(); this.ctx.u.uShadowNear.value = this.ctx.u.uShadowFar.value = null; }
+  dispose() { this.map.render = this.original; this.near.dispose(); this.far.dispose(); this.ctx.u.uShadowNear.value = this.ctx.u.uShadowFar.value = null; }
 }
 
 /** Uniforms every patched material receives (created with the context, before any material compiles). */

@@ -5,8 +5,11 @@ import { GLTFLoader } from '../../../vendor/three/addons/loaders/GLTFLoader.js';
 const BASE = new URL('../../../assets/skier/', import.meta.url).href, cache = new Map();
 const once = (k, make) => { if (!cache.has(k)) cache.set(k, make().catch((e) => { cache.delete(k); throw e; })); return cache.get(k); };
 export const loadModel = (file) => once(file, () => new GLTFLoader().loadAsync(BASE + file).then((g) => g.scene));
-export const loadTexture = (file, { srgb = false, aniso = 4 } = {}) => once(file, async () => {
-  const t = await new THREE.TextureLoader().loadAsync(BASE + file); t.flipY = false; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = aniso; return t;
+/** normal: only x and y are kept (two channels, half the memory; the shader rebuilds z). max: largest side in pixels. */
+export const loadTexture = (file, { srgb = false, normal = false, aniso = 4, max = 4096 } = {}) => once(`${file}@${max}`, async () => {
+  const t = await new THREE.TextureLoader().loadAsync(BASE + file), i = t.image; t.flipY = false; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = aniso; if (normal) t.format = THREE.RGFormat;
+  if (i.width > max) { const c = document.createElement('canvas'); c.width = max; c.height = Math.round((max * i.height) / i.width); const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(i, 0, 0, c.width, c.height); t.image = c; }
+  return t;
 });
 
 let weave = null;

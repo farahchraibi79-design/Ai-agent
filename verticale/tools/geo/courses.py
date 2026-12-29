@@ -177,7 +177,6 @@ def build_courses(site, pistes, H, x0, z0, res):
             s = np.array([line.s[np.argmin(((line.P - q) ** 2).sum(1))] for q in A])
             v = np.interp(s, sp[:, 0], sp[:, 1])
             lat = v ** 2 / np.array(rad) / 9.81
-            half = np.array([[g["x"], g["z"]] for g in gates])
             edge = [min(np.interp(q, line.s, p.wl), np.interp(q, line.s, p.wr)) - abs(np.dot(np.array([g["x"], g["z"]]) - line.at(q), line.at(q, 1) - line.at(q))) - g["width"] / 2 for g, q in zip(gates, s)]
             drop = np.interp(c["start"], line.s, p.h) - np.interp(end, line.s, p.h)
             checks.append(f"{c['id']:<6} {len(gates)} gates, spacing {gap.min():.1f}-{gap.max():.1f} m, drop {drop:.0f} m over {end - c['start']:.0f} m, est. speed mean {(end - c['start']) / sp[-1, 2] * 3.6:.0f} max {sp[:, 1].max() * 3.6:.0f} km/h, "

@@ -28,8 +28,8 @@ const COLOR = /* glsl */`
   vec3 ax = abs( on ); on = normalize( on + ( ax.y > max( ax.x, ax.z ) ? vec3( gb.x, 0.0, gb.y ) : ax.x > ax.z ? vec3( 0.0, gb.x, gb.y ) : vec3( gb.x, gb.y, 0.0 ) ) * 0.55 );
   rkN = normalize( vec3( on.x * vYaw.x + on.z * vYaw.y, on.y, on.z * vYaw.x - on.x * vYaw.y ) );
   float ao = clamp( tx.g * 5.5, 0.0, 1.0 ), rough = gr.z - 0.5; vec2 q = vBase.yz * 1.9; float lump = sin( q.x + 1.7 * sin( q.y * 0.8 ) ) * sin( q.y * 1.13 + 1.3 * sin( q.x * 0.7 ) );
-  float lying = smoothstep( 0.52, 0.74, rkN.y + rough * 0.30 + lump * 0.06 ), drift = smoothstep( 0.42, 0.10, vBase.x + lump * 0.12 + rough * 0.10 - max( rkN.y, 0.0 ) * 0.22 );
-  rkSnow = max( lying, drift ); vec3 stone = tx.rgb * vec3( 1.28, 1.19, 1.09 ) * ( 0.70 + 0.60 * gr.z ) * mix( vec3( 0.86, 0.92, 0.98 ), vec3( 1.14, 1.06, 0.98 ), fract( vYaw.z ) );
+  float lying = smoothstep( 0.52, 0.74, rkN.y + rough * 0.30 + lump * 0.06 ), drift = smoothstep( 0.50, 0.12, vBase.x + lump * 0.20 + rough * 0.12 - max( rkN.y, 0.0 ) * 0.30 );
+  rkSnow = max( lying, drift ); vec3 stone = tx.rgb * vec3( 1.20, 1.16, 1.11 ) * ( 0.70 + 0.60 * gr.z ) * mix( vec3( 0.86, 0.92, 0.98 ), vec3( 1.14, 1.06, 0.98 ), fract( vYaw.z ) );
   stone *= 1.0 - 0.35 * smoothstep( 0.0, 0.5, rkSnow ) * ( 1.0 - rkSnow );                          // wet dark edge under melting snow
   diffuseColor.rgb = mix( stone, vec3( 0.915, 0.93, 0.95 ), rkSnow );`;
 const NORMAL = /* glsl */`

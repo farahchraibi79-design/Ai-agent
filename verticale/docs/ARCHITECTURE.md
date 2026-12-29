@@ -72,7 +72,8 @@ Grids: `near` = 1 m Float32 heights (`data,w,h,res,x0,z0,normals(Uint8 xz),masks
 * `trees.bin`: per tree Int16 x*10, Int16 z*10, Uint8 height*10, Uint8 seed.
 * Optional fields: `pistes[].length`, `pistes[].drop` (m), `lifts[].name`. Height samples sit exactly at `x0 + i*res`; texel `i` of every mask, colour and aux image covers
   `[x0 + i*res, x0 + (i+1)*res)` (its own `res` when the image is smaller than the grid). `near_aux` B already includes the shade of the real forest canopy.
-* `tools/geo/bake.py [ids]` rebuilds the maps from open data (layout in `tools/geo/sites.py`), `tools/geo/check.py` validates them. A bake writes rough medal times: run `node tools/calibrate.mjs` after it.
+* `tools/geo/bake.py [ids]` rebuilds the maps from open data (layout in `tools/geo/sites.py`), `tools/geo/check.py` validates them. A bake writes rough medal times: run `node tools/calibrate.mjs` after it, then
+  `node tools/geo/ride.mjs "map=chamonix&course=dh1"` (autopilot in the real game, props included) and `node tools/ui/bake.mjs` (menu data).
 
 `near` ≤ 2048 samples per side at 2 m (so ≤ 4096 at 1 m). Kickers are analytic (`world/features.js`).
 `world/relief.js` adds metre-scale relief in the loading worker (pure functions, no DOM, no three.js).
@@ -154,7 +155,7 @@ Always **look** at your captures (Read tool on the PNG) and iterate: visual qual
 ## Light, air and units (`world/sky*`, `core/post*`)
 **Unit**: 1.0 = radiance of a white matte surface facing the clear noon sun, so that sun has an irradiance of about pi. All times of day stay in this scale
 (night is lifted to fit); `ctx.env.look.exposure` (1.1 noon .. 2.2 sunset) and the filmic table of `core/post/grade.js` do the rest. Sunlit snow lands at 0.5..1.0,
-snow in the shade at 0.06..0.2 and blue, a bright lamp is 5..20. Everything is drawn in linear HDR to a half-float target: never tone map or encode in a material.
+snow in the shade at 0.06..0.2 and blue, a bright lamp is 5..20. The camera also adapts by about -0.1..+0.7 stop to the picture (`look.key`, `look.adapt`); it does so at once after a cut (`ctx.post.snap = true` forces it). Everything is drawn in linear HDR to a half-float target: never tone map or encode in a material.
 
 * Lit materials (`MeshStandard/Physical/Lambert/Phong`) patched by `ctx.materials` get, with no other work: the key light (`directionalLights[0]`, sun or
   floodlights) times `keyVisibility()`, the moon at night (`directionalLights[1]`), sky + snow bounce through `scene.environment` (no ambient or hemisphere

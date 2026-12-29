@@ -1,22 +1,19 @@
-"""Bakes the playable mountains from open geodata: python bake.py [chamonix zermatt kitzbuhel] [--stage near|far|all]
+"""Bakes the playable mountains from open geodata: python bake.py [chamonix zermatt kitzbuhel]
 
 LiDAR terrain (Mapterhorn mosaic of national models), Copernicus DEM for the horizon, Sentinel-2 winter scenes for the ground
 colour, Meta/WRI canopy heights for the trees. Resort layout: sites.py. File formats: docs/ARCHITECTURE.md.
 Needs numpy scipy numba rasterio pillow; downloads are cached in $VERTICALE_CACHE (default ~/.cache/verticale-geo).
 """
-import json, math, os, sys
+import os, sys
 import numpy as np
 from PIL import Image
-from scipy.ndimage import distance_transform_edt, gaussian_filter, map_coordinates, maximum_filter, zoom, uniform_filter
-import albedo
+from scipy.ndimage import convolve1d, gaussian_filter, maximum_filter, uniform_filter
 from albedo import smooth
-from common import (WWW, cached, canopy_height, copernicus_dem, grid_transform, terrain_model, transform, write_heights, write_json)
-from courses import build_courses, polyline
-from light import normals, sky_view
-from pistes import Grid, Piste, route, smooth01
+from common import WWW, cached, canopy_height, terrain_model
+from pistes import Grid, Piste, route
 from sites import SITES
 
-FAR0, FAR_RES, FAR_N, PAD = -16384, 16, 2048, 64
+FAR0 = -16384
 
 
 def far8(name, s):
@@ -27,7 +24,6 @@ def far8(name, s):
 def fit_grid(fine):
     """Every second sample of `fine`, corrected so that its bilinear interpolation reproduces `fine`: ridges stay sharp."""
     g = np.array([.25, .5, .25])
-    from scipy.ndimage import convolve1d
     down = lambda a: convolve1d(convolve1d(a, g, 0, mode="nearest"), g, 1, mode="nearest")[::2, ::2]
 
     def up(a):
@@ -50,7 +46,6 @@ def snowpack(H, res):
     """A deep winter snow cover over the summer ground: hollows, streams and boulders fill in, crests and cliffs stay."""
     slope = np.degrees(np.arctan(np.hypot(*np.gradient(gaussian_filter(H, 1.0), res))))
     hold = 1 - smooth(36, 50, gaussian_filter(slope, 1.5))
-    fill = H + 1.2 * smooth01(hold)
     a, b = gaussian_filter(H, 3.0 / res), gaussian_filter(H, 7.0 / res)
     rounded = .45 * a + .55 * b
     bump = H - rounded
@@ -75,7 +70,8 @@ def srgb(x):
     return np.where(x < .0031308, 12.92 * x, 1.055 * x ** (1 / 2.4) - .055)
 
 
-def bake_near(name, s, out, report):
+def bake_near(name, s):
+    """Snow-covered 2 m terrain with every run routed, designed and groomed into it."""
     x0, z0, x1, z1 = s["near"]
     res = 2
     w, h = (x1 - x0) // res, (z1 - z0) // res
@@ -103,10 +99,8 @@ def bake_near(name, s, out, report):
         pistes.append(p)
         L = p.line
         g = -np.diff(p.h) / 4
-        r = f"{sp['id']:<10} {L.L:5.0f} m, drop {p.h[0] - p.h[-1]:4.0f} m ({p.h[0]:.0f} -> {p.h[-1]:.0f}), grade mean {(p.h[0] - p.h[-1]) / L.L:.0%} p10/50/90/max " + "/".join(f"{q:.0%}" for q in np.percentile(g, [10, 50, 90, 100])) + \
-            f", min radius {1 / np.abs(L.k).max():.0f} m, cut/fill p5..p95 {np.percentile(p.cut, 5):+.1f}..{np.percentile(p.cut, 95):+.1f} m (extremes {p.cut.min():+.1f}/{p.cut.max():+.1f})"
-        print("  " + r)
-        report.append(r)
+        print("  " + f"{sp['id']:<10} {L.L:5.0f} m, drop {p.h[0] - p.h[-1]:4.0f} m ({p.h[0]:.0f} -> {p.h[-1]:.0f}), grade mean {(p.h[0] - p.h[-1]) / L.L:.0%} p10/50/90/max " + "/".join(f"{q:.0%}" for q in np.percentile(g, [10, 50, 90, 100])) + \
+            f", min radius {1 / np.abs(L.k).max():.0f} m, cut/fill p5..p95 {np.percentile(p.cut, 5):+.1f}..{np.percentile(p.cut, 95):+.1f} m (extremes {p.cut.min():+.1f}/{p.cut.max():+.1f})")
     return dict(x0=x0, z0=z0, res=res, w=w, h=h, raw=raw, H=H, chm=chm, piste=piste, moguls=moguls, dir=(px, pz), pistes=pistes)
 
 
@@ -118,5 +112,5 @@ if __name__ == "__main__":
         out = os.path.abspath(os.path.join(WWW, "assets/maps", name))
         os.makedirs(out, exist_ok=True)
         print(name)
-        near = bake_near(name, s, out, [])
+        near = bake_near(name, s)
         finish(name, s, near, out)

@@ -21,9 +21,9 @@ export class Skier {
     this.grip = [-1, 1].map((k) => new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, Math.sin(TILT), Math.cos(TILT)))); this.bend = [{ value: 0 }, { value: 0 }]; this.meshes = {}; this.owned = [];
   }
   async init() {
-    const low = this.lod > 0, t = (f, o) => loadTexture(f, o), names = ['cloth_n', 'cloth_m', 'gear_n', 'gear_m', 'race_n', 'race_m', ...(low ? [] : ['skin_n'])];
-    const [model, caster, gear, skin_c, ...maps] = await Promise.all([loadModel(low ? 'skier_lod.glb' : 'skier.glb'), low ? null : loadModel('skier_lod.glb'), loadModel('gear.glb'), low ? null : t('skin_c.jpg', { srgb: true }), ...names.map((n) => t(`${n}.jpg`))]);
-    if (this.dead) return; const tex = this.tex = { skin_c }; names.forEach((n, i) => { tex[n] = maps[i]; }); const m = SkeletonUtils.clone(model); this.body.add(m);
+    const low = this.lod > 0, race = OUTFITS[this.wanted % OUTFITS.length]?.suit === 'race'; this.tex = null; this.maps = {};
+    const [model, caster, gear] = await Promise.all([loadModel(low ? 'skier_lod.glb' : 'skier.glb'), low ? null : loadModel('skier_lod.glb'), loadModel('gear.glb'), this.#textures(['gear', ...(low ? [] : ['skin'])]), this.#textures([race ? 'race' : 'cloth'])]);
+    if (this.dead) return; this.tex = this.maps; const m = SkeletonUtils.clone(model); this.body.add(m);
     m.traverse((o) => { if (o.isBone) this.bones[o.name] = o; if (o.isSkinnedMesh) { o.frustumCulled = false; o.castShadow = low; o.receiveShadow = true; this.meshes[o.name] = o; const g = o.geometry; if (g.attributes.uv1) { g.setAttribute('bibUv', g.attributes.uv1); g.deleteAttribute('uv1'); } } });
     const first = Object.values(this.meshes)[0]; for (const o of Object.values(this.meshes)) if (o !== first) { o.skeleton.dispose(); o.bind(first.skeleton, o.bindMatrix); } // one bone texture for all
     if (caster) this.#shadow(caster, first.skeleton);
@@ -34,15 +34,21 @@ export class Skier {
     }
     this.pose = new Pose(this); this.setOutfit(this.wanted); this.setSkis(this.ski); this.ctx.scene.add(this.root); if (this.hidden) this.root.visible = false;
   }
+  /** Loads the texture sets that are not there yet; the race suit's only when somebody wears one. */
+  #textures(sets) {
+    const m = this.maps, max = /low|medium/.test(this.ctx.quality?.tier) ? 1024 : 4096; return Promise.all(sets.filter((k) => !m[`${k}_n`]).map(async (k) => {
+      const [n, o] = await Promise.all([loadTexture(`${k}_n.jpg`, { normal: true, max }), k === 'skin' ? loadTexture('skin_c.jpg', { srgb: true }) : loadTexture(`${k}_m.jpg`)]); m[`${k}_n`] = n; m[k === 'skin' ? 'skin_c' : `${k}_m`] = o; }));
+  }
   /** The hero's shadow is cast by the light meshes: a quarter of the triangles, two draw calls per cascade. They are invisible in the picture. */
   #shadow(model, skeleton) {
-    const mat = this.shadowMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false }); this.casters = {};
+    const mat = this.shadowMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false, fog: false }); this.casters = {};
     model.traverse((o) => { if (!o.isSkinnedMesh) return; const m = new THREE.SkinnedMesh(o.geometry, mat); m.name = `shadow_${o.name}`; m.bind(skeleton, o.bindMatrix); m.frustumCulled = false; m.castShadow = true; m.renderOrder = -1; this.casters[o.name] = m; this.body.add(m); });
   }
   /** Dresses the skier in OUTFITS[i]. */
   setOutfit(i) {
-    i = ((Math.round(i) % OUTFITS.length) + OUTFITS.length) % OUTFITS.length; this.wanted = i; if (!this.tex || i === this.outfit) return; this.outfit = i;
-    const o = this.look = OUTFITS[i], race = o.suit === 'race', old = this.mats, trash = this.owned, M = this.mats = new SkierMaterials(this.ctx.materials, this.tex), sheet = topsheet(o.ski), bib = race ? bibTexture(o.bib, o.bibColors) : null, set = {}; if (old) { M.snow = old.snow; M.flutter = old.flutter; } this.owned = [sheet, ...(bib ? [bib] : [])]; const pack = o.pack ?? ['#22262b', '#c4331a'];
+    i = ((Math.round(i) % OUTFITS.length) + OUTFITS.length) % OUTFITS.length; this.wanted = i; if (!this.tex || i === this.outfit) return; const o = OUTFITS[i], race = o.suit === 'race';
+    if (!this.maps[race ? 'race_n' : 'cloth_n']) { this.#textures([race ? 'race' : 'cloth']).then(() => { if (!this.dead && this.wanted === i) this.setOutfit(i); }, (e) => console.warn('outfit', e)); return; }
+    this.outfit = i; this.look = o; const old = this.mats, trash = this.owned, M = this.mats = new SkierMaterials(this.ctx.materials, this.tex), sheet = topsheet(o.ski), bib = race ? bibTexture(o.bib, o.bibColors) : null, set = {}; if (old) { M.snow = old.snow; M.flutter = old.flutter; } this.owned = [sheet, ...(bib ? [bib] : [])]; const pack = o.pack ?? ['#22262b', '#c4331a'];
     if (this.lod) {
       if (race) set.lod_race = M.lod('race', [...o.cloth.slice(0, 3), o.bibColors[0]], bib); else set.lod_cloth = M.lod('cloth', [...o.cloth, ...o.pants]);
       set.lod_gear = set.lod_pack = M.lod('gear', [...o.helmet, ...o.frame, ...o.gloves, ...o.boots, ...pack, ...o.lens, '#c08a6c', '#c08a6c']);

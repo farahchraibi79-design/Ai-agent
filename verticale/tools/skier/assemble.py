@@ -14,7 +14,10 @@ from PIL import Image
 BUILD = G.BUILD; OUT = os.environ.get('SKIER_OUT') or os.path.abspath(f'{os.path.dirname(os.path.abspath(__file__))}/../../www/assets/skier'); os.makedirs(OUT, exist_ok=True)
 t0 = time.time()
 def log(*a): print(f'{time.time() - t0:6.1f}s', *a, flush=True)
-def save_image(name, a, quality=90): im = Image.fromarray(np.clip(np.round(a * 255), 0, 255).astype(np.uint8)); im.save(f'{OUT}/{name}', quality=quality, subsampling=0, optimize=True) if name.endswith('jpg') else im.save(f'{OUT}/{name}', quality=quality, method=6); log(name, im.size, os.path.getsize(f'{OUT}/{name}') // 1024, 'KB')
+def save_image(name, a, quality=90):
+    """Masks are stored at half size: the shader sharpens their edges again."""
+    if '_m.' in name: a = a.reshape(a.shape[0] // 2, 2, a.shape[1] // 2, 2, -1).mean((1, 3))
+    im = Image.fromarray(np.clip(np.round(a * 255), 0, 255).astype(np.uint8)); im.save(f'{OUT}/{name}', quality=quality, subsampling=0, optimize=True) if name.endswith('jpg') else im.save(f'{OUT}/{name}', quality=quality, method=6); log(name, im.size, os.path.getsize(f'{OUT}/{name}') // 1024, 'KB')
 def smoothstep(a, b, x): t = np.clip((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t)
 
 
@@ -69,7 +72,7 @@ def jacket_details(B, p, front, sleeve):
     # pockets: chest (one side), hands (both), sleeve pass pocket, pit zips
     w = lambda a, b, on, tr: zip_line(np.where(on, segment(p * [1, 1, 0], [*a, 0], [*b, 0])[0], 9), h, tr)
     h, trim = w((-.070, 1.235), (-.098, 1.395), cz, trim)
-    for k in (-1, 1): h, trim = w((k * .118, .955), (k * .152, 1.115), cz, trim)
+    for k in (-1, 1): h, trim = w((k * .092, .965), (k * .122, 1.115), cz, trim)
     d = np.where(arm & (s < 0) & (np.abs(ang) < 1.0), np.hypot(np.clip(np.abs(t - .74) * .54 - .055, 0, 9), (ang - .35) * .05), 9); h, trim = zip_line(d, h, trim)
     d = np.where(arm & (t < .42), np.hypot(np.clip(np.abs(t - .16) * .54 - .11, 0, 9), (np.abs(ang) - 2.9) * .06), np.where(tor & (np.abs(z + .02) < .1), 9, 9)); h, trim = zip_line(d, h, trim)
     for k in (-1, 1): d, _ = segment(p * [1, 1, 0], [k * .135, 1.035, 0], [k * .135, 1.036, 0])
@@ -101,9 +104,9 @@ def hood_details(B, p, front, side):
     x, y, z = p.T; n = len(p); h = np.zeros(n); crown = np.abs(np.abs(x) - .055 - .10 * np.clip(1.70 - y, 0, .3)); h += seam(crown); rim = z + .065 + .0 * y; e = np.abs(rim); h += np.where(z < -.03, seam(np.abs(z + .045)), 0); h += .00012 * noise(p, .011, 7, 2) + .00055 * crumple(p, .065, 42) + .00024 * crumple(p, .028, 62); trim = np.zeros(n); return h, np.ones(n), trim
 
 
-def bib_uv(p):
+def bib_uv(p, back):
     """Rest position -> bib picture (0..1), readable from the front and from the back."""
-    return np.stack([np.where(p[:, 2] < 0, -p[:, 0], p[:, 0]) / .30 + .5, (1.435 - p[:, 1]) / .30], 1)
+    return np.stack([np.where(back, p[:, 0], -p[:, 0]) / .30 + .5, (1.435 - p[:, 1]) / .30], 1)
 
 
 def race_details(B, p, front, side):

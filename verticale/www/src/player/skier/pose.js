@@ -38,10 +38,16 @@ export class Pose {
       B.copy(ANKLE).applyQuaternion(s.skis[m].quat).add(S0[m]); WHITE.setFromMatrixPosition(b[m ? 'thigh_R' : 'thigh_L'].matrixWorld).sub(B).normalize(); A.addScaledVector(WHITE, -gap * 0.9); setPelvis(pel, A, Q);
     }
     for (let i = 0; i < 2; i++) solveLeg(b, i ? 'R' : 'L', S0[i], s.skis[i].quat);
-    this.head(s, tuck); this.arms(flex, tuck, air); this.poles(s, tuck); twistForearms(b);
+    this.head(s, tuck); this.arms(s, flex, tuck, air); this.poles(s, tuck); twistForearms(b);
   }
   /** Hands stay up and in front when the body gets lower or leans in. */
-  arms(flex, tuck, air) { const b = this.k.bones, up = (16 * flex + 12 * Math.abs(this.lean)) * (1 - tuck) * (1 - air) * DEG; for (const S of ['L', 'R']) { b[`upperarm_${S}`].quaternion.premultiply(q1.setFromAxisAngle(B.set(1, 0, 0), up)); b[`forearm_${S}`].quaternion.multiply(q1.setFromAxisAngle(B, -up * 0.25)); } }
+  arms(s, flex, tuck, air) {
+    const b = this.k.bones, free = (1 - tuck) * (1 - air), up = (16 * flex + 12 * Math.abs(this.lean)) * free * DEG; b.chest.updateWorldMatrix(true, false);
+    for (const S of ['L', 'R']) {
+      const arm = b[`upperarm_${S}`], hand = b[`hand_${S}`]; arm.quaternion.premultiply(q1.setFromAxisAngle(B.set(1, 0, 0), up)); b[`forearm_${S}`].quaternion.multiply(q1.setFromAxisAngle(B, -up * 0.25));
+      hand.updateWorldMatrix(true, false); const low = 0.84 - A.setFromMatrixPosition(hand.matrixWorld).sub(s.pos).dot(UP.set(0, 1, 0).applyQuaternion(s.quat)); if (low > 0) arm.quaternion.premultiply(q1.setFromAxisAngle(B, Math.min(low * 1.9, 0.8) * free));
+    }
+  }
   /** Eyes on the line ahead, horizon almost level. */
   head(s, tuck) {
     const b = this.k.bones; b.pelvis.updateWorldMatrix(false, false); let o = b.neck; o.updateWorldMatrix(true, false); const v = s.speed > 2 ? A.copy(s.vel).normalize() : A.set(0, 0, -1).applyQuaternion(s.quat); B.set(1, 0, 0).applyQuaternion(s.quat); v.addScaledVector(B, clamp(this.edge, -1, 1) * 0.30).normalize(); v.y = Math.max(v.y, -0.55) + 0.06;

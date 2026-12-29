@@ -17,7 +17,7 @@ TREES = {
     'classic': dict(seed=8, H=15, R=3.35, base=.6, tr=.19, n=96, snow=.45, e=(34, -14), droop=34, tip=30, cells=('medium', 'light', 'medium', 'heavy'), curtain=1.1, power=.72),
     'tall':   dict(seed=21, H=22, R=2.9, base=2.8, tr=.25, n=108, snow=.35, e=(30, -20), droop=34, tip=30, cells=('light', 'medium', 'light'), curtain=1.25, power=.56, dead=7),
     'bare':   dict(seed=34, H=18, R=2.65, base=7.0, tr=.21, n=70, snow=.45, e=(32, -20), droop=34, tip=26, cells=('medium', 'light', 'heavy'), curtain=1.1, power=.62, dead=18),
-    'laden':  dict(seed=55, H=14, R=2.45, base=.5, tr=.18, n=74, snow=1, e=(16, -30), droop=46, tip=6, cells=('heavy', 'heavy', 'medium'), curtain=.85, power=.66),
+    'laden':  dict(seed=55, H=14, R=2.45, base=.5, tr=.18, n=68, snow=1, e=(16, -30), droop=46, tip=6, cells=('heavy', 'heavy', 'medium'), curtain=.85, power=.66),
     'dense':  dict(seed=13, H=16, R=3.0, base=.5, tr=.2, n=92, snow=.72, e=(26, -22), droop=40, tip=18, cells=('medium', 'heavy', 'heavy', 'light'), curtain=1.05, power=.68),
     'pine':   dict(seed=89, H=12, R=2.9, base=1.5, tr=.24, n=60, snow=.6, e=(48, 2), droop=8, tip=40, cells=('pine',), curtain=0, power=.42),
     'larch':  dict(seed=144, H=17, R=3.2, base=1.8, tr=.155, n=96, snow=.25, e=(40, -4), droop=26, tip=30, cells=('larch',), curtain=.8, power=.70, dead=4),
@@ -95,10 +95,10 @@ def skirt(M, r, tr, rng, sect=14, rise=.2):
 
 def topshoot(M, c, y, H, rng, planes, cell='top'):
     """Leader: crossed vertical cards, base at y."""
-    h = H - y; w = h
+    h = H - y; w = h * .88   # cropped: the neighbouring cells must not bleed in through the mips
     for k in range(planes):
         a = math.pi * k / planes + .3; d = np.array([math.cos(a), 0, math.sin(a)]); o = c(y); T = np.stack([np.stack([o - d * w / 2 + UP * h * t, o + d * w / 2 + UP * h * t]) for t in (0, .5, 1)]); n = np.cross(d, UP); N = np.stack([np.stack([norm(-d * .6 + n * .3 + UP * .5), norm(d * .6 + n * .3 + UP * .5)])] * 3)
-        uv = np.stack([np.stack([cell_uv(cell, np.array(0.), np.array(1 - t)), cell_uv(cell, np.array(1.), np.array(1 - t))]) for t in (0, .5, 1)]); M.grid(T, N, uv, np.array([[.1, .1], [.3, .3], [.5, .5]]), .3, CUR)
+        uv = np.stack([np.stack([cell_uv(cell, np.array(.06), np.array(1 - t * .985)), cell_uv(cell, np.array(.94), np.array(1 - t * .985))]) for t in (0, .5, 1)]); M.grid(T, N, uv, np.array([[.1, .1], [.3, .3], [.5, .5]]), .3, CUR)
 
 
 def grow(name):
@@ -114,7 +114,7 @@ def grow(name):
     for q, (y, az) in enumerate(ys[:n]):
         t = np.clip((y - k['base']) / (H - k['base']), 0, 1); prof = (1 - t) ** k['power'] * min(1, .72 + 2.2 * t); 
         if name == 'pine': prof = math.sin(math.pi * min(1, .28 + .72 * t)) ** .5 * .95 + .1
-        L = max(.62, R * prof * r.uniform(.66, 1.16)); 
+        L = max(.82 if H > 10 else .62, R * prof * r.uniform(.66, 1.16)); 
         if r.uniform() < .07: L *= .6
         e0 = k['e'][0] * t ** 1.2 + k['e'][1] * (1 - t) ** .8 + r.normal(0, 5); b = Bough(c(min(y, H * .98)), az, L, e0, k['droop'] * (.55 + .6 * (1 - t)) * r.uniform(.8, 1.2), k['tip'] * r.uniform(.5, 1.2), r, yaw=r.normal(0, .12))
         cell = k['cells'][int(r.integers(len(k['cells'])))]; sn = k['snow']; fl = 1 if r.uniform() < .5 else -1; flex = min(1, L / 2.6); big = L > 1.25

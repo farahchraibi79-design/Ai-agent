@@ -14,6 +14,7 @@ skier.poles[0 | 1]      // child of hand_L | hand_R, origin in the palm, shaft a
 skier.grip[0 | 1]       // natural orientation of the pole in the fist (quaternion in the hand frame)
 skier.bend[0 | 1].value // curvature of the ski (1/m), bends it in the vertex shader. 0.05 to 0.1 in a hard carve, about -0.01 in the air
 skier.mats.snow.value   // 0..1 powder stuck to boots, trousers, gloves and jacket
+skier.mats.flutter.value // amplitude (m) of the ripples of jacket and trousers in the wind, 0 to 0.0025 (set from the speed)
 skier.pose              // Pose instance (pose.js); replace it to animate: anything with update(dt, state)
 ```
 `setSkis` takes the keys of `SKIS` (physics/skis.js); it follows `state.ski` by itself. `descente` also swaps in the bent poles.
@@ -75,14 +76,16 @@ Pelvis height above the soles 0.881, 0.216 behind the boot centres; ankles 0.31 
 
 * `skier.glb`: one skinned mesh per material: `jacket hood pants racesuit skin helmet goggles_frame goggles_lens gloves boots backpack`. The race suit replaces jacket,
   hood and trousers; the backpack shows when the outfit has one. The fingers are modelled closed on the grip.
-* `skier_lod.glb`: `lod_cloth lod_gear lod_pack lod_race`, same skeleton. Vertex colour red x 16 = palette entry (see `materials.js`).
+* `skier_lod.glb`: `lod_cloth lod_gear lod_pack lod_race`, same skeleton. Vertex colour red x 16 = palette entry (see `materials.js`). The hero also loads it: these
+  meshes cast his shadow (`skier.casters`, invisible in the picture), his own meshes do not cast.
 * `gear.glb`: `ski_L ski_R pole_L pole_R` plus a `library` of ski bodies per discipline, bent poles and simplified versions. Vertex colours = masks.
 * `cloth_*`, `race_*`, `gear_*`, `skin_*`: `_n` tangent space normals made for tangents derived in the shader (`flipY = false`, `normalScale` 1,1), `_m` masks: R occlusion,
-  G and B zone. `skin_c` is an ordinary sRGB albedo.
+  G and B zone, at half size. Normals are uploaded as two channels (`RGFormat`, z rebuilt in the shader). `race_*` loads only when a race suit is worn. `skin_c` is an ordinary sRGB albedo.
 
 ## Rebuilding
 
-`MH_DATA` = MakeHuman `data` folder, `SKIER_BUILD` = scratch folder for intermediate results. Python with numpy, scipy, pillow and `bpy`, plus a C compiler.
+`MH_DATA` = MakeHuman `data` folder, `SKIER_BUILD` = scratch folder for intermediate results, `SKIER_OUT` = output folder (default `www/assets/skier`; the atlases and the
+GLB files of one build belong together, so bake elsewhere and copy everything at the end). Python with numpy, scipy, pillow and `bpy`, plus a C compiler.
 ```
 cd tools/skier
 python sim.py            # drapes trousers, jacket, race suit, hood (cloth.c, XPBD) on the body in his stance
@@ -90,4 +93,7 @@ python skin.py           # head mesh, painted skin
 python assemble.py cloth race gear   # low poly meshes, UV atlases, baked normals and masks
 python export.py         # the three GLB files
 node studio.mjs out.png '{"poses":[{"flex":0.4}],"views":[[-1.2,1.3,-3.2,30]],"outfit":0}'   # contact sheets under the game's own light
+python cycles_check.py out_folder    # the exported GLB in extreme poses, loaded and rendered by Blender
 ```
+Clothing details (seams, zips, pockets, colour zones) are functions of the A-pose position in `assemble.py`; rigid gear is signed distance fields in `gear.py` and
+`equipment.py`, evaluated exactly at every texel while baking. Colours and ski graphics are not in the textures: `outfits.js`, `topsheet.js`.

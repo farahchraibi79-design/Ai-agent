@@ -119,20 +119,20 @@ const MESH_FRAG = /* glsl */`
 varying vec4 vLeaf; varying vec3 vWorldN; varying float vFade; varying vec2 vSnowy; uniform sampler2D uNrm;
 ${ALPHA_PARS}`;
 const MESH_COLOR = /* glsl */`
-  vec4 tx = texture2D( map, vMapUv ), nx = texture2D( uNrm, vMapUv ); vec2 gx = dFdx( vMapUv ), gy = dFdy( vMapUv ); float kind = floor( vLeaf.y + 0.5 );
+  vec4 tx = texture2D( map, vMapUv ), nx = texture2D( uNrm, vMapUv ); vec2 gx = dFdx( vMapUv ), gy = dFdy( vMapUv ); float kind = floor( vLeaf.y + 0.5 ), occ = clamp( vLeaf.x, 0.0, 1.0 ); // samples outside the triangle extrapolate
   float cover = leafCoverage( tx.a, gx, gy, vFade * ( kind > 2.5 ? 1.0 : smoothstep( 0.35, 0.95, length( vAerial ) ) ) ); if ( cover < 0.06 ) discard; diffuseColor.a = cover; // boughs brushing the lens dissolve
   float snow = nx.b, back = gl_FrontFacing ? 0.0 : 1.0; vec3 alb = tx.rgb;
   float gone = max( kind < 1.5 ? vSnowy.x * 0.85 : 0.0, kind < 0.5 ? back * 0.92 : 0.0 ); alb = mix( alb, vec3( 0.026, 0.034, 0.022 ), snow * gone ); snow *= 1.0 - gone;
-  alb *= mix( mix( vec3( 0.80, 0.86, 0.90 ), vec3( 1.16, 1.12, 1.0 ), vLeaf.z ), vec3( 1.0 ), snow );
+  alb *= mix( mix( vec3( 0.80, 0.86, 0.90 ), vec3( 1.16, 1.12, 1.0 ), clamp( vLeaf.z, 0.0, 1.0 ) ), vec3( 1.0 ), snow );
   if ( kind > 3.5 ) alb = vec3( 0.925, 0.94, 0.955 );
   diffuseColor.rgb = alb;`;
 /** World normal bent by the atlas: tangent frame from screen derivatives of the position. */
 const MESH_NORMAL = /* glsl */`
   vec3 N = normalize( vWorldN ); if ( kind < 0.5 && ! gl_FrontFacing ) N = - N; vec3 nonPerturbedNormal = normalize( ( viewMatrix * vec4( N, 0.0 ) ).xyz );
   { vec3 q0 = dFdx( vAerial ), q1 = dFdy( vAerial ); vec3 T = q0 * gy.y - q1 * gx.y, B = q1 * gx.x - q0 * gy.x; float det = gx.x * gy.y - gx.y * gy.x, m = max( dot( T, T ), dot( B, B ) );
-    vec2 b = nx.xy * 2.0 - 1.0; b.y = - b.y; if ( m > 0.0 ) N = normalize( N + ( T * b.x + B * b.y ) * ( inversesqrt( m ) * sign( det ) * ( kind > 2.5 && kind < 3.5 ? 1.1 : 0.75 ) ) ); }
+    vec2 b = nx.xy * 2.0 - 1.0; b.y = - b.y; if ( m > 1e-18 ) N = normalize( N + ( T * b.x + B * b.y ) * ( inversesqrt( m ) * sign( det ) * ( kind > 2.5 && kind < 3.5 ? 1.1 : 0.75 ) ) ); }
   vec3 normal = normalize( ( viewMatrix * vec4( N, 0.0 ) ).xyz );
-  leaf = Leaf( N, snow, kind > 2.5 ? 0.0 : kind > 1.5 ? 0.18 : 0.36, kind > 3.5 ? mix( mix( vLeaf.x, 1.0, 0.3 ), 1.0, smoothstep( 0.35, 0.8, vLeaf.w ) ) : vLeaf.x, normalize( vAerial ), kind > 3.5 ? 1.0 : 0.0 );`;
+  leaf = Leaf( N, snow, kind > 2.5 ? 0.0 : kind > 1.5 ? 0.18 : 0.36, kind > 3.5 ? mix( mix( occ, 1.0, 0.3 ), 1.0, smoothstep( 0.35, 0.8, vLeaf.w ) ) : occ, normalize( vAerial ), kind > 3.5 ? 1.0 : 0.0 );`;
 
 const CARD_FRAG = /* glsl */`
 varying vec3 vRight; varying vec3 vUpv; varying float vFade; varying float vTint; varying vec2 vCell; varying vec4 vFrame; uniform sampler2D uNrm;

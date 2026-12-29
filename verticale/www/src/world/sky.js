@@ -48,7 +48,7 @@ export class Sky {
 
     // Key light
     const key = this.keyDir = env.sunDir.clone(), keyColor = sun.slice(); let sky = dome.irr.slice();
-    if (night) { dirOf(az - 62, 47, key); [1.0, 0.85, 0.62].forEach((c, i) => { keyColor[i] = c * T.flood * Math.PI; }); }
+    if (night) { dirOf(az - 62, 47, key); [1.0, 0.815, 0.585].forEach((c, i) => { keyColor[i] = c * T.flood * Math.PI; }); }
     if (!clear) this.#overcast(w, T, sun, sky, bounce, key, keyColor, night); else { u.uVeil.value.set(0, 0, 0, 0); u.uTerrainSun.value = 1; }
     this.keyColor = keyColor; u.uSunDir.value.copy(key); u.uSunColor.value.fromArray(keyColor); u.uSkyColor.value.fromArray(sky); this.sky = sky;
     this.sun = new THREE.DirectionalLight(); this.sun.color.setRGB(...keyColor); this.sun.intensity = 1; this.group.add(this.sun, this.sun.target);
@@ -65,7 +65,7 @@ export class Sky {
     }
     if (T.sea && clear && map) { this.sea = new CloudSea(this.ctx, Math.max(ground.valley + 330, Math.min(ground.lo - 130, ground.valley + 700)), { sun, sky }); this.group.add(this.sea.mesh); }
     this.group.add(this.dome.mesh); this.env = this.dome.environment(this.ctx.renderer); scene.environment = this.env.texture; scene.environmentIntensity = 1;
-    this.restore = () => { this.env.dispose(); this.env = this.dome.environment(this.ctx.renderer); scene.environment = this.env.texture; this.shadows.dirty = true; }; this.ctx.renderer.domElement.addEventListener('webglcontextrestored', this.restore); // render targets do not survive a lost context
+    this.restore = () => { this.env.dispose(); this.env = this.dome.environment(this.ctx.renderer); scene.environment = this.env.texture; this.shadows.hook(); }; this.ctx.renderer.domElement.addEventListener('webglcontextrestored', this.restore); // render targets do not survive a lost context
     scene.fog = new THREE.Fog(0xffffff); // switches the aerial perspective chunk on
 
     // Average colour of the distance, for particles and sprites that do not use applyAerial.
@@ -89,7 +89,7 @@ export class Sky {
     const base = night ? [0.86, 0.9, 1.0].map((c) => c * L) : white.map((c, i) => L * (c * (1 - w.warm) + tint[i] * w.warm));
     u.uVeilLow.value.fromArray(base).multiplyScalar(0.96); u.uVeilHigh.value.fromArray(base).multiplyScalar(1.1); u.uVeilSun.value.fromArray(night ? [0.5, 0.6, 0.8] : tint).multiplyScalar(L * w.glow); u.uVeilDir.value.copy(this.ctx.env.sunDir);
     u.uVeil.value.set(3.912 / w.visibility, w.banks, Math.min(260, w.visibility * 0.8), w.swirl); u.uTerrainSun.value = 0;
-    for (let i = 0; i < 3; i++) { sky[i] = base[i] * w.ground; bounce[i] = base[i] * 0.9; if (night) keyColor[i] *= 0.8; else keyColor[i] = (0.35 * base[i] + 0.65 * tint[i] * L) * w.key * Math.PI; }
+    for (let i = 0; i < 3; i++) { sky[i] = base[i] * w.ground; bounce[i] = base[i] * 0.9; if (!night) keyColor[i] = (0.35 * base[i] + 0.65 * tint[i] * L) * w.key * Math.PI; }
     if (!night) { const s = this.ctx.env.sunDir; key.set(s.x, 0, s.z).normalize().multiplyScalar(0.62).setY(0.78).normalize(); }
   }
   #define(name, on) {

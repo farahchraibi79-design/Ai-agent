@@ -19,12 +19,31 @@ def clean_labels(t, lab, smooth=4, small=40):
     same = lab[a] == lab[b]; return connected_components(sparse.csr_matrix((np.ones(same.sum()), (a[same], b[same])), (n, n)), directed=False)[1]
 
 
-def unwrap(v, t, chart, res=2048, margin=5, weight=None):
-    """v: positions used for flattening (rest shape), chart: face labels. Returns uv per corner (glTF convention, v down) and metres per uv unit."""
+def density(v, t, uv):
+    """Linear texel density of every triangle (uv units per metre) and its area in 3D; negative density = mirrored in its chart."""
+    A = np.linalg.norm(np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]]), axis=1); d1, d2 = uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]; B = d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]; return np.sign(B) * np.sqrt(np.abs(B) / np.maximum(A, 1e-12)), A
+
+
+def flatten(v, t, chart):
+    """Blender's stretch minimising solver, one call for all charts. Returns uv per corner."""
     import bpy, preview as P
     P.reset(); ob = P.mesh('u', v, t); me = ob.data; assert len(me.polygons) == len(t), 'degenerate faces'; me.uv_layers.new(name='uv'); a, b, e = face_graph(t); cut = {tuple(x) for x in e[chart[a] != chart[b]].tolist()}; ev = np.empty(len(me.edges) * 2, np.int32); me.edges.foreach_get('vertices', ev)
     me.edges.foreach_set('use_seam', np.array([tuple(sorted(q)) in cut for q in ev.reshape(-1, 2).tolist()])); bpy.context.view_layer.objects.active = ob; ob.select_set(True); bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT'); bpy.ops.uv.select_all(action='SELECT')
-    bpy.ops.uv.unwrap(method='ANGLE_BASED', margin=0); bpy.ops.uv.minimize_stretch(iterations=40); bpy.ops.object.mode_set(mode='OBJECT'); uv = np.empty(len(me.loops) * 2); me.uv_layers[0].data.foreach_get('uv', uv); uv = uv.reshape(-1, 3, 2)
+    bpy.ops.uv.unwrap(method='MINIMUM_STRETCH', iterations=60, no_flip=True, margin=0); bpy.ops.object.mode_set(mode='OBJECT'); uv = np.empty(len(me.loops) * 2); me.uv_layers[0].data.foreach_get('uv', uv); return uv.reshape(-1, 3, 2)
+
+
+def unwrap(v, t, chart, res=2048, margin=5, weight=None, rounds=5):
+    """v: positions used for flattening (rest shape), chart: face labels. Charts that do not flatten well are cut in two and tried again.
+    Returns uv per corner (glTF convention, v down) and metres per uv unit."""
+    chart = chart.copy(); cen = v[t].mean(1)
+    for k in range(rounds + 1):
+        uv = flatten(v, t, chart); r, A = density(v, t, uv); again = False
+        for c in np.unique(chart):
+            m = np.nonzero(chart == c)[0]; q = r[m]; q = q * np.sign(np.sum(q * A[m]) or 1); med = np.median(q[q > 0]) if (q > 0).any() else 1; bad = A[m][(q < med * .55) | (q > med * 1.9)].sum() / A[m].sum()
+            if bad < .04 or len(m) < 12 or k == rounds: continue
+            again = True; d = cen[m] - cen[m].mean(0); ax = np.linalg.svd(d - 0, full_matrices=False)[2][0]; s = d @ ax; chart[m[s > np.median(s)]] = chart.max() + 1
+        if not again: break
+        a, b, _ = face_graph(t); same = chart[a] == chart[b]; chart = connected_components(sparse.csr_matrix((np.ones(same.sum()), (a[same], b[same])), (len(t), len(t))), directed=False)[1]
     # equal texel density: scale every chart by its area ratio, optionally weighted
     A3 = np.linalg.norm(np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]]), axis=1); d1, d2 = uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]; A2 = np.abs(d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]); isl = []
     for c in np.unique(chart):

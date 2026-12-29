@@ -79,7 +79,7 @@ export class Post {
     const cam = v.setFromMatrixPosition(camera.matrixWorld).clone(), sp = s.vel.length(); if (sp < 3 || cam.distanceTo(s.pos) > 30) return;
     const d = s.vel.clone().divideScalar(sp), z = d.clone().transformDirection(camera.matrixWorldInverse), f = -z.z; if (Math.abs(f) < 0.25) return; // seen from the side: the camera pans with him
     u.uFoe.value.set(((z.x / f) * P[0]) * 0.5 + 0.5, ((z.y / f) * P[5]) * 0.5 + 0.5, f); u.uGround.value.copy(s.normal); const height = Math.max(0.3, cam.clone().sub(s.pos).dot(s.normal));
-    mo.set(sp * 0.014 * Math.min(1, (fx.speed - 0.12) * 2.2), height, 1, 0);
+    mo.set(sp * 0.011 * Math.min(1, (fx.speed - 0.12) * 2.2), height, 1, 0);
     const c1 = s.pos.clone().addScaledVector(s.normal, 0.85), depth = Math.max(0.6, cam.distanceTo(c1)); c1.project(camera); const rad = (1.25 / depth) * P[5] * 0.5; u.uSkier.value.set(c1.x * 0.5 + 0.5, c1.y * 0.5 + 0.5, rad, rad * 1.05);
   }
   dispose() { this.#free(); this.u.tLut.value?.dispose(); this.meterRt.dispose(); for (const m of [this.meter, this.dof, this.karis, this.down, this.up, this.shafts, ...this.finals.values()]) m.dispose(); this.quad.geometry.dispose(); }

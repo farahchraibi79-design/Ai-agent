@@ -7,8 +7,8 @@ from scipy.ndimage import distance_transform_edt, gaussian_filter, maximum_filte
 import albedo
 from albedo import smooth
 from common import CACHE, cached, copernicus_dem, transform, write_heights, write_json
-from courses import build_courses, check_jumps, polyline
-from light import normals, sky_view
+from courses import build_courses, polyline
+from light import sky_view
 from pistes import Grid, smooth01
 
 FAR0, FAR_RES, FAR_N, PAD = -16384, 16, 2048, 64
@@ -23,10 +23,8 @@ def far_heights(name, s, near):
     """16 m far grid and the 8 m version it comes from, both with the groomed near terrain written in."""
     from bake import far8, fit_grid
     F = far8(name, s).astype(np.float64).copy()
-    n, k = near, 4
+    n = near
     h, w = n["H"].shape
-    c = n["H"][:h // k * k, :w // k * k].reshape(h // k, k, w // k, k).mean((1, 3))                  # centres at x0 + 3, +11...
-    J, I = np.mgrid[0:F.shape[0], 0:F.shape[1]]
     x, z = FAR0 - 512 + np.arange(F.shape[1]) * 8, FAR0 - 512 + np.arange(F.shape[0]) * 8
     i = np.where((x > n["x0"] + 8) & (x < n["x0"] + w * 2 - 10))[0]
     j = np.where((z > n["z0"] + 8) & (z < n["z0"] + h * 2 - 10))[0]

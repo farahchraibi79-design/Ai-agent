@@ -81,7 +81,7 @@ SITES = {
                  way=[(-640, 1010), (-775, 720), (-615, 485), (-548, 290), (-508, 100), (-430, -50), (-262, -300), (40, -365), (640, -640)],
                  jumps=4, runout=80),
             dict(id="gansberg", name="Le Mur du Gansberg", level="rouge", width=42, sigma=30, tree=.7, gr=(.2, .4, .55), gmax=.55, stiff=1500,
-                 way=[(-560, -110), (-440, -330), (-230, -470), (330, -720), (660, -700)], runout=50),
+                 way=[(-560, -110), (-440, -330), (-235, -470), (-90, -650), (230, -665), (660, -700)], runout=50),
             dict(id="sapins", name="La Sapinière", level="noire", width=34, sigma=30, tree=.35, gr=(.2, .4, .7), gmax=.66, stiff=1500,
                  way=[(-330, 455), (130, 420), (560, 180), (980, -130)], mogul=(760, 980), runout=60),
             dict(id="adret", name="Versant du Soleil", level="rouge", rmin=95, width=44, sigma=36, tree=.8, gr=(.12, .24, .32), gmax=.4, stiff=3000,
