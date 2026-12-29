@@ -1,0 +1,18 @@
+// Everything that identifies the app. Edit this file, or put your own values in Config/Local.xcconfig (ignored by git).
+
+// Unique identifier of the app at Apple. With a free Apple account it must be one that nobody else uses, e.g. com.your-name.verticale
+PRODUCT_BUNDLE_IDENTIFIER = com.verticale.ski
+
+// Team ID (10 characters): Xcode > Settings > Accounts, or developer.apple.com > Membership. Empty = choose it in Signing & Capabilities.
+DEVELOPMENT_TEAM =
+CODE_SIGN_STYLE = Automatic
+
+// Public version, then build number (must increase with every upload to App Store Connect).
+MARKETING_VERSION = 1.0.0
+CURRENT_PROJECT_VERSION = 1
+
+// Game Center needs a paid Apple Developer account and leaderboards created in App Store Connect. To turn it on: set YES and uncomment the next line.
+GAME_CENTER_ENABLED = NO
+// CODE_SIGN_ENTITLEMENTS = Config/Verticale.entitlements
+
+#include? "Local.xcconfig"
