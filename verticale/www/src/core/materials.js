@@ -5,11 +5,12 @@
  */
 import * as THREE from 'three';
 import { AERIAL_PARS } from '../world/atmosphere.glsl.js';
+import { SUNMAP_PARS } from '../world/sunmap.glsl.js';
 
-// World-space vector camera -> fragment, available as vAerial in every fogged material.
+// World-space vector camera -> fragment, available as vAerial in every fogged material (world position = cameraPosition + vAerial).
 THREE.ShaderChunk.fog_pars_vertex = `#ifdef USE_FOG\nvarying vec3 vAerial;\n#endif`;
 THREE.ShaderChunk.fog_vertex = `#ifdef USE_FOG\nvAerial = ( vec4( mvPosition.xyz, 0.0 ) * viewMatrix ).xyz;\n#endif`;
-THREE.ShaderChunk.fog_pars_fragment = `#ifdef USE_FOG\nvarying vec3 vAerial;\n${AERIAL_PARS}\n#endif`;
+THREE.ShaderChunk.fog_pars_fragment = `#ifdef USE_FOG\nvarying vec3 vAerial;\n${AERIAL_PARS}\n${SUNMAP_PARS}\n#endif`;
 THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG\ngl_FragColor.rgb = applyAerial( gl_FragColor.rgb, vAerial );\n#endif`;
 
 export class Materials {

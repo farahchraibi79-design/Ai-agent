@@ -61,8 +61,9 @@ Grids: `near` = 1 m Float32 heights (`data,w,h,res,x0,z0,normals(Uint8 xz),masks
 ### Files in `assets/maps/<id>/`
 * `map.json`: `id name peak region country lat lon`, `near{x0,z0,res:2,w,h,min,q,file,masks,aux}`, `far{…,color,masks}`,
   `outer{…}`, `trees{file,count}`, `pistes[{id,name,level:'verte'|'bleue'|'rouge'|'noire',points:[[x,z,width]]}]`,
-  `courses[{id,name,discipline:'sl'|'gs'|'dh'|'park'|'free',piste,start:[x,z,heading°],finish:[x,z,heading°],gates:[{x,z,heading,width,color:'rouge'|'bleu'}],medals:{gold,silver,bronze}}]`
-  (gate `x,z` = centre of the passage, `width` = opening, line of poles ⟂ heading),
+  `courses[{id,name,discipline:'sl'|'gs'|'dh'|'park'|'free',piste,start:[x,z,heading°],finish:[x,z,heading°],gates:[{x,z,heading,width,color:'rouge'|'bleu',turn:1|-1}],medals:{gold,silver,bronze}}]`
+  (gate `x,z` = centre of the passage, `width` = opening, line of poles ⟂ heading; `turn` +1 = the racer turns right
+  there, around the *turning pole*, which stands at the right-hand end of the opening; -1 mirrored),
   `features[{type:'kicker',x,z,heading,length,height,width}]`, `lifts[{type:'chair'|'gondola',from:[x,z],to:[x,z]}]`,
   `buildings[{type:'chalet'|'restaurant'|'station'|'hut',x,z,heading}]`, `pois[{name,elev,x,z}]`, `attribution[]`.
 * `*_h.bin`: quantised (`h = min + q*n`), plane-predicted, zigzag varint, gzip. See `tools/geo/common.py: write_heights`.
@@ -72,6 +73,10 @@ Grids: `near` = 1 m Float32 heights (`data,w,h,res,x0,z0,normals(Uint8 xz),masks
 
 `near` ≤ 2048 samples per side at 2 m (so ≤ 4096 at 1 m). Kickers are analytic (`world/features.js`).
 `world/relief.js` adds metre-scale relief in the loading worker (pure function, no imports beyond `core/math.js`).
+
+### Sun visibility
+`world/sunmap.glsl.js` exports `terrainSun(vec2 worldXZ)` (0 in the shadow of a mountain, 1 in the sun), compiled into every
+patched material. The terrain owner fills it (textures added to `ctx.u`), the sky owner multiplies the directional light by it.
 
 ## Player state (`game.physics.state` = `ctx.player`)
 
