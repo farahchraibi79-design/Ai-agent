@@ -340,8 +340,11 @@ def play():
     marks = [15, 60, 150, 300, 480]
 
     def progress(t):
+        # No picture while the loading time is being measured: on the shared runner, simctl can hold the whole simulator for a minute.
         if marks and t > marks[0]:
-            screenshot(udid, f"loading-{marks.pop(0)}s", True)
+            mark = marks.pop(0)
+            if mark >= 300:
+                screenshot(udid, f"loading-{mark}s", True)
             print("status:", game.status[-1] if game.status else "nothing received yet", flush=True)
 
     ready = game.wait("ready", READY_TIMEOUT, progress)
