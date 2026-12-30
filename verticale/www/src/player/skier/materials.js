@@ -7,7 +7,7 @@ import { weaveTexture } from './assets.js';
 
 const col = (v) => ({ value: v.isColor ? v : new THREE.Color(v) }), glsl = String.raw;
 /** The blackest cloth still gives back 4 % of the light: folds stay readable in the sun. */
-const BLACK = 0.040, fabric = (v) => { const c = new THREE.Color(v), l = c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722, d = Math.max(0, BLACK - l); c.r += d; c.g += d; c.b += d * 1.12; return c; };
+const BLACK = 0.040; export const fabric = (v, black = BLACK) => { const c = new THREE.Color(v), l = c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722, d = Math.max(0, black - l); c.r += d; c.g += d; c.b += d * 1.12; return c; };
 // Occlusion from the mask, applied to sky light, and softly to the key light in deep folds.
 const AO = glsl`
 #include <lights_fragment_end>

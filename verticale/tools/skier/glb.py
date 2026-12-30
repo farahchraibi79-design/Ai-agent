@@ -20,15 +20,19 @@ class Glb:
         for i, m in enumerate(self.j['materials']):
             if m['name'] == name: return i
         self.j['materials'].append(dict(name=name, pbrMetallicRoughness=dict(baseColorFactor=[*color, 1], roughnessFactor=rough, metallicFactor=metal))); return len(self.j['materials']) - 1
-    def primitive(self, v, t, n, uv, material, joints=None, weights=None, uv2=None, color=None):
+    def target(self, dv, dn):
+        """Morph target: displacements of position (m, 16 bits) and normal (8 bits). Zeros take no room in the file."""
+        if not np.any(dv): i = len(self.j['accessors']); self.j['accessors'] += [dict(componentType=5122, normalized=True, count=len(dv), type='VEC3', min=[0, 0, 0], max=[0, 0, 0]), dict(componentType=5120, normalized=True, count=len(dv), type='VEC3')]; return dict(POSITION=i, NORMAL=i + 1)
+        p = np.zeros((len(dv), 4), np.int16); p[:, :3] = np.round(np.clip(dv, -1, 1) * 32767); n = np.zeros((len(dn), 4), np.int8); n[:, :3] = np.round(np.clip(dn, -1, 1) * 127); i = self.acc4(p, 'VEC3', 8); self.j['accessors'][i] |= dict(min=(p[:, :3].min(0) / 32767).tolist(), max=(p[:, :3].max(0) / 32767).tolist()); return dict(POSITION=i, NORMAL=self.acc4(n, 'VEC3', 4))
+    def primitive(self, v, t, n, uv, material, joints=None, weights=None, uv2=None, color=None, fold=None):
         n8 = np.zeros((len(v), 4), np.int8); n8[:, :3] = np.round(np.clip(n, -1, 1) * 127); at = dict(POSITION=self.acc(v.astype(np.float32), 'VEC3', target=34962, bounds=True), NORMAL=self.acc4(n8, 'VEC3', 4), TEXCOORD_0=self.acc(np.round(np.clip(uv, 0, 1) * 65535).astype(np.uint16), 'VEC2', True, 34962))
         if uv2 is not None: at['TEXCOORD_1'] = self.acc(uv2.astype(np.float32), 'VEC2', target=34962)   # not clamped: runs past the picture
         if color is not None: at['COLOR_0'] = self.acc(np.round(np.clip(color, 0, 1) * 255).astype(np.uint8), 'VEC4', True, 34962)
         if joints is not None: at['JOINTS_0'] = self.acc(joints.astype(np.uint8), 'VEC4', target=34962); at['WEIGHTS_0'] = self.acc(weights.astype(np.uint8), 'VEC4', True, 34962)
-        i = t.ravel(); return dict(attributes=at, indices=self.acc(i.astype(np.uint16 if len(v) < 65536 else np.uint32), 'SCALAR', target=34963), material=material)
+        i = t.ravel(); q = dict(attributes=at, indices=self.acc(i.astype(np.uint16 if len(v) < 65536 else np.uint32), 'SCALAR', target=34963), material=material); return q | (dict(targets=[self.target(*fold)]) if fold is not None else {})
     def acc4(self, a, kind, stride):   # three component attribute stored with 4 byte stride
         i = self.acc(a.view(np.uint8) if False else a, 'VEC4', True, 34962); self.j['accessors'][i]['type'] = 'VEC3'; self.j['bufferViews'][-1]['byteStride'] = stride; return i
-    def mesh(self, name, prims): self.j['meshes'].append(dict(name=name, primitives=prims)); return len(self.j['meshes']) - 1
+    def mesh(self, name, prims): self.j['meshes'].append(dict(name=name, primitives=prims, **(dict(weights=[0.], extras=dict(targetNames=['fold'])) if 'targets' in prims[0] else {}))); return len(self.j['meshes']) - 1
     def node(self, name, parent=None, **k):
         self.j['nodes'].append(dict(name=name, **k)); i = len(self.j['nodes']) - 1
         if parent is None: self.j['scenes'][0]['nodes'].append(i)

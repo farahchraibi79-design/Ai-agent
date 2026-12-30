@@ -16,6 +16,7 @@ skier.bend[0 | 1].value // curvature of the ski (1/m), bends it in the vertex sh
 skier.mats.snow.value   // 0..1 powder stuck to boots, trousers, gloves and jacket
 skier.mats.flutter.value // amplitude (m) of the ripples of jacket and trousers in the wind, 0 to 0.0025 (set from the speed)
 skier.mats.sway.value   // Vector3, m, world: lag of hem, hood and backpack behind the chest (set from the animator)
+skier.fold              // [0..1], how far he is folded up (`folded()` in ik.js): weight of the morph target `fold`, shared by every garment, his shadow and the backpack
 skier.pose              // Animator (animator.js); anything with update(dt, state) will do. skier.pose.first = true forgets the past
 skier.celebrate(kind)   // 'gold' | 'silver' | 'bronze' | 'record': arms in the air while he stops, then out of breath. Shown again in the replay
 skier.cheer()           // a fist in the air without stopping (big trick)
@@ -79,6 +80,12 @@ positions deform the least and the folds of the clothes fall where they should. 
 clavicle y ±6, upperarm 62 with z ±30, forearm 78 with z ∓8, hand -4, thigh 66 with z ±4, shin -66, foot 22 with z ∓4.
 Pelvis height above the soles 0.881, 0.216 behind the boot centres; ankles 0.31 apart.
 
+### The fold
+Skinned from that stance alone, the back of the jacket stays a straight tube and stands 13 cm off a man in a tuck. So the jacket is draped a second time in the tuck (`Body.tuck()`, `python sim.py tuck`) and the difference is shipped as one morph target, `fold`,
+of `jacket hood pants backpack lod_cloth lod_pack` (`export.py`: `folded()`, `pack_down()`, `morph()`). Its weight follows hips and spine: 0 below 80 degrees between chest and thighs, 1 from 145. Sleeves have none, the arms are elsewhere every time.
+`lod_gear` has an empty one because it shares its material with `lod_pack`: a material that is used with and without morph targets needs two programs. For the same reason `limbs()` keeps the target. `over_boots()` keeps the top of the boots inside the trousers at every bend of the knee.
+Checked by `tests/skier-clothes.test.mjs` (under 6 cm between back and jacket in the tuck and in every folded grab).
+
 ## Animation (`player/skier/animator.js`, `player/skier/anim/`)
 
 No clip, no key frame: everything follows from the player state, once per picture, about 0.04 ms on a desktop, without creating objects.
@@ -116,7 +123,8 @@ node --test tests/skier-animation.test.mjs
 
 ### First person
 The lens (`camera/helmet.js`) sits a hand behind the eyes and looks lower than he does; the horizon always stays in the picture. `Hands.lens` tells the arms where it is: the wrists stay in the lower corners, one on each side of the
-skis, elbows bent and below the picture (the sleeve comes up from the bottom edge), poles spread a little, and the skis run 28 cm further forward than they really are so that their tips show (`FORWARD`, animator.js). Pole plants, gates and grabs still win. `limbs()` in skier.js cuts the sleeves
+skis, elbows bent and below the picture (the sleeve comes up from the bottom edge), the poles point outwards (`VIEW.out/down/back` in hands.js, in the frame of the lens): under the sleeve nobody would see that the fists hold something. The head of the grip stands 3 cm out of the fist, its cap in the second colour of the pole,
+and no glove is darker than `GLOVE` (skier.js). The skis run 28 cm further forward than they really are so that their tips show (`FORWARD`, animator.js). Pole plants, gates and grabs still win. `limbs()` in skier.js cuts the sleeves
 and trouser legs out of the garments (another index, same vertices). No ground streaks in this view: an action camera in the sun is sharp (`ctx.motionBlur`).
 
 ## Cameras (`player/camera/`)
@@ -127,7 +135,7 @@ menu film on a stretch of piste in the sun. Lenses go down to 4.6 degrees for th
 ## Files (`www/assets/skier/`)
 
 * `skier.glb`: one skinned mesh per material: `jacket hood pants racesuit skin helmet goggles_frame goggles_lens gloves boots backpack`. The race suit replaces jacket,
-  hood and trousers; the backpack shows when the outfit has one. The gloves are closed fists modelled round the grip (`glove()` in `gear.py`: four fingers wrapped round the shaft, thumb over the index, strap of the pole round the wrist),
+  hood and trousers; the backpack shows when the outfit has one. The gloves are closed fists modelled round the grip (`glove()` in `gear.py`: four fingers wrapped round the shaft, thumb closed on top of the index, strap of the pole round the wrist),
   so the pole may only lean 11 degrees in them (20 when its tip is planted, `SLIP` in `rig.js`): the wrist turns, or the pole gives way.
 * `skier_lod.glb`: `lod_cloth lod_gear lod_pack lod_race`, same skeleton. Vertex colour red x 16 = palette entry (see `materials.js`). The hero also loads it: these
   meshes cast his shadow (`skier.casters`, invisible in the picture), his own meshes do not cast.
@@ -141,7 +149,7 @@ menu film on a stretch of piste in the sun. Lenses go down to 4.6 degrees for th
 GLB files of one build belong together, so bake elsewhere and copy everything at the end). Python with numpy, scipy, pillow and `bpy`, plus a C compiler.
 ```
 cd tools/skier
-python sim.py            # drapes trousers, jacket, race suit, hood (cloth.c, XPBD) on the body in his stance
+python sim.py            # drapes trousers, jacket, race suit, hood (cloth.c, XPBD) on the body in his stance, then the jacket again in the tuck
 python skin.py           # head mesh, painted skin
 python assemble.py cloth race gear   # low poly meshes, UV atlases, baked normals and masks
 python export.py         # the three GLB files

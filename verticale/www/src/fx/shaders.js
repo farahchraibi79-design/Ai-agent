@@ -52,35 +52,44 @@ export const PLUME_VERTEX = /* glsl */`
 attribute vec4 iA; // birth place, birth time
 attribute vec4 iB; // birth velocity, life
 attribute vec4 iC; // size at birth, size at death, drag (1/s), stretch along the motion
-attribute vec4 iD; // tile + random, opacity, spin (rad/s), kind + share of the sunlight that reaches this depth of the plume (0 plume, 1 clings to the ground, 2 solid, 3 shadow on the snow, 4 plume of a weak flow)
+attribute vec4 iD; // tile + random, opacity, spin (rad/s), kind + share of the sunlight that reaches this depth of the plume (0 plume, 1 clings to the ground, 2 solid, 3 shadow on the snow, 4 plume of a weak flow, 5 plume that may stand alone)
 uniform float uNow, uNear, uLocalSun, uPixelSize; uniform vec3 uAir, uCamVel, uBody;
 varying vec2 vUv; varying vec4 vFx; // opacity, threshold of the dissolve map, its softness, glitter (-1: shadow)
-varying float vAbove, vShade; varying vec4 vGnd; // vGnd: radiance of the snow below, and how much of the puff is lit like it
+varying float vAbove, vShade; varying vec4 vGnd; varying vec4 vTie; varying float vTone; // vGnd: radiance of the snow below, and how much of the puff is lit like it. vTie: how much its light is measured against that snow, how far it has melted into it, blur (mip levels), what such a cloud sends back on average; vTone: what it may, in times the light of the ground
 ${GROUND}
 ${LIGHT}
 ${PHASE}
 ${WORLD}
+/** Radiance of the snow on the ground below c (ground at height g there), of which the key light reaches the share lit: same law as RE_Direct_Terrain (world/terrain/snow.glsl.js). */
+vec3 groundLight( vec3 c, float g, float lit ) {
+  vec3 n = normalize( vec3( g - groundH( c.xz + vec2( 0.8, 0.0 ) ), 0.8, g - groundH( c.xz + vec2( 0.0, 0.8 ) ) ) ), V = normalize( cameraPosition - c );
+  float nl = dot( n, uSnowSunDir ), m0 = clamp( nl, 0.06, 1.0 ), m1 = clamp( dot( n, V ), 0.10, 1.0 ), ang = acos( clamp( - dot( uSnowSunDir, V ), - 1.0, 1.0 ) ) * 57.2958;
+  float shape = mix( 1.0, min( ( 1.247 + 1.186 * ( m0 + m1 ) + 5.157 * m0 * m1 + 11.1 * exp( - 0.087 * ang ) + 1.1 * exp( - 0.014 * ang ) ) / ( 4.0 * ( m0 + m1 ) ), 2.3 ), 0.85 );
+  return uSnowSun * lit * max( nl + 0.02, 0.0 ) * smoothstep( - 0.04, 0.10, nl ) * shape * 0.95 + uSnowAmb * 0.86;
+}
 void main() {
   float age = uNow - iA.w, t = age / iB.w;
-  gl_Position = vec4( 0.0, 0.0, 2.0, 1.0 ); vUv = vec2( 0.0 ); vFx = vec4( 0.0 ); vAbove = 0.0; vShade = 0.0; vSun = vec4( 0.0 ); vLit = 0.0; vGnd = vec4( 0.0 );
+  gl_Position = vec4( 0.0, 0.0, 2.0, 1.0 ); vUv = vec2( 0.0 ); vFx = vec4( 0.0 ); vAbove = 0.0; vShade = 0.0; vSun = vec4( 0.0 ); vLit = 0.0; vGnd = vec4( 0.0 ); vTie = vec4( 0.0 ); vTone = 1.0;
   vAirT = vec3( 1.0 ); vAirS = vec3( 0.0 );
   if ( age < 0.0 || t >= 1.0 ) return;
-  float tile = floor( iD.x ), rnd = fract( iD.x ), k = iC.z, kind = floor( iD.w ); bool thin = kind == 4.0; if ( thin ) kind = 0.0;
+  float tile = floor( iD.x ), rnd = fract( iD.x ), k = iC.z, kind = floor( iD.w ); bool thin = kind == 4.0, lone = kind == 5.0; if ( kind > 3.5 ) kind = 0.0;
 
   // Exact flight under gravity with linear drag towards the air's velocity (particles.js #arrange does the same sum to sort).
   vec3 drift = uAir * min( 1.0, k * 0.25 ) - vec3( 0.0, 9.81 / k, 0.0 ), rel = iB.xyz - drift; float decay = exp( - k * age );
   vec3 c = iA.xyz + drift * age + rel * ( 1.0 - decay ) / k, vel = drift + rel * decay;
   float size = mix( iC.x, iC.y, kind == 2.0 ? 0.0 : ( 1.0 - exp( - 3.0 * t ) ) * 1.052 );
+  float late = kind == 0.0 ? smoothstep( 0.38, 1.0, t ) : 0.0; size *= 1.0 + 0.6 * late;      // the last part of its life: it spreads and thins out evenly, never into islands
 
   // Turbulence shared by neighbours: the cloud folds as a whole.
   float swirl = kind == 2.0 ? 0.0 : min( age, 1.6 ) * min( 1.0, k * 0.16 );
   vec3 q = iA.xyz * 1.3 + vec3( uNow * 0.7, rnd * 1.5, - uNow * 0.5 );
   c += swirl * vec3( 0.20 * sin( q.z * 1.7 + q.y ) + 0.09 * sin( q.x * 4.1 ), 0.13 * sin( q.x * 2.1 + q.z ) + 0.08 * sin( q.z * 3.7 ), 0.20 * sin( q.x * 1.9 - q.y ) + 0.09 * sin( q.z * 4.3 ) );
 
-  // A puff does not dim, it is eaten away: the threshold climbs through the dissolve map until nothing is left. Grains go one by one, powder in rags.
-  bool grain = tile > 7.5 && tile < 11.5, rag = ! grain && tile > 3.5; float worn = pow( t, grain ? 1.8 : 1.35 );
+  // At first a puff is eaten into: the threshold climbs through the dissolve map. Then it stops climbing and the puff dissolves as a whole. Grains go one by one.
+  bool grain = tile > 7.5 && tile < 11.5, rag = ! grain && tile > 3.5; float worn = pow( grain ? t : 0.62 * ( 1.0 - exp( - t / 0.62 ) ), grain ? 1.8 : 1.35 );
   float faint = 1.0 - iD.y;                                                  // thin snow has soft edges, packed snow crisp ones
   vec3 wear = kind == 2.0 ? vec3( 0.30, 0.30, 0.25 ) : grain ? vec3( 0.03 + 0.55 * worn, 0.34 + 0.30 * faint, 1.0 ) : rag ? vec3( 0.95 * worn, 0.62 + 0.45 * faint - 0.30 * t, 0.25 ) : vec3( 0.93 * worn, 0.42 + 0.75 * faint - 0.25 * t, 0.25 );
+  wear.y += 0.55 * late;
   if ( kind == 1.0 ) wear = vec3( 0.02 + 0.10 * t, grain ? 0.45 : 0.85, 0.0 );      // a breath of snow thins out as a whole
 
   float g = groundH( c.xz ), h = c.y - g, op = iD.y;
@@ -91,7 +100,7 @@ void main() {
     c.xz += ( s * position.y * min( 2.2, 0.6 + 0.35 / uSnowSunDir.y ) + vec2( s.y, - s.x ) * position.x ) * size * 0.5;
     c.y = groundH( c.xz ) + 0.03; vec4 mvPosition = viewMatrix * vec4( c, 1.0 );
     vLit = keyAt( c ) * uLocalSun; op *= vLit * smoothstep( 0.0, 0.10, t ) * ( 1.0 - smoothstep( 0.6, 1.0, t ) ) * smoothstep( uNear * 0.5, uNear * 2.0, - mvPosition.z ); if ( op < 0.004 ) return;
-    vUv = ( cell + position.xy * 0.5 ) * 0.25; vFx = vec4( op, wear.x * 0.7, 0.7, - 1.0 ); vAbove = 1.0;
+    vUv = ( cell + position.xy * 0.5 ) * 0.25; vFx = vec4( op, wear.x * 0.5, 0.9, - 1.0 ); vAbove = 1.0;
     gl_Position = projectionMatrix * vec4( mvPosition.xyz * 0.997, 1.0 ); airTo( c );
     return;
   }
@@ -99,11 +108,12 @@ void main() {
   else { float rest = size * ( kind == 1.0 ? 0.20 : 0.12 ); if ( g > - 1e4 && h < rest ) { op *= smoothstep( - 1.1, 0.0, h ); c.y = g + rest; } }
 
   vec4 mv = viewMatrix * vec4( c, 1.0 ); float dist = - mv.z;
-  op *= smoothstep( uNear * 0.35, uNear + size * 0.6, dist ) * smoothstep( 0.0, 0.05, t + 0.03 ) * ( 1.0 - smoothstep( 0.86, 1.0, t ) ) * ( kind == 2.0 ? 1.0 : kind == 1.0 ? ( 1.0 - t ) * ( 1.0 - 0.4 * t ) : 1.0 - ( grain ? 0.97 : thin ? 0.90 : 0.70 ) * worn );     // the last ones to go must not be seen going
+  op *= smoothstep( uNear * 0.35, uNear + size * 0.6, dist ) * smoothstep( 0.0, 0.05, t + 0.03 ) * ( 1.0 - smoothstep( 0.86, 1.0, t ) ) * ( kind == 2.0 ? 1.0 : kind == 1.0 ? ( 1.0 - t ) * ( 1.0 - 0.4 * t ) : ( 1.0 - ( grain ? 0.97 : thin ? 0.90 : 0.70 ) * worn ) * ( 1.0 - late ) * ( 1.0 - late ) );     // the last ones to go must not be seen going
   // The skier stays readable: snow between him and the camera is thinned along the line of sight.
   vec3 toBody = uBody - cameraPosition, toC = c - cameraPosition; float far = length( toBody ), s0 = dot( toC, toBody ) / max( far, 1e-3 );
   if ( kind != 2.0 && s0 < far + 0.2 && far < 16.0 ) op *= mix( 0.30, 1.0, smoothstep( 0.25, 1.0 + 0.35 * size, length( toC - toBody * ( s0 / max( far, 1e-3 ) ) ) ) );
-  if ( op < 0.004 ) return; wear.y += kind == 2.0 ? 0.0 : 0.55 * smoothstep( 0.12, 0.6, size / dist );        // what fills the picture is out of focus: no hard edge
+  if ( op < 0.004 ) return; 
+  float soft = kind == 2.0 ? 0.0 : smoothstep( 0.04, 0.30, 0.5 * projectionMatrix[1][1] * size / dist ); wear.y += 0.55 * soft;      // by its share of the height of the picture: what is that large is out of focus and has no edge, neither in its outline nor in its relief
 
   // Sprite axes in view space: along the apparent motion when stretched, otherwise turned at random.
   float ang = rnd * 6.2832 + iD.z * age; vec2 ay = vec2( - sin( ang ), cos( ang ) ), stretch = vec2( 1.0 );
@@ -123,14 +133,19 @@ void main() {
   vec3 L = mat3( viewMatrix ) * uSnowSunDir; vSun.xyz = vec3( dot( L.xy, ax ), dot( L.xy, ay ), L.z );
   vSun.w = forwardLobe( dot( normalize( c - cameraPosition ), uSnowSunDir ) );
   vLit = keyAt( c ) * ( g > - 1e4 ? uLocalSun : 1.0 );
-  // Thin snow near the ground has the brightness of that ground, whatever its own shape: same law as RE_Direct_Terrain (world/terrain/snow.glsl.js).
-  vGnd.w = kind == 2.0 || g < - 1e4 ? 0.0 : kind == 1.0 ? 1.0 : ( thin ? 0.85 : 0.0 ) * ( 1.0 - smoothstep( 0.12, 0.75, h ) );
-  if ( vGnd.w > 0.0 ) {
-    vec3 n = normalize( vec3( g - groundH( c.xz + vec2( 0.8, 0.0 ) ), 0.8, g - groundH( c.xz + vec2( 0.0, 0.8 ) ) ) ), V = normalize( cameraPosition - c );
-    float nl = dot( n, uSnowSunDir ), m0 = clamp( nl, 0.06, 1.0 ), m1 = clamp( dot( n, V ), 0.10, 1.0 ), ang = acos( clamp( - dot( uSnowSunDir, V ), - 1.0, 1.0 ) ) * 57.2958;
-    float shape = mix( 1.0, min( ( 1.247 + 1.186 * ( m0 + m1 ) + 5.157 * m0 * m1 + 11.1 * exp( - 0.087 * ang ) + 1.1 * exp( - 0.014 * ang ) ) / ( 4.0 * ( m0 + m1 ) ), 2.3 ), 0.85 );
-    vGnd.rgb = uSnowSun * vLit * max( nl + 0.02, 0.0 ) * smoothstep( - 0.04, 0.10, nl ) * shape * 0.95 + uSnowAmb * 0.86;
-  }
+  // Snow in the air near the snow on the ground is measured against it: vTie.x of a plume (the fragment shader keeps it from ever being the darker of the two), all of what clings, most of a thin flow; a lump keeps some of its own shade.
+  bool over = g > - 1e4; vGnd = vec4( over ? groundLight( c, g, vLit ) : vec3( 0.0 ), ! over || kind == 2.0 ? 0.0 : kind == 1.0 ? 1.0 : ( thin ? 0.85 : 0.0 ) * ( 1.0 - smoothstep( 0.12, 0.75, h ) ) );
+  vTie = vec4( over ? ( kind == 2.0 ? 0.7 : 1.0 ) * ( 1.0 - 0.5 * smoothstep( 0.7, 2.2, h ) - 0.5 * smoothstep( 2.2, 5.0, h ) ) : 0.0, late, soft * ( 2.7 + max( 0.0, log2( size / ( dist * uPixelSize * 256.0 ) ) ) ), 1.0 );
+  const vec3 Y = vec3( 0.2126, 0.7152, 0.0722 ); float G = max( dot( vGnd.rgb, Y ), 1e-4 ), sky = dot( uSnowAmb, Y );
+  // What such a cloud sends back on average, and what it may: the camera sees its bright side or its dark one, but none is darker than the ground, and the brightest does not burn out. A low sun brushes the ground and hits the cloud in full (R).
+  vTie.w = max( dot( uSnowSun, Y ) * vLit * ( 0.30 + 0.76 * mix( 0.56, 0.90, vSun.z > 0.0 ? vSun.z * vSun.z : 0.0 ) + 0.25 * vSun.w ) * mix( 0.70, 0.93, 0.5 + 0.5 * vSun.z ) + sky * 0.80, 1e-4 );
+#ifdef KEY_FLOOD
+  const float LIFT = 0.10, SIDE = 0.17; if ( lone ) vTie.x *= 0.70;          // a burst keeps some light of its own, or it would melt into the piste
+#else
+  const float LIFT = 0.03, SIDE = 0.07; if ( lone ) vTie.x *= 0.35;                                    // by day the piste itself is close to the white of the picture: what stands out there is the relief of the cloud, above all in the large billows of powder
+  if ( kind == 0.0 && tile < 3.5 ) vTie.x *= 1.0 - 0.65 * smoothstep( 0.65, 1.05, iC.y ) * smoothstep( 0.70, 0.95, iB.w );
+#endif
+  float R = max( vTie.w / G - 1.0, 0.0 ); vTone = 1.0 + LIFT + SIDE * ( 1.0 - sky * 0.86 / G ) + 0.45 * R * R / ( R * R + 8.0 );
   bool flip = rnd > 0.5 && kind == 0.0; vUv = ( cell + position.xy * vec2( flip ? - 0.5 : 0.5, 0.5 ) ) * 0.25; if ( flip ) vSun.x = - vSun.x;
   vShade = fract( iD.w ) * 1.0101; vFx = vec4( op, wear );
   gl_Position = projectionMatrix * mv;
@@ -140,21 +155,25 @@ void main() {
 export const PLUME_FRAGMENT = /* glsl */`
 #include <common>
 uniform sampler2D uMapA, uMapB; uniform float uNow;
-varying vec2 vUv; varying vec4 vFx; varying float vAbove, vShade; varying vec4 vGnd;
+varying vec2 vUv; varying vec4 vFx; varying float vAbove, vShade; varying vec4 vGnd; varying vec4 vTie; varying float vTone;
 ${LIGHT}
 void main() {
-  vec3 b = texture2D( uMapB, vUv, vFx.w > 0.9 ? - 0.8 : 0.0 ).rgb; float raw = b.z;
+  vec3 b = texture2D( uMapB, vUv, vTie.z + ( vFx.w > 0.9 ? - 0.8 : 0.0 ) ).rgb; float raw = b.z;
   float op = smoothstep( vFx.y, vFx.y + vFx.z, raw ) * vFx.x * clamp( vAbove, 0.0, 1.0 );
   if ( op < 0.003 ) discard;
   vec3 col;
   if ( vFx.w < - 0.5 ) col = uSnowAmb * 0.86;
   else {
-    vec3 a = texture2D( uMapA, vUv ).rgb, w = vSun.xyz * vSun.xyz; float open = ( a.x + a.y + a.z + b.x ) * 0.25;                              // open: how far this spot is from the heart of the puff
+    vec3 a = texture2D( uMapA, vUv, vTie.z ).rgb, w = vSun.xyz * vSun.xyz; float open = ( a.x + a.y + a.z + b.x ) * 0.25;                              // open: how far this spot is from the heart of the puff
     float side = w.x * ( vSun.x > 0.0 ? a.x : a.y ) + w.y * ( vSun.y > 0.0 ? a.z : b.x ) + w.z * ( vSun.z > 0.0 ? min( 1.0, 0.32 + 0.95 * open ) : b.y );
     float thin = 1.0 - 0.75 * raw, spark = fract( sin( dot( floor( vUv * 620.0 ), vec2( 12.9898, 78.233 ) ) + floor( uNow * 24.0 ) * 0.37 ) * 43758.5453 );
-    float sun = ( 0.13 + 0.84 * side ) * vShade + vSun.w * ( 0.30 + b.y ) * thin * 0.75 * ( 0.35 + 0.65 * vShade ) + vFx.w * step( 0.955, spark ) * ( 0.4 + 1.6 * vSun.w ) * raw * vShade;
+    float sun = ( 0.30 + 0.76 * side ) * mix( 0.45, 1.0, vShade ) + vSun.w * ( 0.30 + b.y ) * thin * 0.75 * ( 0.10 + 0.90 * vShade ) + vFx.w * step( 0.955, spark ) * ( 0.4 + 1.6 * vSun.w ) * raw * vShade;
     col = uSnowSun * ( vLit * sun ) + mix( uSnowLow, uSnowAmb, 0.35 + 0.5 * a.z ) * ( ( 0.80 + 0.34 * open ) * mix( 0.80, 1.04, vShade ) ) + uSnowBounce * ( vLit * b.x );
-    col = mix( col, vGnd.rgb * ( 0.96 + 0.12 * raw + 0.30 * vSun.w * vLit * thin ), vGnd.w );
+    // Snow does not absorb: what enters a cloud of it comes out again, on every side, and the piste lights it from below. So its dark side is no darker than the piste, and its bright side stands out less the more it has thinned out.
+    float own = dot( col, vec3( 0.2126, 0.7152, 0.0722 ) ), rel = own / vTie.w - 1.0, tone = vTone * ( 1.0 + ( rel < 0.0 ? 1.0 : 0.32 ) * rel ), ground = dot( vGnd.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ); tone = tone > 1.02 ? tone : 1.02 - ( 0.28 - 0.18 * vTie.x ) * ( 1.0 - exp( ( tone - 1.02 ) / ( 0.28 - 0.18 * vTie.x ) ) );
+    vec3 hue = mix( vGnd.rgb, col * ( ground / max( own, 1e-4 ) ), 0.5 + 1.2 * clamp( vTone - 1.2, 0.0, 0.35 ) );      // as bright as the ground; at sunset the cloud is in the sun while the ground is half in the light of the sky
+    col = mix( col, hue * mix( min( tone, 1.8 ), 1.05, 0.9 * vTie.y ), vTie.x );
+    col = mix( col, hue * ( 0.96 + 0.12 * raw + 0.30 * vSun.w * vLit * thin ), vGnd.w );
   }
 ${OUTPUT}
 }`;

@@ -58,7 +58,7 @@ def tube(path, radius, seg=8, ridges=None):
     v = (path[:, None] + r * (np.cos(a)[None, :, None] * u[:, None] + np.sin(a)[None, :, None] * w[:, None])).reshape(-1, 3); i = np.arange(len(path) * seg).reshape(-1, seg); j = np.roll(i, -1, 1); return v, np.stack([i[:-1], i[1:], j[1:], j[:-1]], 2).reshape(-1, 4)
 
 
-LENGTH = 1.20; HEAD = .072   # pole length, height of its top above the palm
+LENGTH = 1.2275; HEAD = .0995   # pole length, height of its top above the palm: the knob stands 3 cm out of the fist
 
 
 def pole(bent=False, lod=False):
@@ -71,13 +71,15 @@ def pole(bent=False, lod=False):
     def add(v, f, c): n = normals(v, f); out.append((v, tris(f) if f.shape[1] == 4 else f, n, np.tile(c, (len(v), 1)) if np.ndim(c) == 1 else c))
     rad = np.interp(ys, [y1, y1 + .25, -.05], [.0045, .0062, .0084]); v, f = tube(line(ys), rad, 4 if lod else 10); c = np.tile([1, 0, 0, 1.], (len(v), 1)); c[(v[:, 1] < -.80) & (v[:, 1] > -.98), 1] = 1; add(v, f, c)
     if lod: return merge(out)
-    y = np.array([.074, .072, .066, .058, .050, .040, .030, .021, .012, .003, -.006, -.015, -.024, -.033, -.042, -.051, -.060, -.062]); r = np.array([.004, .0125, .0170, .0178, .0150, .0142, .0158, .0142, .0158, .0142, .0157, .0141, .0154, .0140, .0150, .0142, .0118, .0085]); v, f = tube(np.stack([0 * y, y, -.0035 * np.sin((.07 - y) * 24)], 1), r, 12); add(v, f, np.array([1, 0, .5, 1.]))
+    y = np.array([.074, .064, .052, .040, .030, .021, .012, .003, -.006, -.015, -.024, -.033, -.042, -.051, -.060, -.062]); r = np.array([.0148, .0140, .0140, .0142, .0158, .0142, .0158, .0142, .0157, .0141, .0154, .0140, .0150, .0142, .0118, .0085]); lean = lambda y: np.stack([0 * y, y, -.0035 * np.sin((.07 - np.minimum(y, .07)) * 24)], 1); v, f = tube(lean(y), r, 12); add(v, f, np.array([1, 0, .5, 1.]))
+    oval = lambda v: v * [1, 1, 0] + v[:, 2:] * [0, 0, 1] * (1 + .22 * np.clip((v[:, 1:2] - .072) / .014, 0, 1))      # the head: longer fore and aft, black below, a flat cap in the second colour of the pole on top; it stands 3 cm out of the fist
+    for y, r, c in (([.0738, .0775, .0820, .0860, .0874], [.0148, .0152, .0168, .0181, .0181], 0), ([.0874, .0888, .0920, .0950, .0973, .0988, .0995], [.0181, .0187, .0189, .0180, .0154, .0105, .0002], 1)): v, f = tube(lean(np.array(y)), np.array(r), 16); add(oval(v), f, np.array([1, c, .5 - .5 * c, 1.]))
     tip = line(np.array([y1 + .035, y1 + .034, y1 + .012, y1])); v, f = tube(tip, [.0045, .0062, .0052, .0018], 8); add(v, f, np.array([1, 0, 1, 1.]))
     # basket: cone hub, ring, spokes
     c0 = line(np.array([y1 + .075]))[0]; R = .024 if bent else .046; seg = 20; a = np.linspace(0, 2 * np.pi, seg + 1)[:-1]; cs = np.stack([np.cos(a), 0 * a, np.sin(a)], 1); prof = [(.0055, .016), (.0088, .012), (.0100, .001), (R * .55, -.0015), (R * .86, -.003), (R, -.001), (R, .0015), (R * .84, .0005), (R * .5, .0020), (.0088, .005), (.0055, .006)]
     v = np.concatenate([c0 + cs * r_ + [0, h, 0] for r_, h in prof]); i = np.arange(len(v)).reshape(-1, seg); j = np.roll(i, -1, 1); f = np.stack([i[:-1], j[:-1], j[1:], i[1:]], 2).reshape(-1, 4); add(v, f, np.array([1, 1, 0, 1.]))
     # strap: from the head of the grip into the hollow between thumb and index; the glove carries the rest of it
-    v, f = g.ribbon([[0, .064, .010], [.002, .069, .024], [.004, .060, .037], [.005, .044, .039], [.004, .028, .031]], [[0, 1, .3], [0, .9, .6], [.1, .4, 1], [.1, -.1, 1], [.1, -.5, 1]], .0176, .0020, 9); add(v, f, np.array([.9, 0, .5, 1.]))
+    v, f = g.ribbon([[0, .066, .010], [.005, .0735, .025], [.012, .068, .0365], [.017, .053, .0385], [.018, .034, .0290]], [[0, 1, .3], [.1, .9, .6], [.3, .4, 1], [.4, -.1, 1], [.4, -.5, 1]], .0176, .0020, 9); add(v, f, np.array([.9, .5, .5, 1.]))
     return merge(out)
 
 

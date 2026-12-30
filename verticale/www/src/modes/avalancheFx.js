@@ -151,7 +151,7 @@ export class AvalancheFx {
     const bx = (this.bx = 65), by = (this.by = 36), b = new THREE.BufferGeometry(), I = []; b.setAttribute('position', new THREE.BufferAttribute(new Float32Array(bx * by * 3), 3).setUsage(THREE.DynamicDrawUsage)); b.setAttribute('aCloud', new THREE.BufferAttribute(new Float32Array(bx * by * 2), 2).setUsage(THREE.DynamicDrawUsage));
     for (let j = 0; j < by - 1; j++) for (let i = 0; i < bx - 1; i++) { const a = j * bx + i; I.push(a, a + bx, a + 1, a + 1, a + bx, a + bx + 1); } b.setIndex(I);
     const m = this.borderMat = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.ZeroFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
-    const low = this.ctx.quality.tier === 'low'; m.defines = { ...m.defines, NEWTON: low ? 1 : 2 }; if (low) m.defines.LOWQ = 1;      // reads the shadow maps exactly as the ground does
+    const low = this.ctx.quality.tier === 'low'; m.defines = { ...m.defines, NEWTON: 2 }; if (low) m.defines.LOWQ = 1;      // reads the shadow maps exactly as the ground does
     this.ctx.materials.patch(m, { key: `avalanche-border${low ? '-low' : ''}`, uniforms: { ...this.ctx.terrain.heightUniforms, ...T, uSnowAmb: air?.uSnowAmb ?? one(), uSnowSun: air?.uSnowSun ?? one() }, vertexPars: `attribute vec2 aCloud; varying vec2 vCloud; varying vec3 vSlope; ${HEIGHT_PARS}`, fragmentPars: `varying vec2 vCloud; varying vec3 vSlope; ${HEIGHT_PARS} uniform vec3 uSnowAmb, uSnowSun, uAhead; ${CLOUD_EDGE}`,
       vertex: (v) => v.replace('#include <begin_vertex>', /* glsl */`vec2 at = position.xz; float gh = terrainHeight( at ); vCloud = aCloud; vSlope = vec3( gh - terrainHeight( at + vec2( 0.7, 0.0 ) ), 0.7, gh - terrainHeight( at + vec2( 0.0, 0.7 ) ) ); vec3 transformed = vec3( at.x, gh + 0.03, at.y );`)
         .replace('#include <project_vertex>', NEARER),
@@ -159,9 +159,6 @@ export class AvalancheFx {
         float edge = cloudEdge( vCloud ), dark = 1.0 - smoothstep( - 10.0, 4.0, edge ); if ( edge > 3.8 || edge < - 15.0 ) discard; vec3 n = normalize( vSlope ), rel = vAerial;
         // Where the two shadows meet, a hand's breadth between this sheet and the snow would draw a bright line: go on along the line of sight to the true ground.
         if ( edge < - 6.0 && edge > - 12.0 ) for ( int i = 0; i < NEWTON; i ++ ) { vec3 r = normalize( rel ); rel += r * clamp( ( cameraPosition.y + rel.y - terrainHeight( cameraPosition.xz + rel.xz ) ) * n.y / max( - dot( n, r ), 0.04 ), - 2.0, 2.0 ); }
-        #ifdef LOWQ
-        rel += uAhead * 0.06;      // rather too dark than too light by a finger: see the seam below
-        #endif
         float nl = dot( n, uSunDir ), m0 = clamp( nl, 0.06, 1.0 ), m1 = clamp( - dot( n, normalize( rel ) ), 0.10, 1.0 ), ang = acos( clamp( dot( uSunDir, normalize( rel ) ), - 1.0, 1.0 ) ) * 57.2958;       // how bright snow is from here: RE_Direct_Terrain
         float key = keyVisibility( rel, n ) * max( nl + 0.02, 0.0 ) * mix( 1.0, min( ( 1.247 + 1.186 * ( m0 + m1 ) + 5.157 * m0 * m1 + 11.1 * exp( - 0.087 * ang ) + 1.1 * exp( - 0.014 * ang ) ) / ( 4.0 * ( m0 + m1 ) ), 2.3 ), 0.85 );
         vec3 air = uFogColor * ( exp( length( vAerial ) * ( uFogDensity + uVeil.x ) ) - 1.0 ), sun = uSnowSun * key, amb = uSnowAmb * 0.88 + air; diffuseColor = vec4( ( amb + sun * ( 1.0 - dark ) ) / ( amb + sun ), 1.0 );      // 0.88: the ground is not as open to the sky as a card`).replace('#include <fog_fragment>', '') });
@@ -284,8 +281,8 @@ export class AvalancheFx {
     // 5. The trees it reaches.
     if (hot && near > 0.3 && (this.treeT -= dt) <= 0) { this.treeT = 0.45; const s = w.s - 6 + 46 * r() * near, u = w.lateral + (r() < 0.5 ? -1 : 1) * (9 + 26 * r()); path.at(s, at); ctx.vegetation?.shake?.(at.x + Math.cos(at.heading) * u, at.z + Math.sin(at.heading) * u, 0.5 + 0.5 * near); }
     // 6. The shadow of the cloud: 44 m behind him when the front is at 60 m, at his skis at 35 m, all over him at 20 m.
-    if (this.border) this.border.visible = false;
-    const o = this.shade, deep = smoothstep(0.02, 0.3, this.close) * (st.live ? 1 : this.power); o.visible = deep > 0.02; if (!o.visible) return;
+    if (this.border) this.border.visible = false; (ctx.u.uShadowSoft ?? {}).value = 0;
+    const o = this.shade, deep = smoothstep(0.02, 0.3, this.close) * (st.live ? 1 : this.power); o.visible = deep > 0.02; if (!o.visible) return; (ctx.u.uShadowSoft ?? {}).value = 1;      // tier low: see keyShadow()
     const { nx, ny, row } = this.sheet, P = o.geometry.attributes.position, C = o.geometry.attributes.aCloud, L = ctx.env.keyDir ?? ctx.env.sunDir, H = 42, S0 = w.s - 36, DS = 5.4, k0 = clamp(st.t / 6, 0, 1), lead = (v) => frontLead(v, st.t) * k0 - 100 * smoothstep(28, 64, Math.abs(v)), reach = (ctx.env.night ? 6 + 20 * near : 10 + 32 * near) - 45 * (1 - deep); this.cloud.uT.value = this.boil.value; this.cloud.uReach.value = reach; this.cloud.uFront.value.set(st.t, k0); this.cloud.uAhead.value.set(Math.sin(st.heading), 0, -Math.cos(st.heading));       // the floodlights are all there is at night
     for (let j = 0, i = 0; j < ny; j++) { const s = S0 + j * DS; path.at(s, at); const cs = Math.cos(at.heading), sn = Math.sin(at.heading), q = j * 5; row[q] = at.x; row[q + 1] = at.z; row[q + 2] = cs; row[q + 3] = sn; for (let k = 0; k < nx; k++, i++) { const v = (k / (nx - 1) - 0.5) * 130, u = v + st.axis, x = at.x + cs * u, z = at.z + sn * u, y = map.height(x, z); P.setXYZ(i, x + L.x * H, y + L.y * H, z + L.z * H); C.setXY(i, v, s - st.s); } }
     // Its border: columns closer together near the skier, each from where the shadow is full to where the sun is whole again.
@@ -297,5 +294,5 @@ export class AvalancheFx {
     P.needsUpdate = C.needsUpdate = true; const far = ctx.sky?.shadows, edge = st.s + reach; if (far && Math.abs(edge - (this.drawnAt ?? 1e9)) > 2.5) { this.drawnAt = edge; far.dirty = true; }      // the widest cascade is redrawn now and then only: never let it lag behind the painted border
   }
 
-  dispose() { this.dead = true; if (this.ctx.particles?.blast) this.ctx.particles.blast.amount = 0; this.ctx.scene.remove(this.group); for (const m of [this.puffs, this.blocks, this.runners, this.crystals, this.shade, this.border]) m?.geometry.dispose(); this.blocks?.dispose(); this.runners?.dispose(); for (const m of [this.mat, this.blockMat, this.fineMat, this.shadeMat, this.gobo, this.borderMat, this.seamMat]) m?.dispose(); this.tex?.dispose(); }
+  dispose() { this.dead = true; (this.ctx.u.uShadowSoft ?? {}).value = 0; if (this.ctx.particles?.blast) this.ctx.particles.blast.amount = 0; this.ctx.scene.remove(this.group); for (const m of [this.puffs, this.blocks, this.runners, this.crystals, this.shade, this.border]) m?.geometry.dispose(); this.blocks?.dispose(); this.runners?.dispose(); for (const m of [this.mat, this.blockMat, this.fineMat, this.shadeMat, this.gobo, this.borderMat, this.seamMat]) m?.dispose(); this.tex?.dispose(); }
 }

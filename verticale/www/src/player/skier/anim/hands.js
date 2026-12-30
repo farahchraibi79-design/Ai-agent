@@ -9,8 +9,9 @@ import { Poles } from './poles.js';
 const V = () => new THREE.Vector3(), two = (f) => [f(), f()], A = V(), B = V(), G = V(), W = V(), OFF = V(), HINT = V(), SEG = V(), HIT = V(), UP = new THREE.Vector3(0, 1, 0), Q = new THREE.Quaternion(), E = new THREE.Euler();
 /** Reasons to have the tip in the snow, and where the hole is: ahead of the boots, to the side (m). */
 const HUT = 1, PUSH = 2, TURN = 3, STAND = 4, AHEAD = [0, 0.80, 0.20, 0.62, 0.22], ASIDE = [0, 0.31, 0.40, 0.55, 0.44], TOUCH = 0.55;            // s: length of the pole gesture in the physics
-/** Where the wrists may be in the picture of the goggles, 0 centre .. 1 edge, how far from the lens (m), and how far from the shoulder: elbows stay bent. */
-const VIEW = { x0: 0.34, x1: 0.76, y0: -0.80, y1: -0.52, z0: 0.34, z1: 0.52, reach: 0.475 };
+/** Where the wrists may be in the picture of the goggles, 0 centre .. 1 edge, how far from the lens (m), and how far from the shoulder: elbows stay bent. Then the direction of the pole seen from the lens: outwards rather than back under the
+ * sleeve, where nobody would see that the fist holds something; nearly level in a tall picture, which it leaves at once. */
+const VIEW = { x0: 0.34, x1: 0.76, y0: -0.80, y1: -0.52, z0: 0.34, z1: 0.52, reach: 0.475, out: 0.92, down: -0.33, back: 0.20 };
 
 export class Hands {
   constructor(rig, bank, body, fall, lite) {
@@ -32,7 +33,7 @@ export class Hands {
 
     // ---- the pole
     const palm = this.palm[i], see = this.lens.w * (1 - this.contact[i]) * (S.mode ? 0 : 1), back = x[a + PB] * (1 - 0.34 * see), out = x[a + PO] + 0.62 * see, tip = this.contact[i]; if (S.cut) palm.copy(rig.wrist[i]); else palm.subVectors(rig.wrist[i], this.last[i]).add(rig.palm[i]); this.last[i].copy(rig.wrist[i]);
-    G.set(m * Math.sin(out) * Math.sin(back), -Math.cos(back), Math.cos(out) * Math.sin(back)).applyQuaternion(Q.setFromEuler(E.set(0, -x[TY] * 0.6, 0)).premultiply(S.q)); if (fw > 0) G.lerp(A.copy(poles.dir[i]).multiplyScalar(0.7).addScaledVector(UP, -0.5), fw); G.normalize();
+    G.set(m * Math.sin(out) * Math.sin(back), -Math.cos(back), Math.cos(out) * Math.sin(back)).applyQuaternion(Q.setFromEuler(E.set(0, -x[TY] * 0.6, 0)).premultiply(S.q)); if (see > 0) { const L = this.lens, tall = smoothstep(1, 0.55, L.x / L.y); G.normalize().lerp(A.set(m * VIEW.out, lerp(VIEW.down, -0.10, tall), VIEW.back * (1 - tall)).applyQuaternion(L.q), see * (1 - 0.8 * L.tuck)); } if (fw > 0) G.lerp(A.copy(poles.dir[i]).multiplyScalar(0.7).addScaledVector(UP, -0.5), fw); G.normalize();
     if (S.cut) poles.cut(i, G, palm); else poles.swing(i, G, 12.5 * this.bank.k[a + PB] * (1 - 0.6 * fw), palm, dt); poles.hold[i] = tip; poles.plant(i, palm, dt, S.cut); poles.avoid(i, palm, height, S.mode ? UP : S.U, S.R, !this.lite && tip < 0.5); rig.grasp(i, poles.dir[i], fw, tip, height);
   }
 

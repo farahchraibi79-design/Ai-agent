@@ -46,9 +46,9 @@ export class AvalancheMode extends Mode {
   /** Opening shot: the skier waits, a crack runs across the slope above him, the slab goes. */
   #intro(dt, s, w) {
     const g = this.game, before = this.introT, t = (this.introT += dt), h = w.heading, at = (k) => before < k && t >= k; g.rig.setMode('free');
-    if (at(1)) { this.pursuit.release(); this.ctx.bus.emit('avalanche:start', {}); g.fx.impact = 0.9; } if (at(2.5)) this.say('Avalanche, foncez !', 'bad', 2.4);
+    if (at(1)) { this.pursuit.release(); this.ctx.bus.emit('avalanche:start', {}); g.fx.impact = 0.9; } if (at(2.5)) this.say('Avalanche, foncez !', 'bad', INTRO - 2.6);
     const k = smoothstep(0, INTRO, t); this.#frame(s, h, 6.4 - 1.8 * k, 2.3 - 0.9 * k, 0.8 - 0.25 * k, 6 + 5 * k, Math.sin(t * 31) * 0.02 * g.fx.impact, 0.36);
-    const c = this.ctx.input.state; if (!this.ctx.input.override && (c.jump || c.tuck > 0.5) && t > 1.6 && t < INTRO - 0.5) this.introT = INTRO; if (this.introT >= INTRO) this.go();
+    const c = this.ctx.input.state; if (!this.ctx.input.override && (c.jump || c.tuck > 0.5) && t > 1.6 && t < INTRO - 0.5) { this.introT = INTRO; this.msg.life = 0; } if (this.introT >= INTRO) this.go();
   }
   /** Low camera in front of the skier, looking up: both in the picture, the man at the bottom, the slope and the cloud above him. */
   #frame(s, h, r, side, height, sky, shake, tilt, at = null) {

@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { game } from '../tools/headless-map.mjs';
+import { time } from '../www/src/ui/format.js';
 const { Career, migrate, medalFor, betterMedal, levelOf, xpFor, SAVE_VERSION } = await game('modes/career.js'), { MODES, MOUNTAINS, SKI_SETS, DISCIPLINES, RIVALS, find } = await game('modes/catalog.js'), { CHALLENGES } = await game('modes/challenges.js'), { SKIS } = await game('player/physics/skis.js');
 const mem = (init = {}) => { const m = new Map(Object.entries(init)); return { m, get: (k, d) => (m.has(k) ? structuredClone(m.get(k)) : d), set: (k, v) => m.set(k, structuredClone(v)) }; };
 const race = (o = {}) => ({ mode: 'gs', race: true, map: 'chamonix', course: 'gs1', time: 100, total: 100, penalty: 0, missed: 0, gates: 40, distance: 2000, drop: 700, topSpeed: 90, airTime: 0.4, bestAir: 0.4, crashes: 0, turns: 0, tricks: [], splits: [{ time: 30 }, { time: 60 }], medals: { gold: 98, silver: 110, bronze: 130 }, medal: 'silver', dnf: null, ...o });
@@ -10,6 +11,9 @@ test('medals: lower time or higher score', () => { const t = { gold: 98, silver:
 test('levels are monotonic and consistent', () => { for (let n = 2; n < 30; n++) { assert.ok(xpFor(n) > xpFor(n - 1)); assert.equal(levelOf(xpFor(n)), n); assert.equal(levelOf(xpFor(n) - 1), n - 1); } });
 test('a first race gives xp, a record, a medal and is saved', () => {
   const s = mem(), c = new Career(s), r = c.finish(race()); assert.ok(r.xp > 150); assert.equal(r.newRecord, true); assert.equal(r.medal, 'silver'); assert.equal(r.medalUp, true); assert.equal(r.xp, r.xpParts.reduce((n, e) => n + e.xp, 0)); const d = new Career(s); assert.equal(d.record('chamonix', 'gs1').time, 100); assert.deepEqual(d.record('chamonix', 'gs1').splits, [30, 60]); assert.equal(d.medal('chamonix', 'gs1'), 'silver'); assert.equal(d.profile.totals.runs, 1); assert.equal(d.profile.xp, r.xp); assert.ok(d.progress >= 0 && d.progress <= 1);
+});
+test('the record reads like the result it comes from, and a medal is given on the time that is shown', () => {
+  const c = new Career(mem()), t = 71.25958216238294; c.finish(race({ time: t, total: t })); assert.equal(time(c.record('chamonix', 'gs1').time), time(t)); assert.equal(time(t), '1:11.25'); assert.equal(medalFor(97.7049, { gold: 97.7 }), 'gold'); assert.equal(medalFor(97.71, { gold: 97.7 }), null);
 });
 test('records only improve, medals never go down', () => {
   const c = new Career(mem()); c.finish(race()); const slow = c.finish(race({ time: 120, total: 120, medal: 'bronze' })); assert.equal(slow.newRecord, false); assert.equal(slow.medalUp, false); assert.equal(c.medal('chamonix', 'gs1'), 'silver'); assert.equal(c.record('chamonix', 'gs1').time, 100); const fast = c.finish(race({ time: 97, total: 97, medal: 'gold' })); assert.equal(fast.newRecord, true); assert.equal(c.medal('chamonix', 'gs1'), 'gold'); assert.deepEqual(c.medalCount(), { gold: 1, silver: 0, bronze: 0 }); assert.ok(fast.xpParts.some((e) => e.label === 'Record battu'));

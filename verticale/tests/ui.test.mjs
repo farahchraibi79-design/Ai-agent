@@ -19,6 +19,18 @@ test('French typography: spaces that do not break, curly apostrophes', () => {
   assert.equal(fmt.typo("Bravo ! L'or à 1:33.10 ; quoi ? Défi : 40 virages"), 'Bravo\u202f! L’or à 1:33.10\u202f; quoi\u202f? Défi\u00a0: 40 virages'); assert.equal(fmt.typo('8 849 m, 26 %, 2 g dans 3 gants, 80 km/h'), '8\u202f849\u202fm, 26\u202f%, 2\u202fg dans 3 gants, 80\u202fkm/h'); assert.equal(fmt.typo('« Verticale »'), '«\u00a0Verticale\u00a0»'); assert.equal(fmt.typo('Niveau 3'), 'Niveau\u00a03'); const once = fmt.typo('Pause : 12 s !'); assert.equal(fmt.typo(once), once);
   for (const j of Object.values(maps)) assert.ok(!/'/.test(JSON.stringify([j.name, j.peak, j.pistes.map((p) => p.name), j.courses.map((c) => c.name), j.pois.map((p) => p.name), j.lifts.map((l) => l.name), j.attribution])), `${j.id}: straight apostrophe`);
 });
+test('a verb and its pronoun are never cut at the end of a line', () => { assert.equal(fmt.typo('Sans à-coup, gardez-le'), 'Sans à-\ufeffcoup, gardez-\ufeffle'); assert.equal(fmt.typo('Après-midi'), 'Après-midi'); });
+test('the first outfit means « race suit in races »: saved as null, also after older saves; any other one is worn everywhere', async () => {
+  const { pickOutfit, raceNote } = await game('ui/screens/garage.js'), { OUTFITS } = await game('player/skier/outfits.js'), has = () => storage.get('outfit', null) !== null, line = (i) => raceNote({ ...OUTFITS[i], index: i });
+  pickOutfit(3); assert.equal(storage.get('outfit', 0), 3); assert.ok(has()); pickOutfit(0); assert.ok(!has()); storage.set('outfit', 0); D.loadSelection(); assert.ok(!has());
+  assert.match(line(0), /^En course, la combinaison/); assert.match(line(1), /même en course/); assert.equal(OUTFITS[2].suit, 'race'); assert.match(line(2), /même en descente libre/);
+  assert.match(readFileSync(new URL('../www/src/ui/screens/settings.js', import.meta.url), 'utf8'), /storage\.set\('outfit', null\)/);      // erasing the progress gives the suit back
+});
+test('the gap to a rival comes in once and never blinks; a new intermediate time comes in each time', async () => {
+  const { Hud } = await game('ui/hud.js'), node = () => { const on = new Set(); return { textContent: '', classList: { contains: (c) => on.has(c), toggle: (c, v) => (v ? on.add(c) : on.delete(c), v) } }; }; let pops = 0;
+  const run = (deltas, live) => { pops = 0; const n = node(), a = node(), b = node(); for (const d of deltas) Hud.prototype.plate.call({ pop: () => { pops++; } }, n, a, b, d === null ? null : { delta: d }, 'Lucas', live); return b.textContent; };
+  assert.equal(run([-0.1, -0.12, -0.15, 0.02], true), '+0.02'); assert.equal(pops, 1); run([-0.1, null, -0.2], true); assert.equal(pops, 2); run([-0.1, -0.3], false); assert.equal(pops, 2);
+});
 test('one table of gestures for every control scheme, hand and direction', () => {
   for (const g of ['steer', 'brake', 'tuck', 'jump', 'glide', 'carve', 'trick']) for (const scheme of ['thumb', 'buttons', 'tilt', 'keyboard', 'gamepad']) for (const left of [false, true]) for (const invert of [false, true]) { const t = how(g, { scheme, left, invert }); assert.ok(t.length > 10 && /^\p{Lu}/u.test(t) && !/undefined/.test(t), `${g} ${scheme}: ${t}`); assert.ok(!/^(Glisser|Tirer|Pousser|Maintenir|Incliner|Appuyer)\b/.test(t), `vous, not the infinitive: ${t}`); }
   assert.match(how('jump', { left: true }), /^À gauche de l’écran/); assert.equal(how('brake', { invert: true }), 'Poussez le pouce vers le haut pour freiner'); assert.equal(how('brake', { scheme: 'keyboard', invert: true }), how('brake', { scheme: 'keyboard' }));

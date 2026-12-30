@@ -39,7 +39,7 @@ export class UI {
     this.game = game; this.ctx = game.ctx; this.root = root; this.settings = settings; this.career = career; settings.attach(this.ctx.bus); this.sel = loadSelection(); this.stack = []; this.screen = null; this.inRun = false; this.shot = game.ctx.params?.has?.('shot');
     root.classList.add('ui'); this.hudRoot = el('div.hud', { 'aria-label': 'Informations de course' }); this.padRoot = el('div.pad', { 'aria-hidden': 'true' }); this.screens = el('div.screens'); this.curtain = el('div.curtain'); this.backplate = el('img.backplate', { alt: '' }); this.loader = this.makeLoader(); this.toasts = el('div.toasts', { role: 'status' });
     root.append(this.backplate); this.peaks = new Peaks(this, root); root.append(this.padRoot, this.hudRoot, this.screens, this.curtain, this.loader.root, this.toasts);
-    this.touch = new Touch(this, this.padRoot); this.hud = new Hud(this, this.hudRoot); this.coach = new Coach(this, this.hudRoot); this.haptics = new Haptics(this); this.stage = new Stage(this); this.panorama = new Panorama(this); this.tilt = new TiltReader(this.ctx.input, this.ctx.native);
+    this.touch = new Touch(this, this.padRoot); this.hud = new Hud(this, this.hudRoot); this.coach = new Coach(this, this.hudRoot); this.hud.watch('--coach', this.coach.root); this.haptics = new Haptics(this); this.stage = new Stage(this); this.panorama = new Panorama(this); this.tilt = new TiltReader(this.ctx.input, this.ctx.native);
     this.applySettings(); const { bus, input } = this.ctx;
     bus.on('settings', ({ key }) => this.applySettings(key)); bus.on('run:start', (e) => this.onRunStart(e)); bus.on('run:go', () => { if (this.inRun) { this.hud.go(); if (this.pendingCoach) { this.pendingCoach = false; this.coach.start(); } } }); bus.on('run:end', (r) => this.onRunEnd(r)); bus.on('run:finish', () => { if (this.inRun && !this.game.demo) this.touch.show(false); });      // he brakes by himself after the line
     input.onSource = (s) => this.onSource(s); input.onMenu = (a, from) => this.onMenu(a, from);
@@ -162,18 +162,18 @@ export class UI {
     const s = this.screen; if (!s) return; if (s.key?.(a)) return;
     if (a === 'back' || (a === 'pause' && s.name === 'pause')) { if (s.name === 'pause') this.resume(); else this.back(); } else if (a === 'ok') { if (from === 'gamepad') (this.screens.contains(document.activeElement) ? document.activeElement : null)?.click(); } else if (['up', 'down', 'left', 'right'].includes(a) && moveFocus(s.root, a)) this.ctx.audio?.play?.('focus');
   }
-  /** No mountain behind the menus (its load failed half-way): its picture stands in for it. */
-  standIn(on) { if (on === this.standing) return; this.standing = on; if (on) this.backplate.src = still(this.sel.map, innerWidth > innerHeight); flag(this.backplate, 'on', on); }
+  /** The chosen mountain is not the one behind the menus (not loaded yet, or its load failed half-way): its picture stands in for it. */
+  standIn(on) { const key = on ? still(this.sel.map, innerWidth > innerHeight) : ''; if (key === this.standing) return; this.standing = key; if (on) this.backplate.src = key; flag(this.backplate, 'on', on); }
   cycleCamera() { const l = ['chase', 'low', 'fpv'], n = l[(l.indexOf(settings.get('camera')) + 1) % l.length]; settings.set('camera', n); this.toast({ chase: 'Caméra de poursuite', low: 'Caméra basse', fpv: 'Vue du skieur' }[n]); }
 
   // ---- frame ----
   update(dt) {
-    const g = this.game, s = g.physics?.state; this.ctx.input.poll(dt); this.standIn(!g.world && !this.shot);
+    const g = this.game, s = g.physics?.state; this.ctx.input.poll(dt); this.standIn(!this.shot && (!g.world || Boolean(this.screen?.peaks && this.sel.map !== g.world.id)));
     if (this.shot && !this.inRun && !this.screen && g.mode && !this.shotDone) { this.shotDone = true; const p = this.ctx.params, sc = p.get('screen'); if (sc || g.demo) { this.go(sc ?? 'home', this.lastResults); } else this.enterRun({ mode: g.mode.id ?? p.get('mode') }); }
     if (this.inRun) {
       this.ctx.input.airborne = Boolean(s?.airborne); if (this.ramp > 0) { this.ramp -= dt; g.timeScale = this.ramp > 0 ? 1 - 0.85 * (this.ramp / 0.9) : 1; }
       const h = g.mode?.hud?.(); this.hud.update(dt, h, s); this.touch.ask(this.coach.asks ?? (h?.lesson && !h.lesson.done ? h.lesson.id : null)); if (!g.paused) { this.touch.update(dt, s); this.coach.update(dt, s); this.haptics.update(dt, s); }
     }
-    this.screen?.update?.(dt); if (this.screen?.peaks) this.panorama.update(dt, this.view); else if (this.wasHome) this.panorama.release(); this.wasHome = Boolean(this.screen?.peaks); this.peaks.update(dt, this.wasHome);
+    this.screen?.update?.(dt); if (this.screen?.peaks) this.panorama.update(dt, this.view); else if (this.wasHome) this.panorama.release(); this.wasHome = Boolean(this.screen?.peaks); this.peaks.update(dt, this.wasHome && !this.standing && g.world.weather === 'clear');      // no name on a summit lost in the clouds
   }
 }

@@ -198,7 +198,7 @@ def ribbon(pts, nrm, width, thick, n=None):
 GRIP = np.array([-.030, -.078, -.004]); TILT = 24 * DEG   # where the pole crosses the palm; the shaft leans back towards the wrist
 POLE_AXIS = np.array([0, np.sin(TILT), np.cos(TILT)])      # direction of the shaft (downwards) in the hand frame
 REACH = np.array([0, -np.cos(TILT), np.sin(TILT)])         # where stretched fingers would point, square to the pole
-FINGERS = [(-.0375, .0114, .96), (-.0122, .0118, 1.04), (.0128, .0114, 1.), (.0362, .0104, .84)]   # index to little finger: place along the pole, half thickness, length
+FINGERS = [(-.0375, .0114, .96), (-.0122, .0118, 1.04), (.0128, .0114, 1.), (.0355, .0104, .92)]   # index to little finger: place along the pole, half thickness, length
 
 
 def around(phi, r, t):
@@ -207,13 +207,13 @@ def around(phi, r, t):
 
 
 def fist(part=None):
-    """Bones of a closed fist: per finger the four joints wrapped round the grip; the thumb lies over the index finger."""
+    """Bones of a closed fist: per finger the four joints wrapped round the grip; the thumb closes round the grip on top of the index finger."""
     out = []
     for t, r, l in FINGERS:
         phi = 12.; j = [around(phi, .0310, t)]
         for span, rad in ((86, .0300), (57, .0290), (47, .0275)): phi += span * l ** .8; j.append(around(phi, rad, t * (1 - .03 * len(j))))
         out.append((j, r))
-    return out, [np.array([-.012, -.024, -.030]), around(264, .0400, -.046), around(207, .0465, -.0465), around(158, .0465, -.033)]
+    return out, [np.array([-.012, -.024, -.030]), around(264, .0335, -.0525), around(207, .0315, -.0600), around(150, .0375, -.0520)]
 
 
 def glove(h=.0015):

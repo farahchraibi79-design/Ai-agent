@@ -37,12 +37,18 @@ test('helmet camera: at the eyes, on the line, horizon held at 40 % of the lean'
   const m = measure(r); assert.ok(far < 0.55, `lens ${far.toFixed(2)} m from the head`); assert.ok(m.fine < 0.4, `trembles ${m.fine.toFixed(2)}`); assert.ok(share(r.frames, (f) => Math.abs(f.roll) < 32 * DEG) === 1); assert.ok(r.frames.some((f) => Math.abs(f.roll) > 12 * DEG), 'leans with him'); assert.equal(off, 0);
 });
 
+/** Pole i is seen: at least 12 cm of its shaft are in the picture and clear of the sleeve (5 cm round the forearm). */
+function beside(rig, i, c) {
+  const V = () => new THREE.Vector3(), inv = c.matrixWorldInverse, eye = (p) => V().copy(p).applyMatrix4(inv), palm = eye(rig.palm[i]), wrist = eye(rig.wrist[i]), elbow = eye(rig.elbow[i]), d = V().copy(rig.shaft[i]).transformDirection(inv), ty = Math.tan((c.fov * DEG) / 2); let free = 0;
+  for (let s = 0.08; s < 0.6; s += 0.04) { const p = d.clone().multiplyScalar(s).add(palm), z = -p.z; if (z < 0.05 || Math.abs(p.x / z) > ty * c.aspect || Math.abs(p.y / z) > ty) continue; let open = true; for (let t = 0; t <= 1; t += 0.05) { const q = wrist.clone().lerp(elbow, t); if (q.z > -0.08) break; if (Math.hypot(q.x / -q.z - p.x / z, q.y / -q.z - p.y / z) < 0.05 / -q.z) { open = false; break; } } if (open) free++; } return free > 3;
+}
+
 test('first person: both gloves and the tips of the skis live at the bottom of the picture, the horizon stays in it', async () => {
   const g = await studio(maps[0]), { mannequin } = await import('../tools/skier/mannequin.mjs'), was = g.skier, V = (...a) => new THREE.Vector3(...a);
   for (const [name, o, aspect] of [['giant', GS, 16 / 9], ['giant, phone', GS, 844 / 390], ['downhill', DH, 844 / 390], ['piste', pistes(g)[0], 16 / 9], ['portrait', pistes(g)[0], TALL]]) {
-    const k = (g.skier = mannequin(g.ctx)); k.setFirstPerson = (on) => { k.inside = on; }; let n = 0, gloves = 0, tips = 0, horizon = 0, near = 9;
-    film(g, o, { seconds: 24, camera: 'fpv', aspect, each: (c, s, t, rig) => { k.pose.update(1 / 60, s); k.bones.root.updateMatrixWorld(true); if (t < 3 || s.airborne) return; n++; const seen = (p) => { const q = p.project(c); return q.z < 1 && Math.abs(q.x) < 1 && Math.abs(q.y) < 1; }; for (const p of k.pose.rig.palm) near = Math.min(near, p.distanceTo(c.position)); if (k.pose.rig.palm.every((p) => seen(p.clone()))) gloves++; if (k.skis.some((q) => seen(V(0, 0.05, -0.95).applyQuaternion(q.quaternion).add(q.position)))) tips++; if (seen(V(Math.sin(rig.view.yaw), 0, -Math.cos(rig.view.yaw)).multiplyScalar(2000).add(c.position))) horizon++; } });
-    assert.ok(gloves / n > 0.93, `${name}: both gloves ${(100 * gloves / n).toFixed(0)} % of the time`); assert.ok(tips / n > 0.85, `${name}: ski tips ${(100 * tips / n).toFixed(0)} %`); assert.ok(horizon / n > 0.95, `${name}: horizon ${(100 * horizon / n).toFixed(0)} %`); assert.ok(near > 0.35, `${name}: a glove ${near.toFixed(2)} m from the lens`);
+    const k = (g.skier = mannequin(g.ctx)); k.setFirstPerson = (on) => { k.inside = on; }; let n = 0, gloves = 0, tips = 0, horizon = 0, near = 9, shafts = 0;
+    film(g, o, { seconds: 24, camera: 'fpv', aspect, each: (c, s, t, rig) => { k.pose.update(1 / 60, s); k.bones.root.updateMatrixWorld(true); if (t < 3 || s.airborne) return; n++; const seen = (p) => { const q = p.project(c); return q.z < 1 && Math.abs(q.x) < 1 && Math.abs(q.y) < 1; }; for (const p of k.pose.rig.palm) near = Math.min(near, p.distanceTo(c.position)); if (k.pose.rig.palm.every((p) => seen(p.clone()))) gloves++; if (beside(k.pose.rig, 0, c) || beside(k.pose.rig, 1, c)) shafts++; if (k.skis.some((q) => seen(V(0, 0.05, -0.95).applyQuaternion(q.quaternion).add(q.position)))) tips++; if (seen(V(Math.sin(rig.view.yaw), 0, -Math.cos(rig.view.yaw)).multiplyScalar(2000).add(c.position))) horizon++; } });
+    assert.ok(gloves / n > 0.93, `${name}: both gloves ${(100 * gloves / n).toFixed(0)} % of the time`); assert.ok(tips / n > 0.85, `${name}: ski tips ${(100 * tips / n).toFixed(0)} %`); assert.ok(horizon / n > 0.95, `${name}: horizon ${(100 * horizon / n).toFixed(0)} %`); assert.ok(shafts / n > (aspect > 1 ? 0.95 : 0.25), `${name}: the shaft of a pole beside the sleeve ${(100 * shafts / n).toFixed(0)} %`); assert.ok(near > 0.35, `${name}: a glove ${near.toFixed(2)} m from the lens`);
   } g.skier = was;
 });
 

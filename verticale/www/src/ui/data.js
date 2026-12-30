@@ -63,6 +63,7 @@ export function entries(json, mode) {
 /** Last selection, repaired against what exists and what is unlocked. */
 export const DEFAULT_SEL = { map: 'chamonix', mode: 'free', course: null, piste: null, time: 'afternoon', weather: 'clear', skis: 'allmountain', outfit: 0, rival: 'facile' };
 export function loadSelection() {
+  if (storage.get('outfit', null) === 0) storage.set('outfit', null);      // first outfit = race suit in races (screens/garage.js); 0 comes from older saves
   const raw = storage.get('last', null), s = { ...DEFAULT_SEL, ...(raw && typeof raw === 'object' ? raw : null) }, D = DEFAULT_SEL, has = (list, id) => list.some((e) => e.id === id);
   for (const [k, list] of [['map', catalog.MOUNTAINS], ['mode', catalog.MODES], ['skis', catalog.SKI_SETS]]) if (!has(list, s[k]) || !career.isUnlocked(k, s[k])) { s[k] = D[k]; if (k !== 'skis') s.course = s.piste = null; }
   for (const [k, list] of [['time', catalog.TIMES], ['weather', catalog.WEATHERS], ['rival', catalog.RIVALS]]) if (!has(list, s[k])) s[k] = D[k];

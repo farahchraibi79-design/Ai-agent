@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { DEG, headingOf, rng } from '../../core/math.js';
 import { Kit, Scatter } from './scatter.js';
-import { NetBuilder, resample, rightOf, curvature, runs, smooth } from './ribbons.js';
+import { NetBuilder, resample, rightOf, curvature, runs, smooth, strokes } from './ribbons.js';
 
 const V = new THREE.Vector3(), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(1, 1, 1), E = new THREE.Euler();
 export const matrixAt = (x, y, z, heading, out = new THREE.Matrix4()) => out.compose(V.set(x, y, z), Q.setFromEuler(E.set(0, -heading, 0)), S);
@@ -124,8 +124,10 @@ export function buildPistes(yard, parent, printMat, nets) {
 export function dressKickers(yard, dye, feathers) {
   const { map } = yard, parks = (map.json.courses ?? []).filter((c) => c.discipline === 'park').map((c) => map.json.pistes?.find((p) => p.id === c.piste)).filter(Boolean), inPark = (f) => parks.some((p) => p.points.some((q) => Math.hypot(q[0] - f.x, q[1] - f.z) < 25)); let n = 0;
   for (const f of map.features ?? []) {
-    if (f.type && f.type !== 'kicker') continue; const h = f.heading * DEG, hw = f.width / 2 - 0.70, P = (r, b) => yard.local(f.x, f.z, h, r, b), ink = n % 2 ? 'red' : 'blue';      // on the bands that terrain/kickerarrays.js lays along the lip and the edges: mist, drops and uneven density over their flat colour
-    dye.line([P(-hw, 0.14), P(hw, 0.14)], 0.24, ink); for (const s of [-1, 1]) dye.line([P(s * hw, 0.2), P(s * hw, f.length * 0.8)], 0.17, ink); dye.line([P(-hw, f.length + 1.2), P(hw, f.length + 1.2)], 0.16);
+    if (f.type && f.type !== 'kicker') continue; const h = f.heading * DEG, hw = f.width / 2 - 0.70, P = (r, b) => yard.local(f.x, f.z, h, r, b), ink = n % 2 ? 'red' : 'blue';      // one pass of the gun, by hand: never quite straight, lifted every metre or two, nothing in the corners
+    const gun = (k, on0, on1) => strokes(n * 7 + k, on0, on1, 0.26, 0.42), pass = (len, at, m = Math.ceil(len / 0.25)) => Array.from({ length: m + 1 }, (_, i) => at((len * i) / m));
+    dye.line(pass(2 * hw - 1, (d) => P(d + 0.5 - hw, 0.33 + 0.03 * Math.sin(d * 1.1 + n * 1.7))), 0.16, ink, gun(1, 1.5, 2.7)); for (const s of [-1, 1]) dye.line(pass(f.length * 0.8 - 0.8, (d) => P(s * (hw + 0.10 * Math.sin(d * 0.9 + n + s) + 0.05 * Math.sin(d * 2.3 + s)), 0.8 + d)), 0.12, ink, gun(2 + s, 1.5, 2.7));
+    dye.line(pass(2 * hw, (d) => P(d - hw, f.length + 1.2)), 0.12, 'blue', gun(5, 1.4, 2.4));
     for (const s of [-1, 1]) { const [x, z] = P(s * (f.width / 2 + 1.2), 0.6), [x1, z1] = P(s * (f.width / 2 + 2.6), f.length * 0.55); yard.pegs.push([x, yard.map.ground(x, z), z]); if (yard.map.json.pistes?.length) feathers.push([x1, yard.map.height(x1, z1), z1, h + Math.PI, inPark(f) && (n + (s > 0 ? 1 : 0)) % 2 ? 2 : s > 0 ? 0 : 1]); } n++;
   }
 }

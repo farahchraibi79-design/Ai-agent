@@ -49,7 +49,7 @@ export class Animator {
   /** What hangs from the shoulders is pulled along by a soft spring. */
   #hang(dt, cut) {
     const c = this.rig.chest, x = this.sway, v = this.swayV; if (cut) { x.set(0, 0, 0); v.set(0, 0, 0); this.chestV.set(0, 0, 0); this.chest.copy(c); this.loose = false; return; } G.subVectors(c, this.chest).multiplyScalar(1 / dt); this.chest.copy(c);
-    if (this.loose) v.addScaledVector(G, -0.3).addScaledVector(this.chestV, 0.3); this.loose = true; this.chestV.copy(G); const n = Math.max(1, Math.ceil(dt * 90)), h = dt / n; for (let i = 0; i < n; i++) { v.addScaledVector(x, -170 * h).multiplyScalar(Math.max(0, 1 - 10 * h)); x.addScaledVector(v, h); } const l = x.length(); if (l > 0.02) x.multiplyScalar((0.02 + 0.015 * Math.tanh((l - 0.02) / 0.015)) / l);
+    if (this.loose) v.addScaledVector(G, -0.3).addScaledVector(this.chestV, 0.3); this.loose = true; this.chestV.copy(G); const n = Math.max(1, Math.ceil(dt * 90)), h = dt / n; for (let i = 0; i < n; i++) { v.addScaledVector(x, -170 * h).multiplyScalar(Math.max(0, 1 - 10 * h)); x.addScaledVector(v, h); } const l = x.length(); if (l > 0.02) x.multiplyScalar((0.02 + 0.010 * Math.tanh((l - 0.02) / 0.010)) / l);
   }
   #board(g, i) { const { fall, body } = this, f = fall.free[i]; g.position.copy(body.skiPos[i]); g.quaternion.copy(body.skiQuat[i]); if (fall.on && f.on) { const k = 1 - f.show; g.position.lerp(f.pos, k); g.quaternion.slerp(f.q, k); } }
 

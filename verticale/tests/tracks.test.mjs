@@ -61,3 +61,21 @@ test('a holiday skier who skids leaves one scraped band, not a ladder', () => {
     assert.ok(worst < 0.008, `bars of ${(worst * 1000).toFixed(1)} mm across the track, seed ${seed}`); if (across > 0.2) assert.ok(bands > 10, `only ${bands} pieces of band, seed ${seed}`);
   }
 });
+
+for (const id of listMaps()) test(`holiday skiers of ${id} make turns that people make, lively ones, and stay out of the way`, async () => {
+  const map = await mapOf(id), skiers = (path, seed, player, each) => { // a minute of five skiers
+    const ctx = { map, focus: new THREE.Vector3(1e6, 0, 0), quality: { tier: 'high' }, storage: { get: (k, v) => v }, obstacles: { add() {}, remove() {} }, player }, traffic = new Traffic({ ctx }, path, { count: 5, seed }); let s = 0, v = 0; const A = {};
+    for (let i = 0; i < 3600; i++) { if (player) { v = 16 + seed; s += v / 60; if (s > path.length - 60) break; path.at(s, A); const l = seed * 2 - 5, x = A.x + Math.cos(A.heading) * l, z = A.z + Math.sin(A.heading) * l; if (i) player.vel.set((x - player.pos.x) * 60, 0, (z - player.pos.z) * 60); player.pos.set(x, 0, z); } traffic.update(1 / 60, s); traffic.list.forEach((k, q) => k.gone || each(k.state.pos, q)); }
+  };
+  let met = 0, hit = 0; for (const p of map.json.pistes) {
+    const path = Path.smooth(p.points, 5), trail = []; let n = 0, swing = 0, wide = 0;
+    skiers(path, 1 + p.id.length % 3, null, (at, q) => {
+      const L = (trail[q] ??= []), l = L[L.length - 1], far = l ? Math.hypot(at.x - l[0], at.z - l[1]) : 0; if (far > 12) L.length = 0; if (l && far < 1) return; L.push([at.x, at.z]); if (L.length < 5) return; if (L.length > 5) L.shift(); const [a, , b, , c] = L, where = `${p.id} ${b[0] | 0} ${b[1] | 0}`;
+      const turn = Math.abs(wrap(Math.atan2(c[0] - b[0], b[1] - c[1]) - Math.atan2(b[0] - a[0], a[1] - b[1]))), r = Math.hypot(c[0] - a[0], c[1] - a[1]) / 2 / Math.max(turn, 1e-6); assert.ok(r > 9, `turn of ${r.toFixed(1)} m at ${where}`);
+      const h = Math.atan2(c[0] - a[0], a[1] - c[1]), w = path.project(b[0], b[1]), gx = (map.ground(b[0] + 6, b[1]) - map.ground(b[0] - 6, b[1])) / 12, gz = (map.ground(b[0], b[1] + 6) - map.ground(b[0], b[1] - 6)) / 12, fall = Math.atan2(-gx, gz), off = wrap(h - w.heading); assert.ok(w.dist < w.width / 2, `off the run at ${where}`); n++; swing += off * off;
+      if (Math.hypot(gx, gz) > 0.13 && Math.abs(wrap(w.heading - fall)) < 0.6 && Math.abs(wrap(h - fall)) > 1.05) wide++;
+    }); assert.ok(wide / n < 0.004, `${p.id}: across the slope ${wide} times in ${n}`); assert.ok(Math.sqrt(swing / n) > 0.2, `${p.id}: no turns, ${Math.sqrt(swing / n)}`);
+    for (const seed of [1, 2, 3, 4]) { const me = { pos: new THREE.Vector3(), vel: new THREE.Vector3() }, near = []; skiers(path, seed, me, (at, q) => { const d = Math.hypot(at.x - me.pos.x, at.z - me.pos.z); if (d < 9) near[q] = Math.min(near[q] ?? 9, d); else if (near[q] !== undefined) { met++; if (near[q] < 0.7) hit++; near[q] = undefined; } }); }
+  }
+  assert.ok(met > 15 && hit / met < 0.08, `a skier who holds his line runs into ${hit} of the ${met} he overtakes`);
+});

@@ -43,3 +43,30 @@ test('the camera looks back at the avalanche once, when it first comes within fo
     g.settings.motion = true; looks = 0; back = false; film(g, { mode: 'avalanche' }, { seconds: 30, each }); g.settings.motion = false; assert.equal(looks, 0, 'not when the player asked for calm pictures');
   }
 });
+
+test('a plume stays in one piece while it dies, and is never darker than the piste', async () => {
+  const map = await loadHeadlessMap('zermatt'), p = snowMaker(map), n = p.n, GRID = 64, cam = p.ctx.camera; let k = 0, puffs = 0, alone = 0;
+  Object.assign(p, { sorted: new Float32Array(n * STRIDE), alive: new Uint16Array(n), key: new Uint16Array(n), where: new Float32Array(n * 6), crowd: new Float32Array(GRID * GRID), sunMap: new Float32Array(GRID * GRID * 3), count: new Uint32Array(1025), buffer: { updateRanges: [] }, range: {}, plume: { geometry: {} } }); p.u.uPixelSize = { value: 0 };
+  const each = (s) => {
+    if (++k % 2) return; p.ctx.focus.copy(s.pos); cam.position.copy(s.pos).y += 2; p.update(1 / 60, s); if (k % 24) return; cam.updateMatrixWorld(); cam.matrixWorldInverse.copy(cam.matrixWorld).invert(); p.plume.geometry.instanceCount = 0; p.arrange(null, cam);
+    // Where each puff is now, as the vertex shader works it out; only those that can be seen: young enough and not faint.
+    const seen = []; for (let i = 0; i < p.plume.geometry.instanceCount; i++) { const o = i * STRIDE, d = p.sorted, kind = Math.floor(d[o + 15]), age = p.now - d[o + 3], t = age / d[o + 7]; if ((kind !== PLUME && kind !== THIN) || t > 0.6 || d[o + 13] < 0.12) continue; const q = d[o + 10], f = (1 - Math.exp(-q * age)) / q, g = 9.81 / q; seen.push([d[o] + d[o + 4] * f, d[o + 1] - g * age + (d[o + 5] + g) * f, d[o + 2] + d[o + 6] * f]); }
+    puffs += seen.length; for (const a of seen) { let near = 0; for (const b of seen) if (b !== a && Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 0.6) near++; if (near < 2) alone++; }
+  };
+  freeRun(map, await treeObstacles(map), map.json.pistes.find((q) => q.id === 'national'), { each, limit: 60 }); assert.ok(puffs > 2000, `${puffs} puffs`); assert.ok(alone / puffs < 0.01, `${alone} of ${puffs} puffs hang alone`);
+  // The two lines of the shader that decide it: the mean tone of a cloud, in times the light of the piste, and the least that a dark spot of it may have.
+  const { PLUME_VERTEX, PLUME_FRAGMENT } = await load('fx/shaders.js'), mean = new Function('LIFT', 'SIDE', 'sky', 'G', 'R', 'return ' + PLUME_VERTEX.match(/vTone = ([^;]*R \+ [^;]*);/)[1]), spot = new Function('tone', 'vTie', 'exp', 'return ' + PLUME_FRAGMENT.match(/; tone = (tone > [^;]*);/)[1]), lifts = [...PLUME_VERTEX.matchAll(/LIFT = ([\d.]+), SIDE = ([\d.]+)/g)]; assert.equal(lifts.length, 2, 'night and day');
+  for (const [, lift, side] of lifts) for (const R of [0, 1, 3, 10]) for (const share of [0, 0.5, 1]) { const v = mean(+lift, +side, share / 0.86, 1, R); assert.ok(v > 1.02 && v < 1.9, `${v}`); }      // by day the piste is almost white: what is brighter by more than a few hundredths burns out
+  for (let x = 0; x < 2; x += 0.05) assert.ok(spot(x, { x: 1 }, Math.exp) >= 0.92, `a spot at ${spot(x, { x: 1 }, Math.exp).toFixed(2)} of the piste`);
+});
+
+test('the burst of a fall is not put out because its pieces fly apart', async () => {
+  const map = await loadHeadlessMap('zermatt'), GRID = 64, a = map.json.pistes[0].points[4], at = new THREE.Vector3(a[0], map.height(a[0], a[1]), a[1]);
+  for (const q of [1, 0.35]) for (const kind of ['crash', 'land']) {
+    const p = snowMaker(map), n = p.n, cam = p.ctx.camera, still = { pos: at, vel: new THREE.Vector3(), normal: new THREE.Vector3(0, 1, 0), speed: 0, quat: new THREE.Quaternion(), tuck: 0, flex: 0, lean: 0, surface: { powder: 0, rock: 0 }, skis: [0, 1].map(() => ({ pos: at, contact: false })), crashed: false, airborne: false }; p.q = q;
+    Object.assign(p, { sorted: new Float32Array(n * STRIDE), alive: new Uint16Array(n), key: new Uint16Array(n), where: new Float32Array(n * 6), crowd: new Float32Array(GRID * GRID), sunMap: new Float32Array(GRID * GRID * 3), count: new Uint32Array(1025), buffer: { updateRanges: [] }, range: {}, plume: { geometry: {} } }); p.u.uPixelSize = { value: 0 };
+    p.ctx.focus.copy(at); cam.position.copy(at).add(new THREE.Vector3(0, 3, 8)); cam.lookAt(at); cam.updateMatrixWorld(); cam.matrixWorldInverse.copy(cam.matrixWorld).invert(); p.update(1 / 60, still); p.burst(at, kind, 1.5, new THREE.Vector3(6, -2, 0)); for (let i = 0; i < 36; i++) p.update(1 / 60, still); p.arrange(null, cam);
+    let left = 0, all = 0; for (let i = 0; i < p.plume.geometry.instanceCount; i++) { const o = i * STRIDE, k = Math.floor(p.sorted[o + 15]); if (k === PLUME || k === THIN || k === 5) left += p.sorted[o + 13]; } for (let i = 0; i < n; i++) { const o = i * STRIDE, k = Math.floor(p.data[o + 15]), age = p.now - p.data[o + 3]; if (age >= 0 && age < p.data[o + 7] && (k === PLUME || k === THIN || k === 5)) all += p.data[o + 13]; }
+    assert.ok(all > 1, `${kind}: nothing in the air`); assert.ok(left / all > 0.85, `${kind}: ${(100 * left / all).toFixed(0)} % of the snow is left after 0.6 s`);
+  }
+});

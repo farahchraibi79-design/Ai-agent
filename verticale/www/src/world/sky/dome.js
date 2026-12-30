@@ -5,7 +5,7 @@ import { dropDepth } from '../../core/targets.js';
 import { packed } from '../../core/textures.js';
 
 const FRAG = /* glsl */`
-varying vec3 vDir;
+varying vec3 vDir; varying float vLens;
 uniform sampler2D tBase, tMie; uniform float uDiscCos, uDisc, uGlare, uCloud, uEnv; uniform vec3 uBody, uBodyColor, uBounce, uCloudSun, uFill, uSlopes;
 #ifdef CLOUDS
 uniform sampler2D tCloud; uniform vec2 uCloudWarp; uniform vec4 uCloudMap; // rotation offset, elevation scale, elevation power
@@ -29,7 +29,7 @@ void main() {
     col += vec3( 0.62, 0.72, 1.0 ) * g * uMilky * exp( - 0.2 / max( v.y + 0.03, 0.02 ) ); }
   #endif
   float turned = - dot( h, s ); vec3 snow = max( uBounce + uSlopes * turned * smoothstep( -1.0, -0.3, v.y ), 0.35 * uBounce );   // away from the sun one looks at slopes in full light: a warm light on that side, which models the relief in the shade
-  float T = 1.0, lens = smoothstep( 0.0014, 0.0004, length( fwidth( v ) ) );
+  float T = 1.0, lens = vLens;
   #ifdef CLOUDS
   if ( v.y > 0.0 ) {
     vec4 k = cloudAt( v, el, lens ) * uCloud; T = 1.0 - k.a; float air = exp( - uCloudMap.w / ( v.y + 0.03 ) ); // distant clouds sink into the haze
@@ -53,15 +53,16 @@ void main() {
 }`;
 
 const CLOUD_FN = /* glsl */`
-float billow2( vec2 p ) { return 0.5 * vnoise( p ) + 0.27 * vnoise( p * 2.17 + 3.1 ) + 0.15 * vnoise( p * 4.7 + 7.7 ) + 0.08 * vnoise( p * 10.3 + 1.9 ); }
+const mat2 TURN = mat2( 0.7986, 0.6018, - 0.6018, 0.7986 );      // every octave stands askew to the last: no grid
+float billow2( vec2 p ) { float n = 0.5 * vnoise( p ); p = TURN * p; n += 0.27 * vnoise( p * 2.17 + 3.1 ); p = TURN * p; n += 0.15 * vnoise( p * 4.7 + 7.7 ); p = TURN * p; return n + 0.08 * vnoise( p * 10.3 + 1.9 ); }
 float billow( vec3 v, float k, float o ) { float s = smoothstep( - 0.06, 0.06, abs( v.x ) - abs( v.z ) ); return s <= 0.0 ? billow2( v.xy * k + o ) : s >= 1.0 ? billow2( v.zy * k + o ) : mix( billow2( v.xy * k + o ), billow2( v.zy * k + o ), s ); } // as wide as high, without a seam
-vec4 cloudAt( vec3 v, float el, float lens ) { // tCloud: premultiplied colour (square-root encoded), opacity. lens 0..1: a long lens shows more than the photograph holds, so its edges curl and its body billows
+vec4 cloudAt( vec3 v, float el, float lens ) { // tCloud: premultiplied colour (square-root encoded), opacity. lens 0..1, by the angle of view alone (the sharpness of the screen has no say): a long lens shows more than the photograph holds, so its edges curl and its body billows; a thin veil stays whole
   float a = atan( v.x, - v.z ) * 0.15915494 + uCloudMap.x, y = clamp( pow( el * uCloudMap.y, uCloudMap.z ), 0.0, 1.0 );
   vec2 w = v.xz / ( v.y + 0.25 ); vec2 d = vec2( vnoise( w * 90.0 ) + 0.5 * vnoise( w * 210.0 ), vnoise( w * 90.0 + 31.0 ) + 0.5 * vnoise( w * 210.0 + 17.0 ) ) - 0.75; // sub-texel fibres
   if ( lens > 0.0 ) d += ( vec2( billow( v, 50.0, 60.0 ), billow( v, 50.0, 101.0 ) ) - 0.5 ) * 17.0 * lens;
   vec2 uv = vec2( a, y ) + d * uCloudWarp; uv.y = clamp( uv.y, 0.003, 0.997 );
   vec4 c = texture2D( tCloud, uv ); vec3 l = c.rgb * c.rgb; l = mix( l, vec3( dot( l, vec3( 0.2126, 0.7152, 0.0722 ) ) ), 0.6 * lens );      // clouds are white: the tints of the packed picture are not
-  if ( lens > 0.0 ) { float n = billow( v, 34.0, 77.0 ) - 0.5, e = clamp( c.a + n * 7.0 * lens * c.a * ( 1.0 - c.a ), 0.0, 1.0 ); l *= e / max( c.a, 1e-3 ) * ( 1.0 + 0.6 * n * lens ); c.a = e; }
+  if ( lens > 0.0 ) { float n = billow( v, 34.0, 77.0 ) - 0.5, e = clamp( c.a + n * ( 1.5 + 5.5 * smoothstep( 0.5, 0.95, c.a ) ) * lens * c.a * ( 1.0 - c.a ), 0.0, 1.0 ); l *= e / max( c.a, 1e-3 ) * ( 1.0 + 0.6 * n * lens ); c.a = e; }
   return vec4( l * uCloudSun, c.a );
 }`;
 
@@ -80,7 +81,7 @@ export class Dome {
       uBody: { value: new THREE.Vector3() }, uBodyColor: { value: new THREE.Vector3() }, uBounce: { value: new THREE.Vector3() }, uFill: { value: new THREE.Vector3(1, 1, 1) }, uSlopes: { value: new THREE.Vector3() }, uCloudSun: { value: new THREE.Vector3(1, 1, 1) },
       tCloud: { value: clouds }, uCloudMap: { value: new THREE.Vector4(0, 1, 0.8, 0.04) }, uCloudWarp: { value: new THREE.Vector2(0.0007, 0.0016) }, tMilky: { value: null }, uEquator: { value: new THREE.Matrix3() }, uMilky: { value: 0 } };
     const make = (extra) => new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, uniforms: { ...this.uniforms, ...extra }, defines: { ...(moon ? { MOON: 1, KEY_FLOOD: 1 } : {}), ...(clouds ? { CLOUDS: 1 } : {}) },
-      vertexShader: 'varying vec3 vDir; void main(){ vDir = position; vec4 p = projectionMatrix * vec4( mat3( viewMatrix ) * position, 1.0 ); gl_Position = p.xyww; }', fragmentShader: clouds ? FRAG.replace('void main()', `${CLOUD_FN}\nvoid main()`) : FRAG });
+      vertexShader: 'varying vec3 vDir; varying float vLens; void main(){ vDir = position; vLens = smoothstep( 2.05, 5.4, min( abs( projectionMatrix[0][0] ), abs( projectionMatrix[1][1] ) ) ); vec4 p = projectionMatrix * vec4( mat3( viewMatrix ) * position, 1.0 ); gl_Position = p.xyww; }', fragmentShader: clouds ? FRAG.replace('void main()', `${CLOUD_FN}\nvoid main()`) : FRAG });
     this.geometry = new THREE.SphereGeometry(1, 48, 24); this.material = make({}); this.envMaterial = make({ uEnv: { value: 1 } });
     this.mesh = new THREE.Mesh(this.geometry, this.material); this.mesh.renderOrder = 1000; this.mesh.frustumCulled = false; if (view) this.setView(view);
   }

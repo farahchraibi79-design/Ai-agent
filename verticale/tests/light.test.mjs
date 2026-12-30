@@ -1,6 +1,8 @@
 // Sky model, tone curve and presets: physical sanity and the promises made to the other areas (snow keeps its texture, shade is blue).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { game, listMaps, loadHeadlessMap } from '../tools/headless-map.mjs';
 import { inSun, samples } from '../tools/sky/suns.mjs';
 const { sunny, sunnyStart } = await game('player/camera/ground.js'), { rng } = await game('core/math.js');
@@ -44,5 +46,27 @@ test('floodlit snow is neutral', () => { const c = shot('chamonix', 'night')(0.7
 test('every run has the sun on about half of its length at every hour', async () => {
   for (const id of listMaps()) { const map = await loadHeadlessMap(id); for (const run of samples(map)) for (const time of ['morning', 'noon', 'afternoon', 'sunset']) { const { az, el } = sunAt(id, time, () => assert.fail(`${id} has no sun in SUNS`)), { share, cos } = inSun(map, run, az, el); assert.ok(share > 0.48 && cos > 0.12, `${id} ${run.id} ${time}: ${share} ${cos}`); } }
 });
+test('no hole and no glow is left where the sun of a sky photograph stood', () => {
+  // tools/sky/bake_clouds.py measures its own finished pictures: mean brightness in rings of two degrees. The first cut-out left a black disc in the noon cloud and a clean gap beside the afternoon sun.
+  const baked = JSON.parse(readFileSync(new URL('../tools/sky/clouds.json', import.meta.url))), mean = (a, i, j) => a.slice(i, j).reduce((s, v) => s + v, 0) / (j - i), hole = (r) => [1, 2, 3, 4, 5, 6].some((k) => { const ring = mean(r, k, Math.ceil(k * 2.5)); return ring > 0.2 && mean(r, 0, k) < 0.45 * ring; });
+  assert.ok(hole([0, 0.156, 0.469, 0.484, 0.282, 0.201, 0.142, 0.124, 0.125, 0.1, 0.133, 0.16, 0.177, 0.184, 0.171]), 'the black disc'); assert.ok(hole([0, 0, 0, 0, 0, 0, 0.014, 0.07, 0.161, 0.255, 0.386, 0.485, 0.534, 0.553, 0.549]), 'the gap');
+  for (const name of new Set(Object.values(TIMES).map((T) => T.clouds.file))) {
+    const { sha256, around } = baked[name]; assert.equal(createHash('sha256').update(readFileSync(new URL(`../www/assets/sky/${name}.webp`, import.meta.url))).digest('hex'), sha256, `${name}: bake it again with tools/sky/bake_clouds.py`);
+    assert.ok(!hole(around), `${name}: hole ${around}`); assert.ok(around[0] < 2 * Math.max(0.05, mean(around, 2, 8)), `${name}: glow ${around}`);
+  }
+});
+test('streaks blur the snow of the plane under him only, and the shake of an avalanche keeps the colours of an edge together', async () => {
+  const { FINAL } = await game('core/post/shaders.js'), { patchFragment } = await game('world/terrain/snow.glsl.js'), { SHADOW_PARS } = await game('world/sky/shadow.glsl.js');
+  const ground = patchFragment('#include <opaque_fragment>'), g = /return ([^;]+);/.exec(SHADOW_PARS.slice(SHADOW_PARS.indexOf('float groundStreak')))[1]; assert.match(ground, /opaque_fragment>\s*gl_FragColor\.a = 1\.0 - groundStreak\(/);
+  const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }, streak = new Function('snow', 'away', 'off', 'smoothstep', `return ${g.replace('abs( dot( p, uGround.xyz ) + uGround.w )', 'off').replace('length( p )', 'away')}`);
+  const at = (snow, away, off = 0) => streak(snow, away, off, smoothstep); assert.ok(at(1, 4) > 0.99, 'snow'); assert.ok(at(0, 4) < 0.2, 'rock'); assert.equal(at(1, 1), 0, 'the tips of his skis'); assert.equal(at(1, 8, 2), 0, 'a bank beside him');
+  assert.ok(FINAL.includes('clamp( 1.0 - here.a, 0.0, 1.0 )') && FINAL.includes('clamp( 1.0 - t.a, 0.0, 1.0 )'), 'alpha of the picture is read');
+  const shake = FINAL.slice(FINAL.indexOf('if ( uImpact > 0.01 )'), FINAL.indexOf('c *= 1.0 - uImpact')); assert.match(shake, /#ifndef FXAA[^]*#endif/); assert.ok(!/mix\( c\.[rb]/.test(shake), 'a raw channel in the place of a smoothed one is a coloured outline');
+});
 test('tone curve is monotonic and neutral for greys', () => { let p = -1; for (let x = 0; x < 16; x += 0.05) { const c = gradePixel([x, x, x], {}); assert.ok(c[0] >= p - 1e-9); p = c[0]; assert.ok(Math.max(...c) - Math.min(...c) < 1e-6); } });
 test('every weather states what particles need', () => { for (const w of Object.values(WEATHER)) assert.ok(w.visibility > 0 && w.snowfall >= 0 && w.snowfall <= 1 && w.wind.length === 3); });
+test('the clouds of the home screen are the photograph itself, however sharp the screen', async () => {
+  const src = readFileSync(new URL('../www/src/world/sky/dome.js', import.meta.url), 'utf8'), view = readFileSync(new URL('../www/src/ui/panorama.js', import.meta.url), 'utf8'), [, lo, hi] = src.match(/vLens = smoothstep\( ([\d.]+), ([\d.]+), min\( abs\( projectionMatrix\[0\]\[0\] \), abs\( projectionMatrix\[1\]\[1\] \) \) \)/).map(Number), [, tall, wide] = view.match(/fov = tall \? (\d+) : (\d+)/).map(Number);
+  assert.ok(!/fwidth/.test(src), 'a sharp screen is not a long lens'); for (const [w, h] of [[402, 874], [375, 667], [820, 1180], [874, 402], [667, 375], [1180, 820]]) { const f = 1 / Math.tan((h > w ? tall : wide) * Math.PI / 360); assert.ok(Math.min(f, f * h / w) <= lo + 0.01, `${w}x${h}: the lens counts as long`); }
+  assert.ok(Math.min(1, 9 / 16) / Math.tan(8 * Math.PI / 360) > hi, 'a television lens does');
+});

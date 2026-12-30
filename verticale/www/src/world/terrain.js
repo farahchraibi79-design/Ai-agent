@@ -107,9 +107,9 @@ export class Terrain {
     const place = far ? 'vec2 tp = position.xz; float th = position.y - earthDrop( tp );'
       : kind === 'cast' ? 'vec2 tp = lodPosition( position.xz ); float th = terrainHeight( tp ) - 0.02 - 0.09 * aBlock.z;'
         : 'vec2 tp = lodPosition( position.xz ); float th = terrainHeight( tp ) - earthDrop( tp ); if ( aBlock.z < 0.4 ) th += trackRelief( tp, aBlock.z ); vBig = textureLod( tDetail, vec3( tp / 420.0, 7.0 ), log2( max( 1.0, 1.5 * max( abs( tp.x - uClip.x ), abs( tp.y - uClip.y ) ) / ( uClip.z * 2.0 - 32.0 ) * float( textureSize( tDetail, 0 ).x ) / 420.0 ) ) );';
-    const vertexPars = `${defs}${HEIGHT_PARS}\nuniform vec3 uOrigin; varying highp vec3 vWorld;\n${plain ? 'attribute vec4 paint; attribute vec3 cut; varying vec3 vKNormal, vCut; varying vec4 vPaint;' : far ? '' : LOD_VERTEX + (kind === 'lod' ? `${TRACK_VERTEX}\nuniform highp sampler2DArray tDetail; varying vec4 vBig;` : '')}`;
+    const vertexPars = `${defs}${HEIGHT_PARS}\nuniform vec3 uOrigin; varying highp vec3 vWorld;\n${plain ? 'attribute vec3 cut; varying vec3 vKNormal, vCut;' : far ? '' : LOD_VERTEX + (kind === 'lod' ? `${TRACK_VERTEX}\nuniform highp sampler2DArray tDetail; varying vec4 vBig;` : '')}`;
     const m = materials.patch(base, { key: `terrain-${kind}-${defs.replace(/#define |\n/g, ' ')}`, uniforms: this.uniforms, vertexPars,
-      vertex: (s) => plain ? s.replace('#include <begin_vertex>', '#include <begin_vertex>\nvWorld = ( modelMatrix * vec4( position, 1.0 ) ).xyz; vKNormal = normal; vPaint = paint; vCut = cut;')
+      vertex: (s) => plain ? s.replace('#include <begin_vertex>', '#include <begin_vertex>\nvWorld = ( modelMatrix * vec4( position, 1.0 ) ).xyz; vKNormal = normal; vCut = cut;')
         : s.replace('#include <begin_vertex>', `${place}\nvWorld = vec3( tp.x, th, tp.y ); vec3 transformed = vWorld - uOrigin;`),
       fragment: kind === 'cast' ? undefined : (s) => patchFragment(s).replace('#include <fog_pars_fragment>', `${defs}#include <fog_pars_fragment>\n${this.surface}`) });
     this.materials.push(m); return m;

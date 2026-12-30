@@ -51,6 +51,8 @@ export class SchoolMode extends FreeMode {
     this.idle += dt; if (this.idle > 14) { this.idle = 0; this.say(o.hint, 'info', 3.5); }
     if (this.where.s > this.length - 60) this.comeBack('On remonte pour la suite');
   }
+  /** « 4 virages enchaînés, +23 »: nothing is scored here. */
+  line() {}
   comeBack(text) { this.goBack(this.top, 2, text ?? 'On reprend sur la piste'); }
   #results() { return { scored: false, ranked: false, score: undefined, lesson: { done: career.lessons.length, steps: LESSONS.length, now: this.passed }, course: 'school', name: this.title, key: `${this.map.id}/school`, medal: null }; }
   finishNow() { this.finish({ ...this.#results(), stopped: true }, 0.05); }

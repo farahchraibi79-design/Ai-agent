@@ -1,7 +1,7 @@
 /** Numbers and times the way French timing graphics write them. */
 const NB = '\u202f';     // narrow no-break space
-const NBSP = '\u00a0', UNIT = 'km\\/h|km|mm|cm|m|min|h|s|g|pts|%';
-const RULES = [[/(\p{L})'(?=\p{L})/gu, '$1’'], [/ (?=[;!?])/g, NB], [/ (?=:(?!\d))/g, NBSP], [/« /g, `«${NBSP}`], [/ (?=»)/g, NBSP], [/(\d) (?=\d{3}(?!\d))/g, `$1${NB}`], [new RegExp(`(\\d) (?=(?:${UNIT})(?![\\p{L}\\d]))`, 'gu'), `$1${NB}`], [/(niveau|porte|inter|encore) (?=\d)/gi, `$1${NBSP}`]];
+const JOIN = '\ufeff', NBSP = '\u00a0', UNIT = 'km\\/h|km|mm|cm|m|min|h|s|g|pts|%';
+const RULES = [[/(\p{L})'(?=\p{L})/gu, '$1’'], [/ (?=[;!?])/g, NB], [/ (?=:(?!\d))/g, NBSP], [/« /g, `«${NBSP}`], [/ (?=»)/g, NBSP], [/(\d) (?=\d{3}(?!\d))/g, `$1${NB}`], [new RegExp(`(\\d) (?=(?:${UNIT})(?![\\p{L}\\d]))`, 'gu'), `$1${NB}`], [/(niveau|porte|inter|encore) (?=\d)/gi, `$1${NBSP}`], [/(\p{L})-(?=(?:les?|la|vous|moi|en|y|mêmes?|coup)(?!\p{L}))/gu, `$1-${JOIN}`]];      // « gardez-le », « à-coup » stay in one piece
 /** French typography of a displayed sentence: spaces that do not break before ; : ! ? and units, curly apostrophe. Applied by el() and text() (ui/dom.js), so sources are written plainly. */
 export function typo(s) { if (s.length < 3) return s; for (const [a, b] of RULES) s = s.replace(a, b); return s; }
 const p2 = (n) => (n < 10 ? `0${n}` : `${n}`);

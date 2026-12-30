@@ -86,7 +86,7 @@ void main() {
   #ifdef FXAA
   c = aa( uv );
   #else
-  c = scene( uv );
+  vec4 here = textureLod( tScene, uv, 0.0 ); c = clamp( here.rgb, 0.0, 64.0 );
   #endif
   #ifdef SHARPEN
   { vec3 n = scene( uv + vec2( 0.0, uPx.y ) ), s = scene( uv - vec2( 0.0, uPx.y ) ), e = scene( uv + vec2( uPx.x, 0.0 ) ), w = scene( uv - vec2( uPx.x, 0.0 ) );
@@ -95,16 +95,23 @@ void main() {
     float k = uSharp * ( 1.0 - smoothstep( 0.08, 0.55, hi - lo ) ), t = clamp( lc + ( lc - 0.25 * ( ln + ls + le + lw ) ) * k * 4.0, lo * 0.94, hi * 1.06 ); c *= ( t * t ) / max( lc * lc, 1e-5 ); }
   #endif
   #ifdef MOTION
-  if ( uMotion.x > 0.001 ) { // Streaks of the ground plane under the skier: parallax of a plane at height uGround, exact for the snow, nothing for the far mountains.
+  if ( uMotion.x > 0.001 ) { // Streaks of the ground plane under the skier: parallax of a plane at height uGround, exact for the snow, nothing for the far mountains. Alpha of the picture: 1 for all that is not snow of that plane (groundStreak() in world/sky/shadow.glsl.js); such a place neither blurs nor smears over the snow beside it.
     vec3 r = vRay; float down = max( - dot( r, uGround ), 0.0 ), z = max( uMotion.y / max( down, 1e-4 ), 2.0 ), near = uMotion.x / z + uMotion.x * 0.006 * uMotion.z;
     vec2 v = ( uv - uFoe.xy ) * uFoe.z * near; float l = length( v * asp ); v *= min( 1.0, 0.07 / max( l, 1e-5 ) );
     vec2 q = ( uv - uSkier.xy ) * asp / uSkier.zw; float keep = smoothstep( 0.8, 1.7, length( q ) ); v *= keep;
+    #ifndef FXAA
+    v *= clamp( 1.0 - here.a, 0.0, 1.0 );
+    #endif
     if ( dot( v * asp, v * asp ) > 1.5e-6 ) { float j = ign( gl_FragCoord.xy ) - 0.5, W = 1.0; vec3 a = c;
-      for ( int i = 0; i < 8; i ++ ) { vec2 p = uv + v * ( ( float( i ) + 0.5 + j ) / 8.0 - 0.5 ); vec2 h = ( p - uSkier.xy ) * asp / uSkier.zw; float w = smoothstep( 0.5, 1.0, length( h ) ); a += scene( p ) * w; W += w; }
+      for ( int i = 0; i < 8; i ++ ) { vec2 p = uv + v * ( ( float( i ) + 0.5 + j ) / 8.0 - 0.5 ); vec2 h = ( p - uSkier.xy ) * asp / uSkier.zw; vec4 t = textureLod( tScene, p, 0.0 ); float w = smoothstep( 0.5, 1.0, length( h ) ) * clamp( 1.0 - t.a, 0.0, 1.0 ); a += clamp( t.rgb, 0.0, 64.0 ) * w; W += w; }
       c = a / W; } }
   #endif
   vec2 q = ( uv - 0.5 ) * asp; float r2 = dot( q, q );
-  if ( uImpact > 0.01 ) { vec2 k = ( uv - 0.5 ) * uImpact * 0.018 * ( 0.3 + r2 ); c.r = mix( c.r, scene( uv - k ).r, 0.8 ); c.b = mix( c.b, scene( uv + k ).b, 0.8 ); c *= 1.0 - uImpact * 0.35 * smoothstep( 0.1, 0.9, r2 ); }
+  if ( uImpact > 0.01 ) { vec2 k = ( uv - 0.5 ) * uImpact * 0.018 * ( 0.3 + r2 ); k *= min( 1.0, 0.0022 / max( length( k ), 1e-6 ) ); // two or three pixels at most: a lens that is shaken, not a printing fault
+    #ifndef FXAA // the difference of two raw samples, added: a raw one in the place of a smoothed one draws every edge in green and red. Without MSAA the colours stay together, a shift of a pixel is not worth it
+    vec3 raw = scene( uv ); c.r = max( c.r + 0.8 * ( scene( uv - k ).r - raw.r ), 0.0 ); c.b = max( c.b + 0.8 * ( scene( uv + k ).b - raw.b ), 0.0 );
+    #endif
+    c *= 1.0 - uImpact * 0.35 * smoothstep( 0.1, 0.9, r2 ); }
   #ifdef BLOOM
   vec3 halo = texture( tBloom, uv ).rgb; // the blurred picture also serves as the local average: relief is drawn a little deeper than it is, like the local contrast of a phone camera
   c *= pow( clamp( luma( c ) / clamp( luma( halo ), 1e-3, 1.2 / vExposure ), 0.5, 1.8 ), uClarity );

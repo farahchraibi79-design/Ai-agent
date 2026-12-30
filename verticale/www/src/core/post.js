@@ -61,7 +61,7 @@ export class Post {
   render(scene, camera, dt, fx) {
     const { renderer: r, env, quality: q } = this.ctx, u = this.u, look = this.look; if (!this.rt) return; r.info.reset();
     const auto = r.autoClear, focus = fx.focus > 0 && q.tier !== 'low'; let src = this.rt; if (focus) src = this.#lens();
-    r.setRenderTarget(src); r.autoClear = true; r.render(scene, camera); if (!focus) discardSamples(r, src);
+    this.#still(dt); r.setRenderTarget(src); r.autoClear = true; r.render(scene, camera); if (!focus) discardSamples(r, src);
     if (focus) { const d = this.dof.uniforms; d.t.value = src.texture; d.tDepth.value = src.depthTexture; d.uAspect.value = this.w / this.h; d.uLens.value.set(camera.near, camera.far, fx.focus, 0.055); r.autoClear = false; this.#pass(this.dof, this.blurred); src = this.blurred; }
     u.tScene.value = src.texture;
     this.#view(camera, env, fx, dt); r.autoClear = false;
@@ -77,6 +77,10 @@ export class Post {
       u.tBloom.value = M[0].texture; u.tShafts.value = this.shaftRt.texture;
     }
     this.#pass(this.final, null); r.autoClear = auto;
+  }
+  /** Before the scene is drawn: the plane that the ground streaks follow, and how far they are on (0 while he is down after a fall). */
+  #still(dt) {
+    const s = this.ctx.player; if (!s) return; const n = s.normal; this.gap = s.airborne && this.ctx.map ? Math.max(0, s.pos.y - this.ctx.map.height(s.pos.x, s.pos.z)) * n.y : 0; this.ctx.u.uGround.value.set(n.x, n.y, n.z, this.gap); const on = s.crashed ? 0 : 1; this.flow = this.snap ? on : Math.min(on, (this.flow ?? 0) + dt * 2);
   }
   /** Where the snow around the skier lies in this picture: x, y 0..1 and a weight that vanishes at the edges of the frame and when he is far away (panorama of the menu). */
   #spots(camera) {
@@ -99,8 +103,8 @@ export class Post {
     const mo = u.uMotion.value; mo.x = 0; if (!s || !(fx.speed > 0.12) || this.ctx.quality.tier === 'low' || this.ctx.motionBlur === false) return;
     const cam = this.a.setFromMatrixPosition(camera.matrixWorld), sp = s.vel.length(); if (sp < 3 || cam.distanceTo(s.pos) > 30) return;
     const z = this.b.copy(s.vel).divideScalar(sp).transformDirection(camera.matrixWorldInverse), f = -z.z; if (Math.abs(f) < 0.25) return; // seen from the side: the camera pans with him
-    u.uFoe.value.set(((z.x / f) * P[0]) * 0.5 + 0.5, ((z.y / f) * P[5]) * 0.5 + 0.5, f); u.uGround.value.copy(s.normal); const height = Math.max(0.3, this.c.copy(cam).sub(s.pos).dot(s.normal));
-    mo.set(sp * 0.011 * Math.min(1, (fx.speed - 0.12) * 2.2), height, 1, 0);
+    u.uFoe.value.set(((z.x / f) * P[0]) * 0.5 + 0.5, ((z.y / f) * P[5]) * 0.5 + 0.5, f); u.uGround.value.copy(s.normal); const height = Math.max(0.3, this.c.copy(cam).sub(s.pos).dot(s.normal) + this.gap);
+    mo.set(sp * 0.011 * Math.min(1, (fx.speed - 0.12) * 2.2) * this.flow, height, 1, 0);
     const c1 = this.c.copy(s.pos).addScaledVector(s.normal, 0.85), depth = Math.max(0.6, cam.distanceTo(c1)); c1.project(camera); const rad = (1.25 / depth) * P[5] * 0.5; u.uSkier.value.set(c1.x * 0.5 + 0.5, c1.y * 0.5 + 0.5, rad, rad * 1.05);
   }
   dispose() { this.#free(); this.u.tLut.value?.dispose(); this.meterRt.dispose(); for (const m of [this.meter, this.dof, this.karis, this.down, this.up, this.shafts, ...this.finals.values()]) m.dispose(); this.quad.geometry.dispose(); }

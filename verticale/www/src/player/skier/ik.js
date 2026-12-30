@@ -1,6 +1,6 @@
 /** Inverse kinematics on the skier's skeleton. World space, no allocation. See docs/SKIER.md for the bone conventions. */
 import * as THREE from 'three';
-import { clamp } from '../../core/math.js';
+import { clamp, smoothstep } from '../../core/math.js';
 
 const V = () => new THREE.Vector3(), X = V(), Y = V(), Z = V(), H = V(), D = V(), T1 = V(), T2 = V(), T3 = V(), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Quaternion();
 /** Ankle joint in the boot frame (origin on the sole under the boot centre), as authored in tools/skier/body.py. */
@@ -38,6 +38,11 @@ export function solveArm(bones, S, target, pole) {
   const cos = clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1); T1.copy(pole).addScaledVector(D, -pole.dot(D)).normalize(); KNEE.copy(H).addScaledVector(D, L1 * cos).addScaledVector(T1, L1 * Math.sqrt(1 - cos * cos)); A.copy(H).addScaledVector(D, d);
   Y.subVectors(H, KNEE).normalize(); T2.subVectors(KNEE, A).normalize(); X.crossVectors(Y, T2).normalize(); if (X.lengthSq() < 0.5) X.crossVectors(T1, D).normalize(); T1.copy(X); setWorldQuat(a, basis(T1, Y, QT)); a.updateMatrix(); a.matrixWorld.multiplyMatrices(a.parent.matrixWorld, a.matrix); Y.copy(T2); setWorldQuat(b, basis(T1, Y, QT)); b.updateMatrix(); b.matrixWorld.multiplyMatrices(a.matrixWorld, b.matrix);
 }
+
+/** Flexion of a joint, radians, forward. */
+const hinge = (q) => { const a = Math.atan2(2 * (q.y * q.z + q.x * q.w), 1 - 2 * (q.x * q.x + q.z * q.z)); return a < -1.6 ? a + 2 * Math.PI : a; };
+/** How far he is folded up at hips and spine: 0 standing or cruising .. 1 chest near the thighs (tuck, grab, crouch). Weight of the morph target `fold`: the clothes draped a second time, in the tuck. */
+export const folded = (b) => smoothstep(1.4, 2.53, (hinge(b.thigh_L.quaternion) + hinge(b.thigh_R.quaternion)) / 2 - hinge(b.spine1.quaternion) - hinge(b.spine2.quaternion) - hinge(b.chest.quaternion));
 
 /** Spreads the roll of the hand over the forearm so that the sleeve does not wring. Call after the hands are posed. */
 export function twistForearms(bones) {

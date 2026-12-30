@@ -14,10 +14,13 @@ export const levelOf = (xp) => { let n = 1; while (n < 50 && xp >= xpFor(n + 1))
 export const betterMedal = (a, b) => ((RANK[b] ?? 0) > (RANK[a] ?? 0) ? b : a ?? null);
 /** medals: seconds (lower wins) or points when scored. */
 export function medalFor(value, medals, scored = false) {
-  if (!medals || !Number.isFinite(value)) return null; for (const m of ['gold', 'silver', 'bronze']) if (medals[m] !== undefined && (scored ? value >= medals[m] : value <= medals[m])) return m; return null;
+  if (!medals || !Number.isFinite(value)) return null; if (!scored) value = Math.floor(value * 100 + 1e-6) / 100;      // as it is shown: 1:37.70 on the board earns the gold of 1:37.70
+  for (const m of ['gold', 'silver', 'bronze']) if (medals[m] !== undefined && (scored ? value >= medals[m] : value <= medals[m])) return m; return null;
 }
 
 const blank = () => ({ v: SAVE_VERSION, xp: 0, level: 1, medals: {}, records: {}, totals: { runs: 0, distance: 0, drop: 0, topSpeed: 0, airTime: 0, crashes: 0, tricks: 0, time: 0, gates: 0 }, unlocked: [], challenges: [], done: {}, lessons: [], created: today() });
+/** Seconds to the millisecond, cut like the times on the screen (ui/format.js): a record rounded up would read one hundredth slower than the result it comes from. */
+const cut = (t) => Math.floor(t * 1000 + 1e-6) / 1000;
 const today = () => new Date().toISOString().slice(0, 10);
 const num = (v, d = 0) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : d);
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
@@ -88,7 +91,7 @@ export class Career {
     if (r.scored) add('Style', Math.min(220, num(r.score) / 45)); if (r.mode === 'avalanche') add('Survie', Math.min(160, num(r.time) * 1.6)); if (r.mode === 'school') add('Leçon', num(r.lesson?.now ?? r.lesson?.done) * 30); if (r.rivalXp) add('Duel gagné', r.rivalXp);
     const old = p.records[key], value = r.scored ? num(r.score) : num(r.total ?? r.time), best = old && (r.scored ? old.score : old.time); let newRecord = false, medalUp = false;
     if (r.ranked !== false && !r.dnf && value > 0 && (!best || (r.scored ? value > best : value < best))) {
-      newRecord = true; const e = { date: today() }; if (r.scored) e.score = Math.round(value); else { e.time = Math.round(value * 1000) / 1000; if (r.splits?.length) e.splits = r.splits.map((s) => Math.round(s.time * 1000) / 1000); } if (r.ghostKey) e.ghostKey = r.ghostKey; p.records[key] = e;
+      newRecord = true; const e = { date: today() }; if (r.scored) e.score = Math.round(value); else { e.time = cut(value); if (r.splits?.length) e.splits = r.splits.map((s) => cut(s.time)); } if (r.ghostKey) e.ghostKey = r.ghostKey; p.records[key] = e;
       if (best) add('Record battu', 80);
     }
     if (r.medal && !r.dnf && r.ranked !== false) { const had = p.medals[key] ?? null, now = betterMedal(had, r.medal); medalUp = now !== had; if (medalUp) { p.medals[key] = now; add(`Médaille ${{ gold: 'd’or', silver: 'd’argent', bronze: 'de bronze' }[r.medal]}`, MEDAL_XP[r.medal] - (had ? MEDAL_XP[had] : 0)); } else add('Médaille confirmée', MEDAL_XP[r.medal] * 0.2); }

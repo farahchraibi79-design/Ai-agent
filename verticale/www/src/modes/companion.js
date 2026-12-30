@@ -6,7 +6,7 @@ import { createAutopilot } from '../player/autopilot.js';
 import { Bus } from '../core/bus.js';
 import { GhostPlayer } from './ghost.js';
 import { thriftyShadows } from '../world/sky/casters.js';
-import { clamp, damp, rng, smoothstep, wrapAngle } from '../core/math.js';
+import { clamp, damp, headingOf, rng, smoothstep, wrapAngle } from '../core/math.js';
 
 const X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), Q = new THREE.Quaternion(), M = new THREE.Matrix4();
 
@@ -74,19 +74,22 @@ export class Trail {
   }
 }
 
+/** Tightest turn of a holiday skier (m), how far from the fall line he lets his skis run (rad, on the map), and how fast the turn may change (1/m per metre). */
+const TIGHT = 10, WIDE = 0.87, EASE = 0.0135;
 /**
- * Holiday skiers. They follow the piste centre line and swing across it: position, heading, curvature and lean all come from one formula, so they
- * always look like clean linked turns, never crash and cost almost nothing. Each keeps an entry in the obstacle grid so that the player can hit them.
+ * Holiday skiers. They steer like the earlier skiers whose tracks lie on the run (terrain/oldtracks.js): the heading swings around that of the piste, never tighter than TIGHT, never further
+ * than WIDE from the fall line; where the run bends or crosses the slope they make less of their turns. Speed, lean and poles come from the same few numbers: clean linked turns, no fall,
+ * almost no cost. Each keeps an entry in the obstacle grid so that the player can hit them.
  */
 export class Traffic {
   constructor(game, path, { count = 5, seed = 7 } = {}) {
     this.game = game; this.ctx = game.ctx; this.path = path; const r = (this.r = rng(seed)), max = { low: 2, medium: 3 }[game.ctx.quality.tier] ?? count; this.list = [];
     const mine = game.skier?.outfit?.index ?? game.ctx.storage.get('outfit', 0), casual = [1, 4, 5, 6, 7, 8, 9].filter((k) => k !== mine), first = Math.floor(r() * casual.length); // holiday clothes, never the player's own
     for (let i = 0; i < Math.min(count, max); i++) {
-      const state = createSkierState(); this.list.push({ state, body: new Companion(game.ctx, { outfit: casual[(first + i) % casual.length] }), trail: new Trail(game.ctx.tracks), s: 40 + i * 55 + r() * 30, v: 6, cruise: 7 + r() * 8, phase: r() * 6.28, wave: 26 + r() * 26, amp: 0.16 + r() * 0.16, off: (r() - 0.5) * 0.5, side: 0, rest: 0,
+      const state = createSkierState(); this.list.push({ state, body: new Companion(game.ctx, { outfit: casual[(first + i) % casual.length] }), trail: new Trail(game.ctx.tracks), s: 40 + i * 55 + r() * 30, v: 6, cruise: 7 + r() * 8, phase: r() * 6.28, wave: 38 + r() * 26, swing: 0.44 + r() * 0.34, off: (r() - 0.5) * 0.5, x: 0, z: 0, k: 0, A: 0, i: -1, lat: 0,
         obstacle: { x: 0, z: 0, r: 0.3, top: 1.8, kind: 'person' }, in: false, h: null, bob: r() * 6 });
     }
-    this.at = { x: 0, z: 0, heading: 0, width: 0 };
+    this.at = { x: 0, z: 0, heading: 0, width: 0 }; this.ahead = { ...this.at }; this.where = {};
   }
   async init() { for (const k of this.list) { await k.body.load(); if (this.dead) return; } }
   update(dt, playerS) {
@@ -95,20 +98,33 @@ export class Traffic {
       const s = k.state, P = this.path; // skiers left behind reappear further down, out of sight
       if (k.s < playerS - 90 || k.s > P.length - 30) { k.s = playerS + 230 + this.r() * 260; if (k.s > P.length - 60) { if (!k.gone) { k.gone = true; k.body.show(false); this.#drop(k); } k.s = P.length - 40; if (playerS > P.length - 140) continue; k.s = Math.max(20, playerS - 60); } k.h = null; k.phase = this.r() * 6.28; k.trail.on = false; }
       if (k.gone) { k.gone = false; k.body.show(true); }
-      P.at(k.s, this.at); const A = this.at, slope = (map.height(A.x, A.z) - map.height(A.x + Math.sin(A.heading) * 6, A.z - Math.cos(A.heading) * 6)) / 6; const target = clamp(k.cruise * (0.6 + slope * 1.3), 3.5, 13.5); k.v = damp(k.v, target, 0.5, dt); k.s += k.v * dt; k.phase += (k.v * dt * Math.PI * 2) / k.wave;
-      const amp = Math.min(k.amp * A.width * 0.5, k.wave * 0.24), lat = Math.sin(k.phase) * amp + k.off * A.width * 0.5 + this.#giveWay(k, A, dt), w = (2 * Math.PI) / k.wave, slopeAng = Math.atan(Math.cos(k.phase) * amp * w), curv = (-Math.sin(k.phase) * amp * w * w) / (1 + (Math.cos(k.phase) * amp * w) ** 2) ** 1.5;
-      const x = A.x + Math.cos(A.heading) * lat, z = A.z + Math.sin(A.heading) * lat, v = k.v / Math.cos(slopeAng), h = A.heading + slopeAng; s.vel.set(Math.sin(h) * v, 0, -Math.cos(h) * v); const y = map.height(x, z); s.vel.y = k.h === null ? 0 : (y - s.pos.y) / dt; s.pos.set(x, y, z); s.speed = v;
-      s.heading = wrapAngle(h + clamp(curv * 3, -0.25, 0.25)); s.skid = clamp(curv * 3, -0.25, 0.25); k.h = h; s.lean = damp(s.lean, Math.atan((v * v * curv) / 9.81) * 0.95, 9, dt); s.edge = s.lean * 0.95 + Math.sign(s.lean) * Math.min(0.12, Math.abs(s.lean)); s.load = 1 / Math.max(0.6, Math.cos(s.lean));
+      P.at(k.s, this.at); const A = this.at, slope = (map.height(A.x, A.z) - map.height(A.x + Math.sin(A.heading) * 6, A.z - Math.cos(A.heading) * 6)) / 6; k.v = damp(k.v, clamp(k.cruise * (0.6 + slope * 1.3), 3.5, 13.5), 0.5, dt);
+      const fresh = k.h === null, v = k.v; k.half = A.width * 0.5; const give = this.#giveWay(k, dt, playerS); if (fresh) k.i = -1; for (let d = v * dt, n = Math.ceil(d / 0.8), j = 0; j < n; j++) this.#steer(k, d / n, give);
+      const x = k.x, z = k.z, h = k.h, curv = k.k, y = map.height(x, z); s.vel.set(Math.sin(h) * v, fresh ? 0 : (y - s.pos.y) / dt, -Math.cos(h) * v); s.pos.set(x, y, z); s.speed = v;
+      s.heading = wrapAngle(h + clamp(curv * 3, -0.25, 0.25)); s.skid = clamp(curv * 3, -0.25, 0.25); s.lean = damp(s.lean, Math.atan((v * v * curv) / 9.81) * 0.95, 9, dt); s.edge = s.lean * 0.95 + Math.sign(s.lean) * Math.min(0.12, Math.abs(s.lean)); s.load = 1 / Math.max(0.6, Math.cos(s.lean));
       s.flex = 0.3 + 0.32 * (1 - Math.abs(Math.sin(k.phase))) + 0.03 * Math.sin((k.bob += dt * 9)); s.spray = smoothstep(0.15, 0.8, Math.abs(s.edge)) * clamp(v / 18, 0, 1) * 0.6; s.spraySide = s.edge > 0 ? -1 : 1; s.time += dt; s.distance += v * dt; s.pole.side = Math.abs(Math.sin(k.phase)) < 0.35 ? (Math.cos(k.phase) > 0 ? 1 : -1) : 0; s.pole.phase = s.pole.side ? 0.5 + Math.sin(k.phase) * Math.sign(Math.cos(k.phase)) * 1.4 : 0;
       map.surface(x, z, s.surface); s.surface.powder = 1 - s.surface.piste; poseSkis(s, map);
       const d = Math.hypot(x - focus.x, z - focus.z); if (d < 45) { this.#drop(k); k.obstacle.x = x; k.obstacle.z = z; obstacles.add(k.obstacle); k.in = true; } else this.#drop(k);
       k.body.show(d < 420); if ((d < 60) !== Boolean(k.spray)) { k.spray = d < 60; if (k.spray) this.ctx.particles?.addSkier?.(s); else this.ctx.particles?.removeSkier?.(s); } if (k.body.visible) { k.body.update(dt, s); k.trail.update(s, focus); }
     }
   }
-  /** They hear somebody coming fast from above and hold a little to their side: overtaking stays close, not unfair. Returns metres to the right. */
-  #giveWay(k, A, dt) {
-    const p = this.ctx.player, s = k.state; let to = 0; if (p?.vel && k.h !== null) { const dx = s.pos.x - p.pos.x, dz = s.pos.z - p.pos.z, v = Math.hypot(p.vel.x, p.vel.z) || 1, along = (dx * p.vel.x + dz * p.vel.z) / v, side = (-dx * p.vel.z + dz * p.vel.x) / v; if (along > -2 && along < 6 + v * 1.4 && Math.abs(side) < 3 && v > k.v) to = (side < 0 ? -1 : 1) * (Math.cos(A.heading) * -p.vel.z + Math.sin(A.heading) * p.vel.x > 0 ? 1 : -1) * 2.4; }
-    return (k.dodge = damp(k.dodge ?? 0, to, to ? 2.6 : 0.7, dt));
+  /** ds metres further along his way. give: metres to the right that he moves over for somebody faster. */
+  #steer(k, ds, give) {
+    const { map } = this.ctx, P = this.path, A = P.at(k.s, this.at), B = P.at(k.s + 8, this.ahead), w = (2 * Math.PI) / k.wave, first = k.i < 0, moves = Boolean(k.side); if (first) { const u = k.off * A.width * 0.5; k.x = A.x + Math.cos(A.heading) * u; k.z = A.z + Math.sin(A.heading) * u; }
+    const gx = (map.height(k.x + 6, k.z) - map.height(k.x - 6, k.z)) / 12, gz = (map.height(k.x, k.z + 6) - map.height(k.x, k.z - 6)) / 12, steep = Math.hypot(gx, gz), away = Math.abs(wrapAngle(headingOf(-gx, -gz) - B.heading)), bend = Math.abs(wrapAngle(B.heading - A.heading)) / 8;
+    const goal = Math.max(0, Math.min(k.swing, k.wave / (2 * Math.PI * TIGHT * 1.08), WIDE - away)) * smoothstep(0.05, 0.13, steep) * (1 - 0.6 * smoothstep(0.008, 0.02, bend)) * (moves ? 0.3 : 1); k.A = first ? goal : k.A + clamp(goal - k.A, -0.03 * ds, 0.012 * ds);
+    if (first) { k.h = A.heading + k.A * Math.cos(k.phase); k.k = -k.A * w * Math.sin(k.phase); } k.phase += w * ds;
+    const lim = Math.max(1, A.width * 0.5 - 3), room = Math.max(0, lim - k.A / w), to = clamp(k.off * A.width * 0.5 + give, -room, room), mid = k.lat - (k.A / w) * Math.sin(k.phase), side = first ? 0 : clamp((to - mid) * (moves ? 0.09 : 0.025), -0.32, 0.32);
+    const turn = clamp(-k.A * w * Math.sin(k.phase) + wrapAngle(B.heading + side + k.A * Math.cos(k.phase) - k.h) / 6, -1 / TIGHT, 1 / TIGHT); k.k += clamp(turn - k.k, -EASE * ds, EASE * ds); k.h = wrapAngle(k.h + k.k * ds); k.x += Math.sin(k.h) * ds; k.z -= Math.cos(k.h) * ds;
+    const q = P.project(k.x, k.z, k.i, this.where); k.s = q.s; k.i = q.index; k.lat = q.lateral;
+  }
+  /** They hear somebody coming fast from above, make less of their turns and hold a few metres to one side of his way: overtaking stays close, not unfair. Returns metres to the right. */
+  #giveWay(k, dt, playerS) {
+    const p = this.ctx.player, own = k.off * k.half; let to = 0; if (p?.vel && k.h !== null) {
+      const O = this.path.at(playerS, this.ahead), c = Math.cos(O.heading), q = Math.sin(O.heading), run = p.vel.x * q - p.vel.z * c, gap = k.s - playerS, lat = (p.pos.x - O.x) * c + (p.pos.z - O.z) * q + (p.vel.x * c + p.vel.z * q) * 0.4, mid = own + (k.dodge ?? 0);
+      if (run > k.v * 0.9 && gap > -3 && gap < 8 + (run - k.v) * 3.5 && Math.abs(lat) < k.half + 4) { let side = k.side || (mid < lat ? -1 : 1); if (!k.side && Math.abs(lat + side * 3.4) > k.half - 1) side = -side; if ((mid - lat) * side < 3.4) { k.side = side; to = lat + side * 3.4 - own; } else if (k.side) to = k.dodge; } else k.side = 0;
+    }
+    return (k.dodge = damp(k.dodge ?? 0, to, to ? 5 : 0.7, dt));
   }
   #drop(k) { if (k.in) { this.ctx.obstacles.remove(k.obstacle); k.in = false; } }
   dispose() { this.dead = true; for (const k of this.list) { this.#drop(k); if (k.spray) this.ctx.particles?.removeSkier?.(k.state); k.body.dispose(); } }

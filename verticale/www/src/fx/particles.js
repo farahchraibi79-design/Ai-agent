@@ -19,12 +19,14 @@ import { WEATHER } from '../world/sky/presets.js';
 import { PLUME_VERTEX, PLUME_FRAGMENT, FLAKE_VERTEX, FLAKE_FRAGMENT, DRIFT_VERTEX, DRIFT_FRAGMENT, PROBE_FRAGMENT } from './shaders.js';
 
 const STRIDE = 16, PATCH = 128, FAR = 3600;
-const PLUME = 0, CLINGS = 1, SOLID = 2, SHADOW = 3, THIN = 4;   // iD.w; what clings to the ground is never torn and has the light of that ground, a thin plume has it in part
-const BUCKETS = 1024, GRID = 64, CELL = 0.24;                    // depth sort; sunlight map of the plumes: cells across the light, m
+const PLUME = 0, CLINGS = 1, SOLID = 2, SHADOW = 3, THIN = 4, ALONE = 5;   // iD.w; what clings to the ground is never torn and has the light of that ground, a thin plume has it in part; ALONE: a plume of single puffs (breath, a shaken branch, a ridge, the burst of a fall or a landing, whose pieces fly apart)
+const BUCKETS = 1024, GRID = 64, CELL = 0.24, ROOM = 0.45;        // depth sort; sunlight map of the plumes: cells across the light, m; the same number of cells over the ground, m, to know which puffs have company
 const rand = rng(20260), sym = () => rand() * 2 - 1, bell = () => (rand() + rand() + rand()) * 0.6667 - 1;
 const F = new THREE.Vector3(), R = new THREE.Vector3(), N = new THREE.Vector3(), P = new THREE.Vector3(), V = new THREE.Vector3(), Q = new THREE.Vector3(), C = new THREE.Color();
 /** Gusts of the flow along a ski: snow leaves in jets, not in an even sheet. */
 const J = Float32Array.from({ length: 256 }, () => rand()), jet = (x) => { const i = Math.floor(x), f = x - i, a = J[i & 255], b = J[(i + 1) & 255]; return a + (b - a) * f * f * (3 - 2 * f); };
+
+const COMPANY = [0.18, 0.50, 1.1];                                // opacity of the other snow around a puff: below the first it is gone, above the second (plus the third times its own opacity) it is whole
 
 /** Emission memory of one skier. */
 class Emitter {
@@ -32,7 +34,7 @@ class Emitter {
 }
 
 export class Particles {
-  constructor(ctx) { this.ctx = ctx; this.now = 1; this.emitters = []; this.main = null; this.off = []; this.ready = false; this.blast = { x: 0, z: 0, amount: 0 }; }
+  constructor(ctx) { this.ctx = ctx; this.now = 1; this.emitters = []; this.main = null; this.off = []; this.ready = false; this.blast = { x: 0, z: 0, amount: 0 }; this.arrange = (_r, camera) => this.#arrange(camera); }
 
   async init() {
     const { ctx } = this, { quality, scene, materials } = ctx, q = quality.particles ?? 1; this.q = q;
@@ -46,15 +48,15 @@ export class Particles {
     const U = this.u = { uMapA: { value: this.mapA }, uMapB: { value: this.mapB }, uSnowPatch: { value: this.patchTex }, uPatchC: { value: new THREE.Vector2() }, uNow: { value: 0 }, uNear: { value: 2.3 }, uPixelSize: { value: 0.002 }, uAir: v3(), uDrift: v3(), uSweep: v3(), uSwept: v3(), uFlakeVel: v3(), uCamVel: v3(),
       uSnowSun: v3(), uSnowAmb: v3(), uSnowLow: v3(), uSnowBounce: v3(), uSnowSunDir: ctx.u.uSunDir, uShutter: { value: 0.0045 }, uLocalSun: { value: 1 }, uBody: v3(), uCrystal: { value: 0 }, uPixel: { value: 0.0015 } };
     this.camVel = U.uCamVel.value; this.camLast = new THREE.Vector3().copy(ctx.camera.position);
-    const material = (vertexShader, fragmentShader, key, own = {}) => materials.patch(new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms: { ...U, ...own }, transparent: true, depthWrite: false, premultipliedAlpha: true, blending: THREE.NormalBlending, side: THREE.DoubleSide }), { key });
+    const material = (vertexShader, fragmentShader, key, own = {}) => materials.patch(new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms: { ...U, ...own }, transparent: true, depthWrite: false, premultipliedAlpha: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, side: THREE.DoubleSide }), { key }); // normal blending, but the alpha of the ground stays: spray streaks with it (core/post)
     const mesh = (g, m, order) => { const o = new THREE.Mesh(g, m); o.frustumCulled = false; o.renderOrder = order; o.visible = false; o.castShadow = o.receiveShadow = false; o.name = 'snow'; scene.add(o); return o; };
 
     const quad = new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]);
     const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(quad, 3)); g.setIndex([0, 1, 2, 0, 2, 3]); g.instanceCount = 0;
     this.sorted = new Float32Array(this.n * STRIDE); this.buffer = new THREE.InstancedInterleavedBuffer(this.sorted, STRIDE, 1).setUsage(THREE.DynamicDrawUsage); this.range = { start: 0, count: 0 };
-    this.alive = new Uint16Array(this.n); this.key = new Uint16Array(this.n); this.lit = new Float32Array(this.n); this.where = new Float32Array(this.n * 4); this.count = new Uint32Array(BUCKETS + 1); this.sunMap = new Float32Array(GRID * GRID * 3);
+    this.alive = new Uint16Array(this.n); this.key = new Uint16Array(this.n); this.lit = new Float32Array(this.n); this.where = new Float32Array(this.n * 6); this.crowd = new Float32Array(GRID * GRID); this.count = new Uint32Array(BUCKETS + 1); this.sunMap = new Float32Array(GRID * GRID * 3);
     ['iA', 'iB', 'iC', 'iD'].forEach((k, i) => g.setAttribute(k, new THREE.InterleavedBufferAttribute(this.buffer, 4, i * 4)));
-    this.plume = mesh(g, material(PLUME_VERTEX, PLUME_FRAGMENT, 'snow-plume'), 20); ctx.beforeRender.push(this.arrange = (_r, camera) => this.#arrange(camera));
+    this.plume = mesh(g, material(PLUME_VERTEX, PLUME_FRAGMENT, 'snow-plume'), 20); ctx.beforeRender.push(this.arrange);
 
     // Falling flakes, or ice crystals on a clear cold morning.
     const weather = ctx.env.weather, snowing = (WEATHER[weather]?.snowfall ?? 0) > 0.01, crystal = !snowing && ctx.env.time === 'morning' && weather === 'clear', r = rng(7), rnd4 = (n) => { const a = new Float32Array(n * 4); for (let i = 0; i < a.length; i++) a[i] = r(); return new THREE.InstancedBufferAttribute(a, 4); };
@@ -86,28 +88,37 @@ export class Particles {
   /**
    * Just before a picture: the living particles go to the GPU from the far ones to the near ones, with the share of sunlight left at their depth of the cloud.
    * That share comes from a small map of the snow in the air seen from the sun: how much, how high on average, how spread (wrapped every 15 m).
+   * A second map, seen from above, tells how much other snow flies within an arm's length of each puff: one that is left alone goes out, because a puff alone looks like cotton wool.
    */
   #arrange(camera) {
-    if (!this.plume?.visible || this.lastDeath <= this.now) return; const { data: d, sorted: S, alive, key, lit, where: W, count, sunMap: M, now } = this, air = this.u.uAir.value, e = camera.matrixWorldInverse.elements, L = this.u.uSnowSunDir.value, o = this.ctx.focus;
+    if (!this.plume?.visible || this.lastDeath <= this.now) return; const { data: d, sorted: S, alive, key, lit, where: W, count, sunMap: M, crowd: D, now } = this, air = this.u.uAir.value, e = camera.matrixWorldInverse.elements, L = this.u.uSnowSunDir.value, o = this.ctx.focus;
     this.u.uPixelSize.value = (2 * Math.tan((camera.fov * Math.PI) / 360)) / Math.max(320, this.ctx.renderer.domElement.height);
-    const lh = Math.hypot(L.x, L.z) || 1e-3, ax = L.z / lh, az = -L.x / lh, bx = -L.y * L.x / lh, by = lh, bz = -L.y * L.z / lh; M.fill(0); count.fill(0); let n = 0;      // a, b: axes across the light
+    const lh = Math.hypot(L.x, L.z) || 1e-3, ax = L.z / lh, az = -L.x / lh, bx = -L.y * L.x / lh, by = lh, bz = -L.y * L.z / lh; M.fill(0); D.fill(0); count.fill(0); let n = 0;      // a, b: axes across the light
     for (let i = 0; i < this.n; i++) {
       const j = i * STRIDE, age = now - d[j + 3], life = d[j + 7]; if (age < 0 || age >= life) continue;
       const k = d[j + 10], m = Math.min(1, k * 0.25), dx = air.x * m, dy = air.y * m - 9.81 / k, dz = air.z * m, f = (1 - Math.exp(-k * age)) / k, x = d[j] + dx * age + (d[j + 4] - dx) * f, y = d[j + 1] + dy * age + (d[j + 5] - dy) * f, z = d[j + 2] + dz * age + (d[j + 6] - dz) * f;
       const depth = -(e[2] * x + e[6] * y + e[10] * z + e[14]), t = age / life, kind = d[j + 15], s1 = d[j + 9], size = d[j + 8] + (s1 - d[j + 8]) * Math.min(1, t * 2); if (depth < -size) continue;
-      const c = alive[n] = i, X = x - o.x, Y = y - o.y, Z = z - o.z, q = n * 4; W[q] = (X * ax + Z * az) / CELL; W[q + 1] = (X * bx + Y * by + Z * bz) / CELL; W[q + 2] = X * L.x + Y * L.y + Z * L.z;
+      const c = alive[n] = i, X = x - o.x, Y = y - o.y, Z = z - o.z, q = n * 6; W[q] = (X * ax + Z * az) / CELL; W[q + 1] = (X * bx + Y * by + Z * bz) / CELL; W[q + 2] = X * L.x + Y * L.y + Z * L.z;
       key[n] = kind === SHADOW ? 0 : 1 + (((BUCKETS - 2) * 14) / (Math.max(0, depth) + 14)) | 0; count[key[n]]++;
-      if (kind === PLUME || kind === THIN) { // snow that this puff puts in the way of the light, shared between the four nearest cells
+      W[q + 3] = x / ROOM; W[q + 4] = z / ROOM; W[q + 5] = 0;
+      if (kind === PLUME || kind === THIN || kind === ALONE) { // snow that this puff puts in the way of the light, shared between the four nearest cells
         const tile = d[c * STRIDE + 12] | 0, thick = d[j + 13] * (1 - t) * (tile < 4 ? 0.55 : tile < 8 || tile > 11 ? 0.26 : 0.3), r = Math.min(4, (size * size) / (CELL * CELL) * 0.45), mass = thick * r, u = W[q], v = W[q + 1], iu = Math.floor(u), iv = Math.floor(v), fu = u - iu, fv = v - iv, w = W[q + 2];
         for (let p = 0; p < 4; p++) { const g = (((iu + (p & 1)) & (GRID - 1)) + ((iv + (p >> 1)) & (GRID - 1)) * GRID) * 3, m1 = mass * (p & 1 ? fu : 1 - fu) * (p >> 1 ? fv : 1 - fv); M[g] += m1; M[g + 1] += m1 * w; M[g + 2] += m1 * w * w; }
+        const here = (W[q + 5] = d[j + 13] * (1 - t)), gu = W[q + 3], gv = W[q + 4], hu = Math.floor(gu), hv = Math.floor(gv), ku = gu - hu, kv = gv - hv;
+        for (let p = 0; p < 4; p++) D[((hu + (p & 1)) & (GRID - 1)) + ((hv + (p >> 1)) & (GRID - 1)) * GRID] += here * (p & 1 ? ku : 1 - ku) * (p >> 1 ? kv : 1 - kv);
       }
       n++;
     }
-    let sum = 0; for (let i = 0; i < BUCKETS; i++) { const c = count[i]; count[i] = sum; sum += c; }
+    let sum = 0; const few = Math.min(1, this.q) ** 0.6; for (let i = 0; i < BUCKETS; i++) { const c = count[i]; count[i] = sum; sum += c; }
     for (let k = 0; k < n; k++) {
-      const q = k * 4, u = W[q], v = W[q + 1], w = W[q + 2], iu = Math.floor(u), iv = Math.floor(v), fu = u - iu, fv = v - iv; let over = 0;
+      const q = k * 6, u = W[q], v = W[q + 1], w = W[q + 2], iu = Math.floor(u), iv = Math.floor(v), fu = u - iu, fv = v - iv; let over = 0;
       for (let p = 0; p < 4; p++) { const g = (((iu + (p & 1)) & (GRID - 1)) + ((iv + (p >> 1)) & (GRID - 1)) * GRID) * 3, m = M[g]; if (m < 1e-3) continue; const mean = M[g + 1] / m, dev = Math.sqrt(Math.max(0, M[g + 2] / m - mean * mean)) + 0.08, a = 0.5 + (mean - w) / (dev * 2.6); over += m * (a < 0 ? 0 : a > 1 ? 1 : a) * (p & 1 ? fu : 1 - fu) * (p >> 1 ? fv : 1 - fv); }
       const at = count[key[k]]++ * STRIDE, from = alive[k] * STRIDE; for (let p = 0; p < STRIDE; p++) S[at + p] = d[from + p]; S[at + 15] += Math.min(0.99, 0.20 + 0.80 * Math.exp(-1.05 * over));
+      const kind = d[from + 15]; if (kind === PLUME || kind === THIN || kind === SHADOW) {
+        const gu = W[q + 3], gv = W[q + 4], hu = Math.floor(gu), hv = Math.floor(gv), ku = gu - hu, kv = gv - hv; let near = 0;
+        for (let p = 0; p < 4; p++) { const a = (p & 1 ? ku : 1 - ku) * (p >> 1 ? kv : 1 - kv); near += (D[((hu + (p & 1)) & (GRID - 1)) + ((hv + (p >> 1)) & (GRID - 1)) * GRID] - W[q + 5] * a) * a; }
+        S[at + 13] *= smoothstep(COMPANY[0] * few, (COMPANY[1] + COMPANY[2] * S[at + 13]) * few, near);
+      }
     }
     const b = this.buffer; this.plume.geometry.instanceCount = n; this.range.count = n * STRIDE; b.updateRanges.length = 0; b.updateRanges.push(this.range); b.needsUpdate = n > 0;
   }
@@ -190,11 +201,11 @@ export class Particles {
 
   /** Radiance of a white card in the key light and in the shade (units of docs/ARCHITECTURE.md "Light"). */
   #light() {
-    const { env, u } = this.ctx, sun = this.u.uSnowSun.value, top = this.u.uSnowAmb.value, low = this.u.uSnowLow.value, c = this.shade;
+    const { env, u } = this.ctx, sun = this.u.uSnowSun.value, top = this.u.uSnowAmb.value, low = this.u.uSnowLow.value, c = this.shade, moon = env.night && this.ctx.sky?.moon?.color;      // away from the lamps the moon is the light of the piste
     sun.copy(u.uSunColor.value).divideScalar(Math.PI); const Y = 0.2126 * sun.x + 0.7152 * sun.y + 0.0722 * sun.z; sun.lerp(V.set(Y, Y, Y), 0.3);                    // colour washes out after many bounces between grains
     if (c) { // the ground here, tilted as it is, white as fresh snow, with the same light from the slopes opposite as world/terrain/snow.glsl.js; slightly brighter, because a cloud is lit from all around
       const p = this.ctx.focus, L = env.keyDir ?? env.sunDir, h = Math.hypot(L.x, L.z) || 1, n = this.ctx.map.normal(p.x, p.z, N, 4), across = (n.x * L.x + n.z * L.z) / h, k = 1.12 * (0.84 + 0.60 * (n.y * 0.3 - across * h) / Math.hypot(h, 0.3)), white = env.weather !== 'clear' && !env.night;      // white: day without a sun, light from everywhere, no side of a cloud is dark
-      top.copy(c[0]).add(c[3]).multiplyScalar(0.5).addScaledVector(V.copy(c[0]).sub(c[3]), 0.5 * n.y).addScaledVector(V.copy(c[1]).sub(c[2]), 0.52 * across); top.x *= 0.915 * k; top.y *= 0.935 * k; top.z *= 0.955 * k; low.copy(c[1]).add(c[2]).multiplyScalar(0.14).addScaledVector(top, white ? 0.78 : 0.62);
+      top.copy(c[0]).add(c[3]).multiplyScalar(0.5).addScaledVector(V.copy(c[0]).sub(c[3]), 0.5 * n.y).addScaledVector(V.copy(c[1]).sub(c[2]), 0.52 * across); top.x *= 0.915 * k; top.y *= 0.935 * k; top.z *= 0.955 * k; if (moon) top.addScaledVector(V.set(moon.r, moon.g, moon.b), (1.15 * Math.max(0, n.dot(env.sunDir))) / Math.PI); low.copy(c[1]).add(c[2]).multiplyScalar(0.14).addScaledVector(top, white ? 0.78 : 0.62);
     } else { top.copy(u.uSkyColor.value); low.copy(top).multiplyScalar(0.9); }
     this.u.uSnowBounce.value.copy(sun).multiplyScalar(0.24 * clamp01((env.keyDir ?? env.sunDir).y * 1.6));
   }
@@ -254,12 +265,13 @@ export class Particles {
         const a = rand(), h = Math.pow(rand(), 1.5); thrown(a, 0.4 - 1.2 * rand(), h, 0.12 + 0.18 * rand(), 0.45 + 0.55 * h);
         this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.6 + 0.9 * rand(), 0.22, (0.8 + 0.9 * rand()) * (1 + 0.3 * pow + 0.05 * attack) * wide, 2.4 + 2.6 * rand(), 0.7, 4 + any(), (0.24 + 0.26 * rand()) * show, sym() * 0.7, kind());
       }
-      // 4. Dust that stays behind, and the shadow of the plume on the snow.
+      // 4. Dust that stays behind, and the shadow of the plume on the snow: light goes through a cloud of snow, so all the shadows that lie on top of each other (`layers`) take about a quarter of it away.
+      const layers = Math.max(1, (36 * scale * thick * Math.min(1, v / 8)) / Math.max(1, v)), veil = 1 - Math.exp(-0.48 / layers);
       m.dust += puffs ? dt * 30 * scale * thick * Math.min(1, v / 8) : 0; n = Math.min(m.dust | 0, 4); m.dust -= n;
       while (n-- > 0) {
         const a = rand(); thrown(a, -0.5 * rand(), 0.25 + 0.5 * rand(), 0.2, 0.8 * rand());
         this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 1.2 + 1.3 * rand(), 0.35, 1.3 + 1.1 * rand() + 0.6 * pow, 6 + 7 * rand(), 0, rand() < 0.4 ? 14 : 4 + any(), (0.13 + 0.12 * rand()) * full, sym() * 0.5, kind());
-        this.emit(P.x, P.y, P.z, V.x * 1.1, V.y, V.z * 1.1, (1 - a) * dt, 0.55 + 0.4 * rand(), 0.5, 1.5 + 0.8 * rand() + 0.08 * attack, 2.6, 0, rand() < 0.4 ? any() : 4 + any(), 0.52 * Math.min(1, flow) * show, 0, SHADOW);
+        this.emit(P.x, P.y, P.z, V.x * 1.1, V.y, V.z * 1.1, (1 - a) * dt, 0.55 + 0.4 * rand(), 0.5, 1.5 + 0.8 * rand() + 0.08 * attack, 2.6, 0, rand() < 0.4 ? any() : 4 + any(), veil * Math.min(1, flow) * show, 0, SHADOW);
       }
       // 5. Lumps and single grains on their own flight, seen one by one.
       m.lump += dt * scale * full * Math.max(0, flow - 0.12) * (150 + 14 * Math.min(8, slip * 2)) * (1 - 0.6 * pow); n = Math.min(m.lump | 0, 14); m.lump -= n;
@@ -277,7 +289,7 @@ export class Particles {
           if (fine < 0.16) this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.5 + 0.6 * rand(), 0.18, 0.5 + 0.5 * rand(), 1.8 + 2 * rand(), 0.7, 8 + any(), (0.40 + 0.35 * rand()) * Math.min(1, op), 0, PLUME);
           else if (fine < 0.62) this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.6 + 0.9 * rand(), 0.24, (0.75 + 0.95 * rand()) * (0.75 + 0.35 * g), 2.6 + 2.4 * rand(), 0.15, any(), (0.24 + 0.34 * rand()) * op, sym() * 1.2, PLUME);
           else this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.8 + 1.2 * rand(), 0.35, (1.1 + 1.2 * rand()) * (0.8 + 0.3 * g), 3 + 3 * rand(), 0.3, 4 + any(), (0.20 + 0.20 * rand()) * op, sym(), PLUME);
-          if (rand() < 0.05) this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.6 + 0.4 * rand(), 0.4, 1.3 + 0.7 * rand(), 3, 0, 4 + any(), 0.35 * op, 0, SHADOW);
+          if (rand() < 0.05) this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.6 + 0.4 * rand(), 0.4, 1.3 + 0.7 * rand(), 3, 0, 4 + any(), 0.13 * op, 0, SHADOW);
         }
       }
       // 7. Contrail lifted from the surface by the tails.
@@ -299,7 +311,7 @@ export class Particles {
     if (e.breath > 0.34 || rand() > dt * 34) return;                                // exhaling
     F.set(0, 0, -1).applyQuaternion(s.quat); R.set(1, 0, 0).applyQuaternion(s.quat); const high = 1.63 - 0.5 * s.tuck - 0.22 * s.flex;
     P.copy(s.pos).addScaledVector(s.normal, high).addScaledVector(F, 0.16 + 0.38 * s.tuck).addScaledVector(R, Math.sin(s.lean) * high * 0.9);
-    V.copy(s.vel).multiplyScalar(0.96).addScaledVector(F, 1.3); this.emit(P.x, P.y, P.z, V.x + sym() * 0.12, V.y - 0.25, V.z + sym() * 0.12, 0, 0.5 + 0.6 * rand(), 0.06, 0.34 + 0.24 * rand(), 11, 0, rand() < 0.5 ? 14 : 4 + ((rand() * 4) | 0), 0.17 * (1 - s.speed / 8), sym() * 1.2, PLUME);
+    V.copy(s.vel).multiplyScalar(0.96).addScaledVector(F, 1.3); this.emit(P.x, P.y, P.z, V.x + sym() * 0.12, V.y - 0.25, V.z + sym() * 0.12, 0, 0.5 + 0.6 * rand(), 0.06, 0.34 + 0.24 * rand(), 11, 0, rand() < 0.5 ? 14 : 4 + ((rand() * 4) | 0), 0.17 * (1 - s.speed / 8), sym() * 1.2, ALONE);
   }
 
   // ---------------------------------------------------------------- bursts
@@ -311,10 +323,10 @@ export class Particles {
     if (solid) this.emit(x, y, z, vx * 1.1, vy * 1.3, vz * 1.1, 0, 0.9 + 0.5 * rand(), 0.02 + 0.05 * rand() + 0.11 * rand() ** 6, 0.1, 0.3, 0, 12 + ((rand() * 2) | 0), 0.95, sym() * 10, SOLID);
     else {
       const any = (rand() * 4) | 0, kind = rand(), g = 0.7 + 0.45 * k;
-      if (kind < 0.36) this.emit(x, y, z, vx * 1.25, vy * 1.2, vz * 1.25, 0, 0.45 + 0.55 * rand(), 0.2, (0.6 + 0.6 * rand()) * g, 1.6 + 2 * rand(), 0.8, 8 + any, 0.9, 0, PLUME);
-      else if (kind < 0.70) this.emit(x, y, z, vx, vy, vz, 0, 0.45 + 0.75 * rand(), 0.22 + 0.15 * rand(), (0.6 + 0.9 * rand()) * g, 2.6 + 3 * rand(), 0.15, any, 0.30 + 0.45 * rand(), sym() * 1.2, PLUME);
-      else this.emit(x, y, z, vx, vy, vz, 0, 0.9 + 1.2 * rand(), 0.35, (1.0 + 1.1 * rand()) * g, 3.5 + 3.5 * rand(), 0.2, 4 + any, 0.24 + 0.2 * rand(), sym() * 0.9, PLUME);
-      if (rand() < 0.12) this.emit(x, y, z, vx, vy, vz, 0, 0.5 + 0.4 * rand(), 0.6, 1.7 + 0.9 * k, 3, 0, rand() < 0.5 ? any : 4 + any, 0.30, 0, SHADOW);
+      if (kind < 0.36) this.emit(x, y, z, vx * 1.25, vy * 1.2, vz * 1.25, 0, 0.45 + 0.55 * rand(), 0.2, (0.6 + 0.6 * rand()) * g, 1.6 + 2 * rand(), 0.8, 8 + any, 0.9, 0, ALONE);
+      else if (kind < 0.70) this.emit(x, y, z, vx, vy, vz, 0, 0.45 + 0.75 * rand(), 0.22 + 0.15 * rand(), (0.6 + 0.9 * rand()) * g, 2.6 + 3 * rand(), 0.15, any, 0.30 + 0.45 * rand(), sym() * 1.2, ALONE);
+      else this.emit(x, y, z, vx, vy, vz, 0, 0.9 + 1.2 * rand(), 0.35, (1.0 + 1.1 * rand()) * g, 3.5 + 3.5 * rand(), 0.2, 4 + any, 0.24 + 0.2 * rand(), sym() * 0.9, ALONE);
+      if (rand() < 0.12) this.emit(x, y, z, vx, vy, vz, 0, 0.5 + 0.4 * rand(), 0.6, 1.7 + 0.9 * k, 3, 0, rand() < 0.5 ? any : 4 + any, 0.07, 0, SHADOW);
     }
   }
 
@@ -330,11 +342,11 @@ export class Particles {
         for (let i = Math.round(9 * q * st); i > 0; i--) this.emit(pos.x + sym() * 0.03, pos.y + 0.02, pos.z + sym() * 0.03, Q.x * 0.10 + sym() * 0.55, Q.y * 0.10 + 0.4 + 1.1 * rand(), Q.z * 0.10 + sym() * 0.55, 0, 0.6, 0.007 + 0.013 * rand(), 0.1, 0.5 + rand(), 0, 12 + ((rand() * 2) | 0), 0.9, sym() * 9, SOLID);
         for (let i = Math.round(4 + 6 * Math.max(0, st - 0.8)); i > 0; i--) this.emit(pos.x + sym() * 0.05, pos.y + 0.03, pos.z + sym() * 0.05, Q.x * 0.08 + sym() * 0.3, 0.2 + 0.4 * rand(), Q.z * 0.08 + sym() * 0.3, 0, 0.3 + 0.3 * rand(), 0.06, 0.20 + 0.10 * st * rand(), 4, 0, rand() < 0.5 ? 8 : 14, 0.22 * st, 0, CLINGS);
         break;
-      case 'gate': for (let i = Math.round(24 * q); i > 0; i--) this.emit(pos.x + sym() * 0.06, pos.y + rand() * 1.5, pos.z + sym() * 0.06, Q.x * 0.4 + sym() * 1.4, Q.y * 0.3 + rand() * 0.8, Q.z * 0.4 + sym() * 1.4, 0, 0.4 + 0.4 * rand(), 0.08, 0.34, 3, 0.5, (rand() < 0.6 ? 8 : 4) + ((rand() * 4) | 0), 0.6, sym(), PLUME); break;
-      case 'tree': for (let i = Math.round(110 * q); i > 0; i--) { const h = rand(); this.emit(pos.x + sym() * (1.5 - h), pos.y + 1 + h * 4, pos.z + sym() * (1.5 - h), sym() * 0.5, -0.4 * rand(), sym() * 0.5, 0, 1.1 + 1.5 * rand(), 0.35, 0.8 + 0.9 * rand(), 4 + 4 * rand(), 0, (rand() < 0.4 ? 8 : rand() < 0.4 ? 0 : 4) + ((rand() * 4) | 0), 0.45, sym() * 0.6, PLUME); } break;
+      case 'gate': for (let i = Math.round(24 * q); i > 0; i--) this.emit(pos.x + sym() * 0.06, pos.y + rand() * 1.5, pos.z + sym() * 0.06, Q.x * 0.4 + sym() * 1.4, Q.y * 0.3 + rand() * 0.8, Q.z * 0.4 + sym() * 1.4, 0, 0.4 + 0.4 * rand(), 0.08, 0.34, 3, 0.5, (rand() < 0.6 ? 8 : 4) + ((rand() * 4) | 0), 0.6, sym(), ALONE); break;
+      case 'tree': for (let i = Math.round(110 * q); i > 0; i--) { const h = rand(); this.emit(pos.x + sym() * (1.5 - h), pos.y + 1 + h * 4, pos.z + sym() * (1.5 - h), sym() * 0.5, -0.4 * rand(), sym() * 0.5, 0, 1.1 + 1.5 * rand(), 0.35, 0.8 + 0.9 * rand(), 4 + 4 * rand(), 0, (rand() < 0.4 ? 8 : rand() < 0.4 ? 0 : 4) + ((rand() * 4) | 0), 0.45, sym() * 0.6, ALONE); } break;
       case 'cloud': case 'avalanche': {                                              // one lobe of a large powder front; call it repeatedly along the front
         const big = kind === 'cloud' ? 1 : 2.6; for (let i = Math.round(9 * q * Math.max(0.5, st)); i > 0; i--) { const s = big * (1.5 + 2.0 * rand());
-          this.emit(pos.x + sym() * s * 0.6, pos.y + s * 0.25 * rand(), pos.z + sym() * s * 0.6, Q.x * (0.55 + 0.5 * rand()) + sym() * 2 * big, Q.y * 0.5 + (0.6 + 2.0 * rand()) * big, Q.z * (0.55 + 0.5 * rand()) + sym() * 2 * big, 0, 2.2 + 2.2 * rand(), s * 0.55, s * 1.9, 0.9 + 0.9 * rand(), 0, (rand() < 0.7 ? 0 : 4) + ((rand() * 4) | 0), 0.7 + 0.25 * rand(), sym() * 0.5, PLUME); }
+          this.emit(pos.x + sym() * s * 0.6, pos.y + s * 0.25 * rand(), pos.z + sym() * s * 0.6, Q.x * (0.55 + 0.5 * rand()) + sym() * 2 * big, Q.y * 0.5 + (0.6 + 2.0 * rand()) * big, Q.z * (0.55 + 0.5 * rand()) + sym() * 2 * big, 0, 2.2 + 2.2 * rand(), s * 0.55, s * 1.9, 0.9 + 0.9 * rand(), 0, (rand() < 0.7 ? 0 : 4) + ((rand() * 4) | 0), 0.7 + 0.25 * rand(), sym() * 0.5, ALONE); }
         break;
       }
       default: many(40, 0.25, 0.7, 0.2, 0.1);
@@ -367,7 +379,7 @@ export class Particles {
     this.ridgeAcc += dt * 14 * smoothstep(4, 14, ws) * Math.min(1, this.q + 0.3);
     while (this.ridgeAcc > 1) {
       this.ridgeAcc--; const p = pts[(rand() * pts.length) | 0], d = Math.hypot(p.x - cam.x, p.z - cam.z); if (d < 220 || d > 1600) continue;
-      this.emit(p.x + sym() * 10, p.y + 0.5, p.z + sym() * 10, air.x * 1.2 + sym() * 2, 1 + 2 * rand(), air.z * 1.2 + sym() * 2, 0, 3.5 + 2.5 * rand(), 4, 14 + 14 * rand(), 5, 0.35, 4 + ((rand() * 4) | 0), 0.10, sym() * 0.12, PLUME);
+      this.emit(p.x + sym() * 10, p.y + 0.5, p.z + sym() * 10, air.x * 1.2 + sym() * 2, 1 + 2 * rand(), air.z * 1.2 + sym() * 2, 0, 3.5 + 2.5 * rand(), 4, 14 + 14 * rand(), 5, 0.35, 4 + ((rand() * 4) | 0), 0.10, sym() * 0.12, ALONE);
     }
   }
 

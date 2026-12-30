@@ -31,8 +31,10 @@ export class Hud {
     this.msg = d('msg'); this.trickName = s('name'); this.trickPts = s('pts'); this.trick = d('trick', this.trickName, this.trickPts); this.gap = d('gap'); this.count = d('count', this.countN = s('n')); this.danger = d('danger'); this.lesson = d('coach.lesson', d('txt', this.lesN = el('b'), this.lesT = el('p'), this.lesH = el('small'), d('meter', this.lesBar = el('i')), this.lesSkip = el('button.pass', { onclick: () => ui.game.mode?.skip?.() }, 'Passer cet exercice', icon('next'))));
     this.keys = d('keys'); this.live = el('div.sr', { 'aria-live': 'polite' });
     this.root.append(this.danger, this.bug, this.corner, this.line, d('calls', this.gap, this.msg, this.trick), this.lesson, this.count, this.keys, this.live);
-    this.reset();
+    this.reset(); this.watch('--lesson', this.lesson);
   }
+  /** The foot of a card (lesson, first descent) goes into a CSS variable: call-outs stand right under it, whatever its text, the width and the way the phone is held. */
+  watch(name, card) { if (globalThis.ResizeObserver) new ResizeObserver(() => this.root.style.setProperty(name, `${card.offsetTop + card.offsetHeight + 8}px`)).observe(card); }
   reset() { this.v = 0; this.arcV = -1; this.vi = -1; this.tenth = -1; this.prog = -1; this.trickKey = null; this.msgKey = null; this.countKey = null; this.dangerV = 0; this.goT = 0; this.targetK = null; for (const n of [this.split, this.pos, this.msg, this.trick, this.count, this.gap, this.target, this.lesson]) flag(n, 'on', false); }
   /** Called when a run starts: which rows exist, where the intermediate times are. */
   begin(run) {
@@ -52,7 +54,7 @@ export class Hud {
     const hasScore = h.score != null; flag(this.scoreRow, 'on', hasScore); if (hasScore) { const v = Math.round(h.score); if (v !== this.scoreV) { this.scoreV = v; text(this.score, fmt.int(v)); } const c = h.combo > 1; flag(this.combo, 'on', c); if (c && h.combo !== this.comboV) { this.comboV = h.combo; text(this.combo, `×${Number.isInteger(h.combo) ? h.combo : fmt.dec(h.combo)}`); } }
     const g = h.gates > 0; flag(this.gateRow, 'on', g);
     if (g && (h.gate !== this.gateV || h.gates !== this.gatesV || h.missed !== this.missV)) { this.gateV = h.gate; this.gatesV = h.gates; this.missV = h.missed; text(this.gate, String(h.gate ?? 0)); text(this.gates, `/${h.gates}`); const m = h.missed > 0; flag(this.missed, 'on', m); if (m) text(this.missN, String(h.missed)); }
-    this.plate(this.split, this.splitLabel, this.splitDelta, h.split, 'Inter'); this.plate(this.pos, this.posLabel, this.posDelta, h.position, h.rival?.name ?? 'Rival');
+    this.plate(this.split, this.splitLabel, this.splitDelta, h.split, 'Inter'); this.plate(this.pos, this.posLabel, this.posDelta, h.position, h.rival?.name ?? 'Rival', true);
     // the time to beat, shown around the start only
     const tg = h.medalNext, early = Boolean(tg) && !h.split && (h.phase === 'countdown' || h.time < 7); flag(this.target, 'on', early); if (early && this.targetK !== tg.medal) { this.targetK = tg.medal; this.targetM.replaceChildren(medal(tg.medal, 20)); text(this.targetL, MEDALS[tg.medal]); text(this.targetV, fmt.time(tg.target)); }
     const L = h.lesson; flag(this.lesson, 'on', Boolean(L)); if (L) { flag(this.lesson, 'ok', Boolean(L.done)); flag(this.lesSkip, 'on', Boolean(L.stuck)); text(this.lesN, `${L.step}/${L.steps}`); text(this.lesT, L.text ?? L.title); text(this.lesH, L.hint ?? ''); const p = Math.round(clamp01(L.progress) * 100); if (p !== this.lesP) { this.lesP = p; this.lesBar.style.transform = `scaleX(${p / 100})`; } }
@@ -70,9 +72,10 @@ export class Hud {
     this.dangerV = damp(this.dangerV, dg, 6, dt); const o = Math.round(this.dangerV * 50) / 50; if (o !== this.dangerO) { this.dangerO = o; this.danger.style.opacity = o; }
     const gap = h.gap ?? null; flag(this.gap, 'on', gap != null); if (gap != null) { const v = Math.round(gap); if (v !== this.gapV) { this.gapV = v; text(this.gap, `Front à ${fmt.metres(v)}`); flag(this.gap, 'near', v < 40); } }
   }
-  plate(n, label, value, data, name) {
-    const on = data != null && Number.isFinite(data.delta); flag(n, 'on', on); if (!on) return; const k = Math.round(data.delta * 100); if (n.__k === k && n.__l === data.label) return;
-    n.__k = k; n.__l = data.label; text(label, data.label ?? name); text(value, fmt.delta(data.delta)); flag(n, 'ahead', data.delta < 0); this.pop(n);
+  /** `live`: a figure that changes several times a second. It comes in once and never blinks. */
+  plate(n, label, value, data, name, live = false) {
+    const on = data != null && Number.isFinite(data.delta), was = n.classList.contains('on'); flag(n, 'on', on); if (!on) return; const k = Math.round(data.delta * 100); if (n.__k === k && n.__l === data.label) return;
+    n.__k = k; n.__l = data.label; text(label, data.label ?? name); text(value, fmt.delta(data.delta)); flag(n, 'ahead', data.delta < 0); if (!live || !was) this.pop(n);
   }
   /** Restarts the entry animation of a call-out. */
   pop(n) { if (n.animate && !this.ui.calm) n.animate([{ opacity: 0, transform: 'translateY(-6px)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.2,.8,.2,1)' }); }

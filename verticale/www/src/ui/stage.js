@@ -5,9 +5,9 @@ import { clamp, damp } from '../core/math.js';
 const T = new THREE.Vector3(), D = new THREE.Vector3();
 export class Stage {
   constructor(ui) { this.ui = ui; this.on = false; this.yaw = 0; this.pitch = 0.12; this.dist = 4; this.goal = { yaw: 0, pitch: 0.12, dist: 4, x: 0, y: 0 }; this.pts = new Map(); }
-  /** opt: { stand: straight pose on a gentle spot, auto: slow turntable, dist, fov, shiftX/shiftY: where the skier sits on screen (-1..1) } */
+  /** opt: { stand: straight pose on a gentle spot, auto: slow turntable, dist (or a function of « landscape »), fov, shiftX/shiftY: where the skier sits on screen (-1..1) } */
   begin(opt = {}) {
-    const g = this.ui.game, s = g.physics?.state; if (!s) return; this.opt = opt; this.on = true; if (!opt.photo) g.paused = true; g.rig?.setMode?.('free'); if (opt.stand) this.stand(s);
+    const g = this.ui.game, s = g.physics?.state; if (!s) return; this.wide = innerWidth > innerHeight; opt = { ...opt, distFor: typeof opt.dist === 'function' ? opt.dist : null }; if (opt.distFor) opt.dist = opt.distFor(this.wide); this.opt = opt; this.on = true; if (!opt.photo) g.paused = true; g.rig?.setMode?.('free'); if (opt.stand) this.stand(s);
     const c = g.ctx.camera; this.fov = opt.fov ?? 34; T.copy(s.pos); D.subVectors(c.position, T); this.goal.yaw = this.yaw = opt.stand ? s.heading + 0.5 : Math.atan2(D.x, -D.z); this.goal.pitch = this.pitch = opt.stand ? 0.1 : clamp(Math.atan2(D.y - 1, Math.hypot(D.x, D.z)), -0.1, 1.2); this.goal.dist = this.dist = opt.dist ?? clamp(D.length(), 2.5, 14); this.idle = 0; this.height = opt.height ?? 0.95;
   }
   /** Gentle, open spot near the skier, facing across the slope. */
@@ -34,6 +34,7 @@ export class Stage {
     if (!this.on) return; const g = this.ui.game, s = g.physics?.state, cam = g.ctx.camera, G = this.goal; if (!s) return; this.idle += dt; if (this.opt.auto && this.idle > 1.4 && !this.ui.calm) G.yaw += dt * 0.32;
     this.yaw = damp(this.yaw, G.yaw, 9, dt); this.pitch = damp(this.pitch, G.pitch, 9, dt); this.dist = damp(this.dist, G.dist, 9, dt); if (!this.opt.photo) { if (this.opt.stand) this.pose(dt); for (const sys of g.systems ?? []) sys.update(0, s); }   // light and shadows follow the camera while the simulation is stopped
     const c = Math.cos(this.pitch) * this.dist; T.copy(s.pos); T.y += this.height; cam.position.set(T.x + Math.sin(this.yaw) * c, T.y + Math.sin(this.pitch) * this.dist, T.z - Math.cos(this.yaw) * c); const ground = g.ctx.map.height(cam.position.x, cam.position.z) + 0.3; if (cam.position.y < ground) cam.position.y = ground;
-    const w = innerWidth, h = innerHeight, k = this.opt.shift?.(w > h) ?? [0, 0]; cam.fov = this.fov * (w > h ? 1 : 1.25); if (k[0] || k[1]) cam.setViewOffset(w, h, -k[0] * w * 0.5, -k[1] * h * 0.5, w, h); else if (cam.view?.enabled) cam.clearViewOffset(); cam.updateProjectionMatrix(); cam.lookAt(T);
+    const w = innerWidth, h = innerHeight; if (w > h !== this.wide) { this.wide = w > h; if (this.opt.distFor) G.dist = this.opt.distFor(this.wide); }      // the phone has been turned
+    const k = this.opt.shift?.(w > h) ?? [0, 0]; cam.fov = this.fov * (w > h ? 1 : 1.25); if (k[0] || k[1]) cam.setViewOffset(w, h, -k[0] * w * 0.5, -k[1] * h * 0.5, w, h); else if (cam.view?.enabled) cam.clearViewOffset(); cam.updateProjectionMatrix(); cam.lookAt(T);
   }
 }

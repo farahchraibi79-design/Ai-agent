@@ -123,7 +123,7 @@ export class Game {
       if (!same) { ctx.obstacles = new Obstacles(); load.map = m.map.then((map) => { step('map'); return (ctx.map = map); }); load.nature = m.nature.then((n) => { ctx.obstacles.bulk(n.obstacles); return n; }); for (const p of [load.map, load.nature]) p.catch(() => {}); }
       const start = (k, C) => { const s = (ctx[k] = new C(ctx)); this.systems.push(s); const p = timed(k, () => s.init()).then(() => step(k)); jobs.push(p); return p; };
       load.lit = start('sky', Sky); if (same) jobs.push(timed('relight', () => ctx.terrain.relight()).then(() => step('terrain'))); else { start('terrain', Terrain); start('tracks', Tracks); start('vegetation', Vegetation); start('rocks', Rocks); } start('props', Props); start('particles', Particles);
-      if (!same) { this.skier = new Skier(ctx, { outfit: storage.get('outfit', 0) }); jobs.push(timed('skier', () => this.skier.init()).then(() => { thriftyShadows(ctx, this.skier); step('skier'); })); }
+      if (!same) { this.skier = new Skier(ctx, { outfit: storage.get('outfit', 0) ?? 0 }); jobs.push(timed('skier', () => this.skier.init()).then(() => { thriftyShadows(ctx, this.skier); step('skier'); })); }
       await or(Promise.all(jobs)); if (m) release(m); ctx.load = this.#kept(); closePool();      // the arrays that went to the GPU leave with the promises
       if (!same) { this.quiet = new Bus(); this.physics = new SkierPhysics(ctx.map, ctx.obstacles, ctx.bus); ctx.player = this.physics.state;
         // The menu backdrop makes snow fly and leaves tracks, but it neither vibrates nor counts: its events carry replay: true.

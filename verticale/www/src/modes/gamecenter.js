@@ -31,6 +31,6 @@ export const ACHIEVEMENTS = [
 const SENT = 'gamecenter';
 /** After a run: the record, then every milestone that has moved since the last report. Without a signed-in player nothing is kept as sent, so nothing is lost. */
 export function report(r, profile, native, store) {
-  if (!native.isApp || !native.gameCenter?.enabled) return; if (ranked(r)) native.submitScore(boardId(r.key), r.scored ? r.score : Math.round(r.total * 100)); if (!native.gameCenter.authenticated) return;
+  if (!native.isApp || !native.gameCenter?.enabled) return; if (ranked(r)) native.submitScore(boardId(r.key), r.scored ? r.score : Math.floor(r.total * 100 + 1e-6)); if (!native.gameCenter.authenticated) return;
   const sent = { ...store.get(SENT, null) }; let moved = false; for (const a of ACHIEVEMENTS) { const v = a.percent(profile); if (v > (sent[a.id] ?? 0)) { native.achievement(a.id, v); sent[a.id] = v; moved = true; } } if (moved) store.set(SENT, sent);
 }

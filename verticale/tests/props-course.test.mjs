@@ -32,3 +32,16 @@ test('marks across the line before every jump and brow of the downhills', async 
 test('the boards of the run-out turn one way only, whatever its length', () => {
   for (let len = 34; len <= 105; len++) { const P = runOut(len); for (let i = 0; i < P.length / 2 - 1; i++) assert.ok(P[i + 1][1] > P[i][1], `${len} m: the fence folds back`); for (let i = 0; i < P.length; i++) assert.equal(Math.abs(P[i][0]), Math.abs(P[P.length - 1 - i][0])); }
 });
+
+test('the dye on the jumps is broken, thin and leaves the corners alone', async () => {
+  const { dressKickers } = await game('world/props/resort.js'); let jumps = 0;
+  for (const id of listMaps()) {
+    const map = await loadHeadlessMap(id), dye = new DyeBuilder(map), yard = { map, pegs: [], local: (x, z, h, r, b) => [x + Math.cos(h) * r - Math.sin(h) * b, z + Math.sin(h) * r + Math.cos(h) * b] }; dressKickers(yard, dye, []); const D = dye.D;
+    for (const f of map.features) {
+      jumps++; const h = f.heading * Math.PI / 180, hw = f.width / 2 - 0.7, runs = []; let last = null;
+      for (let i = 0; i < D.length / 4; i += 2) { const x = (dye.P[i * 3] + dye.P[i * 3 + 3]) / 2 - f.x, z = (dye.P[i * 3 + 2] + dye.P[i * 3 + 5]) / 2 - f.z, r = x * Math.cos(h) + z * Math.sin(h), b = -x * Math.sin(h) + z * Math.cos(h); if (Math.abs(r) > f.width / 2 + 0.3 || b < 0 || b > f.length) { last = null; continue; } if (D[i * 4 + 3] < 1e-6 && (!last || last.end)) { last = { r0: r, b0: b, l: 0, s: D[i * 4], w: D[i * 4 + 2] * 2 }; runs.push(last); } else if (last) { last.l = D[i * 4] - last.s; last.end = D[i * 4 + 3] < 1e-6; }
+        assert.ok(Math.hypot(Math.abs(r) - hw, b - 0.33) > 0.4, `${id}: paint in a corner`); }
+      assert.ok(runs.length > 7, `${id}: ${runs.length} strokes`); for (const q of runs) { assert.ok(q.l < 3.2, `${id}: a stroke of ${q.l} m`); assert.ok(q.w <= 0.16); }
+    }
+  } assert.ok(jumps > 4);
+});

@@ -77,4 +77,4 @@ export class Shadows {
 
 /** Uniforms every patched material receives (created with the context, before any material compiles). */
 export const shadowUniforms = () => ({ uShadowNear: { value: null }, uShadowFar: { value: null }, uShadowView: { value: new THREE.Matrix4() }, uShadowBox: { value: [0, 1, 2].map(() => new THREE.Vector4()) },
-  uShadowTexel: { value: new THREE.Vector4() }, uShadowSize: { value: new THREE.Vector4(1, 1, 1, 1) }, uTerrainSun: { value: 1 }, uFloodMap: { value: null }, uFloodBox: { value: new THREE.Vector4() } });
+  uShadowTexel: { value: new THREE.Vector4() }, uShadowSize: { value: new THREE.Vector4(1, 1, 1, 1) }, uTerrainSun: { value: 1 }, uShadowSoft: { value: 0 }, uFloodMap: { value: null }, uFloodBox: { value: new THREE.Vector4() } });

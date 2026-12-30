@@ -60,6 +60,29 @@ def drape_hood(B, M, col, jacket, **o):
     return x, f, w, v
 
 
+def cloth_collider(V, F): return G.Collider(np.concatenate(V), np.concatenate(F))
+
+
+def tuck_jacket(B, M, T, seconds=1.4, trunk=1.0, cord=.90, low=.74, seed=5, front_z=-.045, sides=60, hide=.36, **o):
+    """The draped jacket (jacket_sim.npz) carried into the tuck T by its bones, then let fall there: gravity and the wind of the speed lay it on the back, the drawcord closes it over the hips.
+    Same vertices as jacket_sim.npz; sleeves and collar stay where the bones put them, since the arms are somewhere else in every tuck and every grab."""
+    z = np.load(f'{BUILD}/jacket_sim.npz'); f, w, v = z['f'], z['w'], z['rest']; x = body.skin(z['v'], w, M, T); arm = w[:, [i for i, n in enumerate(body.NAMES) if n.startswith(('upperarm', 'forearm', 'hand'))]].sum(1)
+    bf = B.base.f[B.base.faces('body')]; bs = B.pose_from_a(B.v, B.w, T); V, F = [bs + normals(bs, bf) * .006], [tris(bf)]; o_ = len(bs)
+    jv, jf, jw = G.jacket_pattern(B); jv = G.relax_over(jv, jf, G.Collider(B.v, bf), lambda p: G.ease_jacket(p) * .40, 40); S = Subdiv(jf, len(jv)); mid = B.pose_from_a(S(jv), S(G.smooth_weights(jw, jf, 6)), T); c = S(jv)[S.f].mean(1); mf = tris(S.f[(np.abs(c[:, 0]) < .43) & (c[:, 1] > .93)]); V.append(mid); F.append(mf + o_); o_ += len(mid)      # the fleece
+    t = np.load(f'{BUILD}/trousers_sim.npz'); tv = body.skin(t['v'], t['w'], M, T); V.append(tv + normals(tv, t['f']) * .004); F.append(tris(t['f']) + o_)
+    pins = np.clip((arm - .25) / .5, 0, 1) * .98; pins[v[:, 1] > 1.52] = 1; cordk = np.ones(len(v)); near = np.zeros(len(v))
+    for b in boundary_loops(f):
+        near[b] = 1
+        if v[b][:, 1].mean() < 1: cordk[b] = cord
+    front = np.clip((front_z - v[:, 2]) / .05, 0, 1) * np.clip((1.24 - v[:, 1]) / .10, 0, 1); pins = np.maximum(pins, front * .98); pins[(arm > .97) | (front >= 1)] = 1; Sm, _ = smoother(f, len(v))      # the front stays caught between belly and thighs
+    for _ in range(6): near = np.maximum(near, .9 * (Sm @ near))
+    x, s = cloth.simulate(x, G.longer(B, v, w, 1.14, 1.05) * [1, trunk, 1], f, (np.concatenate(V), np.concatenate(F)), pins, seconds=seconds, scale=G.pucker(v, .045, .04, seed) * cordk * np.interp(v[:, 1], [1.02, 1.24], [low, 1]), bend=.5 * (1 - .55 * np.clip(near * 1.3 - .2, 0, 1)), self_radius=.003, **{**dict(gravity=(0, -9.8, 0), damping=5, noise=2e-4), **o}); print('tuck', len(v), 'residual speed', round(s, 3), flush=True)
+    k = lambda a, b, t: (lambda u: u * u * (3 - 2 * u))(np.clip((t - a) / (b - a), 0, 1)); side = (k(.09, .15, np.abs(v[:, 0])) * k(1.36, 1.24, v[:, 1]) * k(.6, .2, arm))[:, None]; C = cloth_collider(V, F)      # what the front keeps back stacks up in fins beside the waist: pressed flat
+    x[:, 0] *= 1 - hide * k(-.02, -.07, v[:, 2]) * k(1.17, 1.07, v[:, 1])      # and its hem, crumpled in the fold of the hip, stays out of sight
+    for _ in range(sides): x = x + side * .7 * (Sm @ x - x); _, n, d = C.nearest(x, .03); x = x + side * n * np.where(np.abs(d) < .03, np.maximum(.005 - d, 0), 0)[:, None]
+    return x
+
+
 if __name__ == '__main__':
     B = body.Body(); M = B.bind(); t = time.time(); col = colliders(B, M, .006); only = sys.argv[1] if len(sys.argv) > 1 else ''; extra = eval('dict(' + (sys.argv[2] if len(sys.argv) > 2 else '') + ')'); tag = extra.pop('tag', '')
     if only in ('', 'trousers'): x, f, w, r = drape(B, M, 'trousers', col, **extra); np.savez(f'{BUILD}/trousers{tag}_sim.npz', v=x, f=f, w=w, rest=r)
@@ -72,4 +95,5 @@ if __name__ == '__main__':
     if only in ('', 'hood'):
         z = np.load(f'{BUILD}/jacket_sim.npz'); jv, jf = z['v'], z['f']; hv, hf = cached('helmet_lo', lambda: g.helmet(h=.003)); R, tt = M['head']; bf = tris(B.base.f[B.base.faces('body')]); bv = B.pose_from_a(B.v, B.w, M); V = [jv + normals(jv, jf) * .002, hv @ R.T + tt, bv]; T = [tris(jf), tris(hf) + len(jv), bf + len(jv) + len(hv)]
         x, f, w, r = drape_hood(B, M, (np.concatenate(V), np.concatenate(T)), (jv, jf), **extra); np.savez(f'{BUILD}/hood{tag}_sim.npz', v=x, f=f, w=w, rest=r)
+    if only in ('', 'tuck'): np.savez(f'{BUILD}/tuck{tag}_sim.npz', v=tuck_jacket(B, M, B.tuck(), **extra))
     print(round(time.time() - t, 1), 's')

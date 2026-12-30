@@ -12,7 +12,7 @@ export const LAYERS = ['grain', 'wind', 'chop', 'scrape', 'rock', 'cliff', 'fore
 export const SURFACE_PARS = (meta, trackPars = '') => (/* glsl */`
 varying highp vec3 vWorld;
 #ifdef KICKER
-varying vec3 vKNormal, vCut; varying vec4 vPaint;
+varying vec3 vKNormal, vCut;
 #endif
 uniform vec4 uNearBox, uFarBox; uniform vec4 uNearUv, uFarUv;          // xy offset, zw scale: world -> texture coordinates
 uniform sampler2D tNormal, tMask; uniform highp usampler2D tLateral; uniform highp vec4 uLateral;      // groomer passes: corner x, z, 1 / cell, cell
@@ -110,15 +110,78 @@ vec4 farGround( vec2 uv, vec2 gx, vec2 gy ) { return vec4( textureGrad( tFarLaye
 vec4 farGround( vec2 uv, vec2 gx, vec2 gy ) { return textureGrad( tFarLayers, vec3( uv, 1.0 ), gx, gy ); }
 #endif
 
-/** Villages of the valley floor: a house in some cells of a loose grid, stood up from the ground as this eye sees it. x: roof, y: wall, z: light on the roof, w: tone of the wall. */
-vec4 houses( highp vec2 p, vec3 v, float dens, float foot ) {
-  const float S = 27.0; float h = max( length( v.xz ), 1e-3 ), t = max( v.y / h, 0.12 ); vec2 d = v.xz / h; vec4 o = vec4( 0.0 );
-  for ( int k = 0; k < 2; k ++ ) {
-    highp vec2 c = floor( ( p + d * ( float( k ) * min( 9.0 / t, S ) ) ) / S ); uvec2 r = pcg2( uvec2( ivec2( c ) ) ); vec4 u = vec4( r & 65535u, r >> 16u ) / 65535.0; if ( u.x > dens ) continue;
-    float a = floor( u.y * 4.0 ) * 0.42 + 0.3, H = 6.0 + 6.0 * u.w; vec2 half1 = vec2( 5.5 + 5.0 * u.z, 4.5 + 2.5 * u.y ), ax = vec2( cos( a ), sin( a ) ); highp vec2 q = p - ( c + 0.5 + ( u.zw - 0.5 ) * 0.42 ) * S;
-    vec2 q0 = vec2( dot( q, ax ), dot( q, vec2( - ax.y, ax.x ) ) ), dq = vec2( dot( d, ax ), dot( d, vec2( - ax.y, ax.x ) ) ) / t; dq = mix( dq, vec2( 1e-3 ), lessThan( abs( dq ), vec2( 1e-3 ) ) );
-    vec2 s0 = ( - half1 - q0 ) / dq, s1 = ( half1 - q0 ) / dq, lo = min( s0, s1 ), hi = max( s0, s1 ); float z0 = max( max( lo.x, lo.y ), 0.0 ), z1 = min( hi.x, hi.y ), on = clamp( ( z1 - z0 ) / max( foot * t, 0.6 ), 0.0, 1.0 ); if ( z1 <= z0 || z0 > H ) continue;
-    float roof = smoothstep( H - max( 0.8, foot * t ), H, z1 ); vec2 e = q0 + dq * H; o = vec4( on * roof, on * ( 1.0 - roof ), e.y > 0.0 ? 1.0 : 0.72, u.z ); if ( on > 0.5 ) break;
+/**
+ * Villages of the valley floor: one house at most on each lot of a loose grid, a gabled roof under snow on four walls, looked for along the ray between the ground and the eye.
+ * Whatever decides that a house is there (numbers of the lot, maps read at its centre) is the same for all of its pixels, and it never leaves its lot: nothing can cut it.
+ */
+const float LOT = 30.0; float homeShade = 1.0;      // light of the sun that the houses leave to the ground
+/** 0..1: how much of a settlement the maps show at this place. */
+float settled( highp vec2 C ) {
+  highp vec2 uv = ( C - uFarUv.xy ) * uFarUv.zw; vec2 z = vec2( 0.0 ); vec4 a = textureGrad( tFarLayers, vec3( uv, 0.0 ), z, z ), b = farGround( uv, z, z ); vec2 n = b.rg * 2.0 - 1.0; float light = dot( a.rgb * a.rgb, vec3( 0.3333 ) ), steep = 1.0 - sqrt( max( 0.0, 1.0 - dot( n, n ) ) );
+  return smoothstep( 0.20, 0.42, 1.15 - a.a - b.b * 1.5 - b.a ) * smoothstep( 0.05, 0.14, light ) * smoothstep( 0.85, 0.55, light ) * smoothstep( 0.17, 0.08, steep ) * mix( 1.0, 0.5, smoothstep( 0.015, 0.05, steep ) );
+}
+struct Home { highp vec2 c; vec2 ax; vec3 size; float pitch; float dens; vec4 u; };      // centre, axis of the ridge, half length, half width, height of the eaves
+bool home( highp vec2 lot, out Home h ) {
+  uvec2 r = pcg2( uvec2( ivec2( lot ) ) ); h.u = vec4( r & 65535u, r >> 16u ) / 65535.0; if ( h.u.x > 0.60 ) return false; uvec2 g = pcg2( uvec2( ivec2( floor( lot * 0.25 ) ) ) + 7u );      // houses stand together in hamlets and look the same way
+  h.dens = mix( 0.07, 0.60, smoothstep( 0.35, 0.75, float( g.x & 1023u ) / 1023.0 ) ); if ( h.u.x > h.dens ) return false; float a = float( g.y & 1023u ) * 0.0031 + step( 0.62, fract( h.u.y * 7.0 ) ) * 1.5708 + ( h.u.z - 0.5 ) * 0.4, big = step( 0.86, fract( h.u.w * 13.0 ) );
+  h.ax = vec2( cos( a ), sin( a ) ); h.size = vec3( 5.6 + 2.6 * h.u.y + 1.8 * big, 4.4 + 1.5 * h.u.z + 0.6 * big, 4.6 + 1.8 * h.u.w + 3.0 * big ); h.pitch = 0.36 + 0.12 * h.u.z; h.c = ( lot + 0.5 ) * LOT + ( fract( h.u.zw * 17.0 ) - 0.5 ) * 2.0 * ( 14.5 - length( h.size.xy ) ); return true;
+}
+/** Ray from the ground (o, metres from the centre of the house) along d: where it leaves the house (s1), through which face (n1), and how far inside of the outline it passes. */
+float through( Home h, highp vec3 o, vec3 d, out float s1, out vec3 n1 ) {
+  float top = h.size.z + h.pitch * h.size.y; vec3 d1 = vec3( abs( d.x ) < 1e-3 ? 1e-3 : d.x, d.y, abs( d.z ) < 1e-3 ? 1e-3 : d.z ), sg = sign( d1 ), ad = abs( d1 ); vec3 b1, b0 = vec3( 0.0 ); float s0 = -1e4, s;
+  s1 = ( h.size.x - sg.x * o.x ) / ad.x; n1 = vec3( sg.x, 0.0, 0.0 ); b1 = n1 / ad.x; s = ( h.size.y - sg.z * o.z ) / ad.z; if ( s < s1 ) { s1 = s; n1 = vec3( 0.0, 0.0, sg.z ); b1 = n1 / ad.z; }
+  s0 = ( - h.size.x - sg.x * o.x ) / ad.x; b0 = vec3( sg.x / ad.x, 0.0, 0.0 ); s = ( - h.size.y - sg.z * o.z ) / ad.z; if ( s > s0 ) { s0 = s; b0 = vec3( 0.0, 0.0, sg.z / ad.z ); }
+  for ( float k = -1.0; k < 2.0; k += 2.0 ) { vec3 n = vec3( 0.0, 1.0, k * h.pitch ); float b = dot( n, d1 ); if ( abs( b ) < 1e-3 ) b = 1e-3; s = ( top - dot( n, o ) ) / b; if ( b > 0.0 ) { if ( s < s1 ) { s1 = s; n1 = n; b1 = n / b; } } else if ( s > s0 ) { s0 = s; b0 = n / b; } }
+  return min( ( s1 - s0 ) / max( length( b1 - b0 ), 1e-3 ), s1 );      // the ground cuts the foot of the walls
+}
+/** p: point of the ground, v: towards the eye, gn: plane of the ground, px: width of a pixel there, open1: the maps show a settlement around it, look for shadows. xyz colour, w how much of the pixel; the normal of the face and how much of it is snow. */
+vec4 houses( highp vec3 p, vec3 v, vec3 gn, float px, bool open1, out vec3 face, out float white ) {
+  vec4 o = vec4( 0.0 ); face = vec3( 0.0, 1.0, 0.0 ); white = 0.0; vec2 fall = gn.xz / max( gn.y, 0.3 );
+#ifdef LOWQ
+  const int RAYS = 1;
+#else
+  const int RAYS = 2;                                                        // the second one goes to the sun: shadows of the houses on the snow
+#endif
+  for ( int ray = 0; ray < RAYS; ray ++ ) {
+    vec3 dir = ray == 0 ? v : uSunDir; float h1 = max( length( dir.xz ), 1e-3 ); vec2 d = dir.xz / h1; d = mix( d, vec2( 1e-3 ), lessThan( abs( d ), vec2( 1e-3 ) ) ); float reach = min( 13.0 / max( dir.y / h1 + dot( fall, d ), 0.05 ), 75.0 );
+    if ( ray == 1 && ( ! open1 || o.w > 0.99 || dir.y < 0.02 ) ) break;
+    highp vec2 g = p.xz / LOT, c = floor( g ); vec2 st = sign( d ), step1 = LOT / abs( d ), next = ( c + 0.5 + 0.5 * st - g ) / d * LOT;
+    for ( int k = 0; k < 4; k ++ ) {
+      Home h; bool there = home( c, h ); vec4 wall = vec4( 0.0 ), bough = vec4( 0.0 ); vec3 nw = vec3( 0.0, 1.0, 0.0 ); float s1 = - 1.0, s2 = - 1.0, wh = 0.0, wt = 0.0, town = - 1.0;
+      if ( there ) {
+        highp vec2 q = p.xz - h.c; vec3 l = vec3( dot( q, h.ax ), - dot( fall, q ), dot( q, vec2( - h.ax.y, h.ax.x ) ) ), e = vec3( dot( dir.xz, h.ax ), dir.y, dot( dir.xz, vec2( - h.ax.y, h.ax.x ) ) ), n1; float in1 = through( h, l, e, s1, n1 );
+        if ( in1 > - 0.5 * px && s1 > 0.0 ) {
+          town = settled( h.c ); wall.a = h.u.x < h.dens * town ? clamp( in1 / px + 0.5, 0.0, 1.0 ) : 0.0;
+          if ( ray == 0 && wall.a > 0.0 ) {
+            vec3 w = l + e * s1, snow1 = vec3( 0.90, 0.92, 0.95 ); float below = h.size.z + h.pitch * ( h.size.y - abs( w.z ) ) - w.y, a = max( px, 0.05 );      // metres under the roof: a hand of snow on the board of the eaves, its shade, then the wall
+            wall.rgb = snow1; wh = 1.0; nw = normalize( vec3( n1.x * h.ax.x - n1.z * h.ax.y, n1.y, n1.x * h.ax.y + n1.z * h.ax.x ) );
+            if ( n1.y < 0.5 ) {
+              vec3 timber = mix( vec3( 0.115, 0.066, 0.040 ), vec3( 0.23, 0.15, 0.095 ), fract( h.u.y * 5.0 ) ), plaster = mix( vec3( 0.50, 0.45, 0.38 ), vec3( 0.64, 0.61, 0.55 ), fract( h.u.z * 9.0 ) );
+              wall.rgb = mix( plaster, timber, step( h.u.w, 0.75 ) * smoothstep( 2.7 - a, 2.7 + a, w.y ) ); wh = 1.0 - smoothstep( 0.55 - 0.5 * a, 0.55 + 0.5 * a, below );
+              vec2 f = vec2( abs( n1.x ) > 0.5 ? w.z : w.x, w.y - 0.2 ) / vec2( 2.4, 2.75 ), m = abs( fract( f ) - 0.5 ) * vec2( 2.4, 2.75 ), b = clamp( ( vec2( 0.45, 0.58 ) - m ) / a + 0.5, 0.0, 1.0 ); float glass = step( 0.25, fract( sin( dot( floor( f ), vec2( 12.9898, 78.233 ) ) + h.u.x * 90.0 ) * 43758.5453 ) );
+              wall.rgb = mix( wall.rgb, vec3( 0.035, 0.040, 0.048 ), mix( b.x * b.y * glass, 0.12, smoothstep( 0.5, 1.6, px ) ) ); wall.rgb = mix( wall.rgb * mix( 1.0, 0.38, smoothstep( 1.5 + a, 0.9 - a, below ) ), snow1, wh );
+            }
+          }
+        }
+      }
+      // A spruce or two in the corners of the lot, where no wall reaches.
+      uvec2 r = pcg2( uvec2( ivec2( c ) ) + 191u ); vec4 u = vec4( r & 65535u, r >> 16u ) / 65535.0;
+      if ( u.x < 0.62 ) {
+        highp vec2 T = ( c + 0.5 ) * LOT + vec2( u.y < 0.5 ? - 1.0 : 1.0, fract( u.y * 8.0 ) < 0.5 ? - 1.0 : 1.0 ) * ( 7.0 + 5.0 * vec2( u.z, fract( u.z * 9.0 ) ) ), q = T - p.xz; float H = 6.5 + 7.0 * u.w, sd = dot( q, d ), y = sd * dir.y / h1 + dot( fall, q ), side = q.x * d.y - q.y * d.x;      // metres above its foot where the ray passes it
+        if ( sd > 0.0 && y < H && y > - 0.5 && ! ( there && distance( T, h.c ) < length( h.size.xy ) + 1.0 ) ) {
+          float up1 = y / H, fine = smoothstep( 1.1, 0.3, px ), saw = fract( y / 1.15 + u.z * 5.0 + 0.25 * sin( side * 1.9 ) ), wide = 0.20 * H * ( 1.0 - up1 ) * mix( 0.82, 1.1 - 0.55 * saw, fine ) + 0.12, on = clamp( ( wide - abs( side ) ) / px + 0.5, 0.0, 1.0 ) * min( 1.0, 2.0 * wide / px );
+          if ( on > 0.0 ) {
+            if ( town < 0.0 ) town = settled( T );
+            if ( u.x < 0.62 * town ) { float n = fract( sin( dot( floor( vec2( side * 0.8 + 40.0, y / 1.15 + u.z * 5.0 + 0.25 * sin( side * 1.9 ) ) ), vec2( 12.9898, 78.233 ) ) + u.w * 50.0 ) * 43758.5453 ); wt = mix( 0.16, 0.42 * step( 0.6, n ), fine ); bough = vec4( mix( mix( vec3( 0.022, 0.031, 0.019 ), vec3( 0.058, 0.074, 0.046 ), up1 ) * ( 1.0 + 0.5 * fine * ( 0.5 - saw ) ), vec3( 0.60, 0.63, 0.66 ), wt ), on ); s2 = sd / h1; }
+          }
+        }
+      }
+      if ( ray == 1 ) homeShade = min( homeShade, 1.0 - max( wall.a, bough.a * 0.85 ) );
+      else for ( int j = 0; j < 2; j ++ ) { // the farther one first
+        bool tree = ( j == 0 ) == ( s2 < s1 ); vec4 t = tree ? bough : wall; if ( t.a <= 0.0 ) continue; float full1 = t.a + o.a * ( 1.0 - t.a ); if ( t.a > 0.5 ) face = tree ? normalize( vec3( d.x, 1.2, d.y ) ) : nw; o = vec4( mix( o.rgb, t.rgb, t.a / full1 ), full1 ); white = mix( white, tree ? wt : wh, t.a );
+      }
+      if ( min( next.x, next.y ) > reach ) break; if ( next.x < next.y ) { c.x += st.x; next.x += step1.x; } else { c.y += st.y; next.y += step1.y; }
+    }
   }
   return o;
 }
@@ -202,7 +265,7 @@ void terrainSurface() {
     lip = g / gl * min( 0.14 / wide, 1.5 ) * smoothstep( - wide, 0.0, d ) * exp( - max( d, 0.0 ) / wide ) * f; contact = exp( min( d, 0.0 ) / reach ) * ( 0.7 + 0.5 * side ) * min( 1.0, 0.09 / wide ) * f;
   }
   float floor1 = smoothstep( 0.20, 0.42, other ) * ( 1.0 - rocky ) * smoothstep( 0.34, 0.20, steep ), light1 = dot( far, vec3( 0.3333 ) );            // streets, yards and fields of the valley floor: the colour map knows them
-  if ( floor1 > 0.0 ) { snow = mix( snow, smoothstep( 0.25, 0.75, light1 + ( mid.b - 0.5 ) * 0.25 ), floor1 ); forest = max( forest, 0.2 * floor1 ); }
+  if ( floor1 > 0.0 ) { snow = mix( snow, smoothstep( 0.05, 0.26, light1 + ( mid.b - 0.5 ) * 0.12 ), floor1 ); }
 
   // ---- Snow surface
   float front1 = smoothstep( 0.38, 0.75, dot( N, uSunDir ) );      // snow that faces the light: RE_Direct_Terrain deepens its relief, here its patches get more tone
@@ -252,8 +315,8 @@ void terrainSurface() {
       } }
 #endif
   }
-  if ( dist > 120.0 && snow > 0.01 ) {                                        // metre to ten-metre structure of distant snowfields
-    float far1 = smoothstep( 120.0, 500.0, dist ) * ( 1.0 - 0.8 * piste ); vec2 r = vec2( 0.819, 0.574 ); 
+  if ( dist > 120.0 && snow > 0.01 && floor1 < 0.99 ) {                                        // metre to ten-metre structure of distant snowfields
+    float far1 = smoothstep( 120.0, 500.0, dist ) * ( 1.0 - 0.8 * piste ) * ( 1.0 - floor1 ); vec2 r = vec2( 0.819, 0.574 ); 
 #ifdef LOWQ
     vec4 a = DETAIL( wind, P, r, 0.03 ), b = a;
 #else
@@ -275,40 +338,45 @@ void terrainSurface() {
     stone = mix( stone, far * ( 0.8 + 0.6 * ( mid.b - 0.5 ) ), max( floor1, other * ( 1.0 - rocky ) ) ); stone *= 1.0 - 0.60 * contact;                       // damp and shaded under the edge of the snow
     albedo = mix( stone, albedo, snow ); ao = mix( clamp( 0.40 + tone * 0.85, 0.35, 1.05 ) * ( 1.0 - 0.5 * contact ), 1.0, snow );
   }
-  if ( floor1 > 0.02 ) {
-    float town = floor1 * smoothstep( 0.05, 0.14, light1 ) * smoothstep( 0.85, 0.55, light1 ) * smoothstep( 12.0, 4.0, foot * V.y );
-    if ( town > 0.02 ) { vec4 h = houses( P, V, 0.60 * town + 0.35 * ( mid.a - 0.5 ), foot ); vec3 wall = mix( vec3( 0.085, 0.055, 0.040 ), vec3( 0.40, 0.36, 0.31 ), step( 0.55, h.w ) ); albedo = mix( mix( albedo, wall, h.y ), vec3( 0.90, 0.92, 0.95 ) * h.z, h.x ); snow = max( snow, h.x ) * ( 1.0 - h.y ); }
+  vec4 built = vec4( 0.0 ); vec3 face = N; float white1 = 0.0; homeShade = 1.0;
+#ifndef KICKER
+  if ( near < 1.0 && vWorld.y < 2100.0 ) {
+    float px = max( length( dpx - V * dot( dpx, V ) ), length( dpy - V * dot( dpy, V ) ) ); vec3 gn = normalize( cross( dpx, dpy ) ); gn *= sign( gn.y );
+    if ( px < 5.0 && gn.y > 0.7 ) { built = houses( vWorld, V, gn, px, other > 0.17, face, white1 ); built.w *= ( 1.0 - near ) * smoothstep( 5.0, 3.0, px ); albedo = mix( albedo, built.rgb, built.w ); snow = mix( snow, white1, built.w ); ao = mix( ao, 1.0, built.w ); }
   }
+#endif
   srf.wood = ( 1.0 - snow ) * 0.7; srf.wall = 0.0;
-  if ( forest > 0.02 ) {
+  // The colour map shows what is open: corridors of the avalanches, clearings, cuts. Between the houses only its dark places are groves; the single trees there come from houses().
+  float open = smoothstep( 0.045, 0.34, light1 ), wood = max( clamp( forest * 1.2, 0.0, 1.0 ) * ( 1.0 - open ), 0.75 * floor1 * smoothstep( 0.20, 0.07, light1 ) );
+  if ( wood > 0.02 ) {
     // A wood across the valley is a wall of tree tops: its picture stands upright and faces the eye, turning by steps of ten degrees around and seven up and down, here
     // sooner, there later. Seen from above a tree is as much shorter as the slope behind it is longer: lift is what one metre away from the eye adds to the picture.
     float jit = ( mid.a + mid.b - 1.0 ) * 1.5, az = floor( atan( V.z, V.x ) * 5.7295780 + jit + 0.5 ) * 0.17453293, lift = tan( floor( atan( V.y, length( V.xz ) ) * 8.1851 + jit + 0.5 ) * 0.12217 ); lift = clamp( lift < 0.0 ? lift : max( lift, 0.10 ), -0.9, 1.1 );
     vec2 o1 = vec2( cos( az ), sin( az ) ), a1 = vec2( - o1.y, o1.x ); highp vec2 q = vec2( dot( P, a1 ) + az * 31.0, vWorld.y - lift * dot( P, o1 ) ); vec2 gx = vec2( dot( dx, a1 ), dpx.y - lift * dot( dx, o1 ) ), gy = vec2( dot( dy, a1 ), dpy.y - lift * dot( dy, o1 ) );
     vec4 t = textureGrad( tDetail, vec3( q * K_forest.x, 6.0 ), gx * K_forest.x, gy * K_forest.x );
+    float away = smoothstep( 600.0, 2100.0, dist / uZoom );                  // metres, whatever the lens: beyond a kilometre one sees stands of trees, gullies and ribs
 #ifdef LOWQ
-    float rib = mid.a;
+    float rib = mix( mid.a, big.g, away ), streak = big.a;
 #else
-    float rib = textureGrad( tDetail, vec3( q * vec2( 0.0043, 0.0011 ), 7.0 ), gx * vec2( 0.0043, 0.0011 ), gy * vec2( 0.0043, 0.0011 ) ).b;
+    vec4 rib4 = textureGrad( tDetail, vec3( q * vec2( 0.0031, 0.0011 ), 7.0 ), gx * vec2( 0.0031, 0.0011 ), gy * vec2( 0.0031, 0.0011 ) ); float rib = rib4.b, streak = rib4.a;
 #endif
-    // The colour map shows what is open: corridors of the avalanches, clearings, cuts. Between them the wood is denser on the ribs than in the gullies.
-    float away = smoothstep( 700.0, 2800.0, dist ), px1 = sqrt( length( gx ) * length( gy ) ), soft = smoothstep( 0.3, 5.0, px1 ), open = smoothstep( 0.045, 0.34, light1 ), wood = max( clamp( forest * 1.2, 0.0, 1.0 ) * ( 1.0 - open ), 0.13 * floor1 );
-    float dens = wood * 0.95 + smoothstep( 0.0, 0.35, wood ) * ( ( rib - 0.5 ) * 0.75 + ( big.a - 0.5 ) * 0.45 + ( mid.b - 0.5 ) * 0.30 ), w = mix( 0.05, 0.34, soft ), cover = smoothstep( t.a - w, t.a + w, dens ) * smoothstep( 0.0, 0.06, dens );
+    // The wood is denser on the ribs than in the gullies.
+    float px1 = sqrt( length( gx ) * length( gy ) ), soft = smoothstep( 0.3, 5.0, px1 );
+    float dens = wood * 0.95 + smoothstep( 0.0, 0.35, wood ) * ( ( rib - 0.5 ) * 0.75 + ( big.a - 0.5 ) * 0.45 + ( mid.b - 0.5 ) * 0.30 ), solid = away * smoothstep( 0.45, 0.80, wood ), soft1 = smoothstep( 600.0, 2100.0, dist ), bare = max( smoothstep( 0.29, 0.21, rib * 0.6 + big.r * 0.4 ), smoothstep( 0.72, 0.80, big.a * 0.65 + streak * 0.35 ) ); dens = mix( dens, 0.92 - 0.90 * bare, solid ); float rank = mix( t.a, 0.36 + 0.28 * t.a, solid * soft1 ), w = mix( 0.05, 0.34 - 0.18 * solid, soft ), cover = smoothstep( rank - w, rank + w, dens ) * smoothstep( 0.04, 0.16, dens );      // far off the snow shows down the gullies and where a dozen trees are missing, not where one is
     // Every tree has its own number (t.a), the lower the farther in front: those wear the snow, the ones behind are darker. Where a pixel is wider than a tree only the mean is left.
-    float gap = smoothstep( 0.86, 0.98, t.a ), full = smoothstep( 0.55, 0.85, dens ), front = mix( smoothstep( 0.55, 0.08, t.a ), 0.45, soft ), top = mix( smoothstep( 0.30, 0.68, t.b ), 0.58, soft * 0.92 ); cover = max( cover, gap * full );
-    vec3 tree = mix( vec3( 0.036, 0.040, 0.030 ), vec3( 0.082, 0.086, 0.066 ), top * ( 0.6 + 0.4 * front ) ); tree = mix( tree, vec3( 0.135, 0.114, 0.088 ) * ( 0.45 + 0.8 * t.b ), smoothstep( 0.50, 0.68, big.b * 0.6 + mid.a * 0.4 ) * ( 0.35 + 0.25 * away ) ) * ( 0.75 + 0.5 * mid.b );        // larches are bare in winter
+    float gap = smoothstep( 0.86, 0.98, t.a ), full = smoothstep( 0.55 - 0.3 * solid, 0.85 - 0.3 * solid, dens ), front = mix( smoothstep( 0.55, 0.08, t.a ), 0.45, soft ), top = mix( smoothstep( 0.30, 0.68, t.b ), 0.58, soft * 0.92 ); cover = max( cover, gap * full ) * ( 1.0 - built.w );
+    float s1 = rib * 0.55 + big.b * 0.45, stand = mix( 1.0, 0.68 + 0.30 * smoothstep( 0.42, 0.46, s1 ) + 0.34 * smoothstep( 0.55, 0.59, s1 ), away ), frost = mix( 1.0, mix( 0.45, 0.05, smoothstep( 0.0, 0.5, soft ) ) + 1.1 * smoothstep( 0.54, 0.76, 0.4 * big.a + 0.3 * streak + 0.3 * rib + 0.14 * ( smoothstep( 1200.0, 2100.0, vWorld.y ) - 0.5 ) + 0.10 * uCondition.y ), away );      // stands of one age, tops white here and dark there
+    vec3 tree = mix( mix( vec3( 0.036, 0.040, 0.030 ), vec3( 0.082, 0.086, 0.066 ), top * ( 0.6 + 0.4 * front ) ), mix( vec3( 0.050, 0.058, 0.028 ), vec3( 0.114, 0.126, 0.060 ), top * ( 0.6 + 0.4 * front ) ), away ) * stand; tree = mix( tree, vec3( 0.135, 0.114, 0.088 ) * ( 0.45 + 0.8 * t.b ), smoothstep( 0.50, 0.68, big.b * 0.6 + mix( mid.a, big.r, away ) * 0.4 ) * ( 0.35 + 0.25 * away ) ) * mix( 0.75 + 0.5 * mid.b, ( 0.08 + 0.52 * streak + 0.38 * big.a ) * mix( 0.35 + 1.35 * t.b, 1.0, soft ), away );        // larches are bare in winter
     tree *= 1.0 - 0.45 * gap; float white = front * smoothstep( 0.05, 0.85, top ) * ( 0.35 + 0.65 * smoothstep( 0.15, 0.55, t.g ) ) * ( 1.0 - gap );      // in a closed wood the holes are dark
-    tree = mix( tree, mix( vec3( 0.60, 0.63, 0.66 ), vec3( 0.66, 0.64, 0.60 ), away ), white * ( 0.26 + 0.42 * uCondition.y + 0.20 * away ) );
+    tree = mix( tree, mix( vec3( 0.60, 0.63, 0.66 ), vec3( 0.66, 0.64, 0.60 ), away ), white * frost * ( 0.26 + 0.42 * uCondition.y + 0.20 * away ) );
     tree *= mix( 0.45 + 1.35 * t.g, 1.0, soft ) * mix( 1.0, 0.68 + 0.64 * rib, away );
-    albedo = mix( albedo * mix( 1.0, 0.45, smoothstep( 0.05, 0.6, dens ) ), tree, cover ); snow *= 1.0 - cover; vec3 tn = normalize( vec3( a1.x, 0.0, a1.y ) * ( t.r * 2.0 - 1.0 ) * 1.3 + vec3( o1.x, 0.0, o1.y ) * 0.6 + vec3( 0.0, 0.7, 0.0 ) ); grad = mix( grad, ( N - tn ) / max( dot( tn, N ), 0.35 ), cover * 0.85 ); ao *= mix( 1.0, 0.45 + 0.55 * top, cover ); srf.wood = max( srf.wood, cover );
+    albedo = mix( albedo * mix( 1.0, 0.45, smoothstep( 0.05, 0.6, dens ) ), tree, cover ); snow *= 1.0 - cover; vec3 tn = normalize( vec3( a1.x, 0.0, a1.y ) * ( t.r * 2.0 - 1.0 ) * 1.3 + vec3( o1.x, 0.0, o1.y ) * ( 0.6 - 0.4 * away ) + vec3( 0.0, 0.7 - 0.5 * away, 0.0 ) + vec3( N.x * 1.5, N.y, N.z * 1.5 ) * away );      // from afar the ribs and the gullies of the slope draw the wood, not its trees grad = mix( grad, ( N - tn ) / max( dot( tn, N ), 0.35 ), cover * 0.85 ); ao *= mix( 1.0, 0.45 + 0.55 * top, cover ); srf.wood = max( srf.wood, cover );
   }
-#ifdef KICKER
-  albedo = mix( albedo, clamp( vPaint.rgb, 0.0, 1.0 ), clamp( vPaint.a, 0.0, 1.0 ) * ( 0.62 + 0.3 * smoothstep( 0.3, 0.7, mid.a ) ) * ( 1.0 - cut ) );
-#endif
 #ifdef KICKER
   cav += hold * cut * 1.1; albedo *= 1.0 - 0.10 * cut + ( tone - 0.45 ) * 0.10 * cut; srf.wall = cut;
 #endif
-  srf.n = bump( N, grad ); srf.macro = normalize( mix( Nm, srf.n, 0.25 ) ); srf.view = V; srf.albedo = albedo; srf.snow = snow; srf.gloss = ice * snow; srf.dist = dist; srf.px = dx; srf.py = dy;
+  if ( built.w > 0.0 ) grad *= 1.0 - built.w;
+  srf.n = bump( N, grad ); srf.macro = normalize( mix( Nm, srf.n, 0.25 ) ); if ( built.w > 0.5 ) srf.n = srf.macro = face; srf.view = V; srf.albedo = albedo; srf.snow = snow; srf.gloss = ice * snow; srf.dist = dist; srf.px = dx; srf.py = dy;
   srf.ao = clamp( mix( 1.0, m.a, near ) * ao * ( 1.0 + cav * 0.55 * snow ), 0.15, 1.12 ); srf.glint = snow * gl * ( 0.6 + 0.8 * off ) * ( 1.0 - 0.8 * ice );
 }
 `).replace(/DETAIL\( (\w+), /g, 'DET( L_$1, K_$1, ');        // GLSL ES has no token pasting
@@ -332,7 +400,7 @@ float glints( highp vec2 p, vec3 n, vec3 h ) {
 float terrainKey( vec3 l, vec3 rel, vec3 n ) { vec3 L = normalize( ( vec4( l, 0.0 ) * viewMatrix ).xyz ); if ( dot( srf.macro, L ) <= -0.04 && dot( srf.n, L ) <= 0.0 ) return 0.0; return keyVisibility( rel, n ); }
 void RE_Direct_Terrain( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
   vec3 L = normalize( ( vec4( directLight.direction, 0.0 ) * viewMatrix ).xyz ), V = srf.view; float fine = dot( srf.n, L ), broad = dot( srf.macro, L ), front = srf.snow * smoothstep( 0.38, 0.75, broad ); fine = broad + ( fine - broad ) * ( 1.0 + 1.7 * front );      // a sun that stands before the slope draws nothing: the relief of the snow is deepened by as much as it is lost
-  vec3 bleed = vec3( 0.14, 0.20, 0.30 ) * srf.snow; vec3 mu = max( mix( vec3( fine ), vec3( broad ), bleed ) + 0.02 * srf.snow, 0.0 ) * smoothstep( -0.04, 0.10, broad );
+  vec3 bleed = vec3( 0.14, 0.20, 0.30 ) * srf.snow; vec3 mu = max( mix( vec3( fine ), vec3( broad ), bleed ) + 0.02 * srf.snow, 0.0 ) * smoothstep( -0.04, 0.10, broad ) * homeShade;
   float shape = 1.0;
   if ( srf.snow > 0.01 ) {
     float m0 = clamp( broad, 0.06, 1.0 ), m1 = clamp( dot( srf.macro, V ), 0.10, 1.0 ), ang = acos( clamp( - dot( L, V ), -1.0, 1.0 ) ) * 57.2958;
@@ -359,6 +427,7 @@ export function patchFragment(src) {
     .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('keyVisibility( vAerial', 'terrainKey( directLight.direction, vAerial'))
     .replace('#include <normal_fragment_begin>', 'terrainSurface(); vec3 normal = normalize( ( viewMatrix * vec4( srf.n, 0.0 ) ).xyz ); vec3 nonPerturbedNormal = normal; diffuseColor.rgb = srf.albedo;')
     .replace('#include <normal_fragment_maps>', '')
+    .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.a = 1.0 - groundStreak( vAerial, srf.snow );')      // alpha of the picture: what the motion streaks leave alone, read by core/post
     .replace('#include <lights_fragment_maps>', THREE.ShaderChunk.lights_fragment_maps.replace('getIBLIrradiance( geometryNormal )', 'PI * shadeLight( srf.n )'))
     .replace('#include <aomap_fragment>', `float occ = srf.ao;      // a slope in the shade turns its back to the sun and faces slopes in full light: they answer, and that is what draws relief in the shade
       reflectedLight.indirectDiffuse *= mix( 0.84 + 0.60 * dot( srf.n, normalize( vec3( - uSunDir.x, 0.3, - uSunDir.z ) ) ), 1.0, srf.wall * ( 1.0 - 0.7 * uTerrainSun ) ); reflectedLight.indirectDiffuse *= mix( vec3( occ ), occ / ( 1.0 - ( 1.0 - occ ) * srf.albedo * 0.85 ), srf.snow );

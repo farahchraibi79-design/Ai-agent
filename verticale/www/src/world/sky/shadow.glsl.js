@@ -3,10 +3,13 @@
  * terrainSun(), or times the floodlight map at night.
  *   float keyShadow( vec3 rel, vec3 n )      cascades only. rel = vAerial (camera -> point), n = world normal of the geometry
  *   float keyVisibility( vec3 rel, vec3 n )  what directionalLights[0] is multiplied by
+ *   float groundStreak( vec3 rel, float snow ) how far the motion streaks of core/post may blur this place of the ground (the ground writes 1 minus this into the alpha of the picture)
  */
 import { FLOOD_PARS } from '../atmosphere.glsl.js';
 export const SHADOW_PARS = /* glsl */`
 uniform highp sampler2DShadow uShadowNear, uShadowFar;
+uniform vec3 uFocus; uniform vec4 uGround; // the skier; normal of the snow under him, how high he is above it
+uniform float uShadowSoft;
 uniform mat4 uShadowView; uniform vec4 uShadowBox[ 3 ], uShadowTexel, uShadowSize; uniform float uTerrainSun;
 ${FLOOD_PARS}
 float shadowTent( highp sampler2DShadow map, vec2 uv, vec2 size, float z ) { // 3x3 tent in four bilinear comparisons, no noise
@@ -26,7 +29,11 @@ float keyShadow( vec3 rel, vec3 n ) {
   g = max( length( dFdx( p.xy ) ), length( dFdy( p.xy ) ) ); // metres per pixel: coarser cascades take over like mip levels
   #endif
   a = p + q * uShadowTexel.x * 1.6; c = ( a.xy - uShadowBox[ 0 ].xy ) * uShadowBox[ 0 ].z; e = max( abs( c.x ), abs( c.y ) );
-  if ( e < 0.49 ) { f = ( 1.0 - smoothstep( 0.43, 0.49, e ) ) * ( 1.0 - smoothstep( 2.0, 4.5, g / uShadowTexel.x ) ); s += f * shadowTent( uShadowNear, vec2( 0.25 + c.x * 0.5, 0.5 + c.y ), uShadowSize.xy, ( uShadowBox[ 0 ].w - a.z - uShadowTexel.x * 0.6 ) * uShadowTexel.w ); w -= f; }
+  float fine = 1.0;
+  #ifdef LOWQ // One comparison draws an edge as wide as a texel. Under trees and at the border of the cloud of an avalanche the coarser map is the right one: a hand, like the shadow of a branch ten metres up. The skier's own, however long, keeps the fine one (seen from the light it is as wide as he is).
+  if ( forestSun < 0.97 || uShadowSoft > 0.0 ) fine = 1.0 - smoothstep( 1.6, 2.4, distance( p.xy, ( uShadowView * vec4( uFocus - cameraPosition + vec3( 0.0, 0.9, 0.0 ), 1.0 ) ).xy ) );
+  #endif
+  if ( e < 0.49 && fine > 0.0 ) { f = fine * ( 1.0 - smoothstep( 0.43, 0.49, e ) ) * ( 1.0 - smoothstep( 2.0, 4.5, g / uShadowTexel.x ) ); s += f * shadowTent( uShadowNear, vec2( 0.25 + c.x * 0.5, 0.5 + c.y ), uShadowSize.xy, ( uShadowBox[ 0 ].w - a.z - uShadowTexel.x * 0.6 ) * uShadowTexel.w ); w -= f; }
   if ( w > 0.0 ) {
     a = p + q * uShadowTexel.y * 1.6; c = ( a.xy - uShadowBox[ 1 ].xy ) * uShadowBox[ 1 ].z; e = max( abs( c.x ), abs( c.y ) );
     if ( e < 0.49 ) { f = ( 1.0 - smoothstep( 0.43, 0.49, e ) ) * ( 1.0 - smoothstep( 2.0, 4.5, g / uShadowTexel.y ) ) * w; s += f * shadowTent( uShadowNear, vec2( 0.75 + c.x * 0.5, 0.5 + c.y ), uShadowSize.xy, ( uShadowBox[ 1 ].w - a.z - uShadowTexel.y * 0.6 ) * uShadowTexel.w ); w -= f; }
@@ -36,6 +43,9 @@ float keyShadow( vec3 rel, vec3 n ) {
     }
   }
   return s + w;
+}
+float groundStreak( vec3 rel, float snow ) { // streaks follow the plane under his skis: nothing on ground that leaves it (banks, outcrops), little on rock, nothing within reach of his ski tips
+  vec3 p = cameraPosition + rel - uFocus; return ( 0.15 + 0.85 * snow ) * ( 1.0 - smoothstep( 0.5, 1.8, abs( dot( p, uGround.xyz ) + uGround.w ) ) ) * smoothstep( 1.1, 2.0, length( p ) );
 }
 float keyVisibility( vec3 rel, vec3 n ) {
   vec2 xz = cameraPosition.xz + rel.xz;

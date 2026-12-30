@@ -80,6 +80,11 @@ Dynamic-Island aware, works from 320 px wide to iPad. All text in natural French
   locked events as a preview that never becomes `ui.sel`; `loadSelection()` repairs what was saved. The texts always give the level and the points still missing (`lockText`).
 * **Words.** `modes/howto.js` is the only table of « what the thumb does » (coach, school, settings), by control scheme, hand and direction. `el()` and `text()` (`ui/dom.js`) apply French
   typography (`typo()` in `ui/format.js`): write plain spaces in the sources, and address the player as « vous ». A race ends with « Disqualifié » (`results.disqualified`, too many gates) or « Abandon ».
+* **Outfit.** Storage key `outfit`: `null` = the first outfit, and the race suit that goes with it in races; any other number is worn everywhere (`pickOutfit()` and the line under the
+  description in `ui/screens/garage.js`, `picked` in `player/skier.js`). Never write 0; erasing the progress writes `null`.
+* **On white snow.** The snow is nearly as bright as the text: nothing without a plate or a gradient behind it is readable. `WHITE=1 node tools/ui/check.mjs out p,l,se,sl,ip` puts sunlit snow behind every
+  screen and measures the contrast of every text on the picture. Call-outs stand under the lesson or the coach by measure (`Hud.watch`), not at a fixed height.
+* The home screen shows the picture of the chosen mountain (`ui.standIn`) as long as another one is loaded.
 * `ui.toast()` belongs to the screen where it appears; during a run it uses the message line of the HUD. `touch.ask(step)` lights up the zone of the gesture a lesson asks for.
 * **Gold pace.** `courses[].pace` in `map.json` holds the share of the race time gone at each gate (ten-thousandths), measured on the runs that set the gold medal; `paceSplits()` compares
   with it. `node tools/calibrate.mjs --pace` rebuilds it alone.

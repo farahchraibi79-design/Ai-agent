@@ -77,7 +77,7 @@ export function dyeMaterial(ctx) {
   return ctx.materials.patch(m, { key: 'props-dye', uniforms: { tTrack0, uTrack0 }, vertexPars: 'attribute vec4 aDye; attribute vec3 aInk; varying vec4 vDye; varying vec2 vDw; flat varying vec3 vInk;', fragmentPars: DYE_PARS,
     vertex: (s) => s.replace('#include <project_vertex>', `#include <project_vertex>
       vDye = aDye; vInk = aInk; vDw = position.xz; { float d = length( mvPosition.xyz ); vec4 q = projectionMatrix * vec4( mvPosition.xyz * ( 1.0 - 0.004 - 0.0004 * min( d, 60.0 ) - 0.015 / max( d, 1.0 ) ), 1.0 ); gl_Position.z = q.z / q.w * gl_Position.w; }   // in front of whatever level of detail the ground has, behind the skis`),
-    fragment: (s) => s.replace('#include <map_fragment>', 'float dye = dyeDensity(); if ( dye < 0.004 ) discard; diffuseColor = vec4( mix( vec3( 1.0 ), exp( - vInk * min( dye, 1.35 ) ), exp( - length( vAerial ) * ( uFogDensity + uVeil.x ) ) ), 1.0 );').replace('#include <fog_fragment>', '') });
+    fragment: (s) => s.replace('#include <map_fragment>', 'float dye = dyeDensity(); if ( dye < 0.004 ) discard; dye = 0.70 * ( 1.0 - exp( - dye / 0.70 ) ) * mix( 0.72, 1.0, smoothstep( 2.5, 8.0, length( vAerial ) ) ); diffuseColor = vec4( mix( vec3( 1.0 ), exp( - vInk * dye ), exp( - length( vAerial ) * ( uFogDensity + uVeil.x ) ) ), 1.0 );').replace('#include <fog_fragment>', '') });
 }
 export class DyeBuilder {
   constructor(map) { this.map = map; this.P = []; this.C = []; this.D = []; this.I = []; this.at = 0; this.seed = rng(41); }

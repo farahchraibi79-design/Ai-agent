@@ -12,9 +12,10 @@ export function sunmapUniforms() {
 }
 export const SUNMAP_PARS = /* glsl */`
 uniform mediump sampler2DArray uSunMap; uniform vec4 uSunNear, uSunFar; uniform vec2 uSunFade;
+float forestSun = 1.0; // after a call of terrainSun: the shade of the forest alone, soft (1 = no tree between here and the sun)
 float terrainSun( vec2 xz ) {
   vec2 a = ( xz - uSunNear.xy ) * uSunNear.z, e = min( a, 1.0 - a ); float w = smoothstep( 0.0, 0.015, min( e.x, e.y ) ), s = 1.0;
   if ( w < 1.0 ) s = textureLod( uSunMap, vec3( ( xz - uSunFar.xy ) * uSunFar.z, 1.0 ), 0.0 ).r;
-  if ( w > 0.0 ) { vec2 t = textureLod( uSunMap, vec3( a, 0.0 ), 0.0 ).rg; s = mix( s, t.r * mix( 1.0, t.g, smoothstep( uSunFade.x, uSunFade.y, distance( xz, cameraPosition.xz ) ) ), w ); }
+  if ( w > 0.0 ) { vec2 t = textureLod( uSunMap, vec3( a, 0.0 ), 0.0 ).rg; forestSun = t.g; s = mix( s, t.r * mix( 1.0, t.g, smoothstep( uSunFade.x, uSunFade.y, distance( xz, cameraPosition.xz ) ) ), w ); }
   return s;
 }`;

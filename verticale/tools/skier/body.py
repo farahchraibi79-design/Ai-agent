@@ -114,6 +114,14 @@ class Body:
                   f'clavicle_{s}': ry(k * 6 * DEG), f'upperarm_{s}': rx(62 * DEG) @ rz(k * 30 * DEG) , f'forearm_{s}': rx(78 * DEG) @ rz(-k * 8 * DEG), f'hand_{s}': rx(-4 * DEG)}
         return p
 
+    def tuck(self):
+        """The other end of the range, chest on the thighs (hips at 112 degrees): the jacket is draped a second time here and the difference is its morph target `fold`."""
+        p = {'pelvis': rx(-36 * DEG), 'spine1': rx(-15.5 * DEG), 'spine2': rx(-15.5 * DEG), 'chest': rx(-15.5 * DEG), 'neck': rx(27 * DEG), 'head': rx(32 * DEG)}
+        for s, k in (('L', -1), ('R', 1)):
+            p |= {f'thigh_{s}': rx(112 * DEG) @ rz(k * 9 * DEG), f'shin_{s}': rx(-110 * DEG), f'foot_{s}': rx(27 * DEG) @ rz(-k * 9 * DEG),
+                  f'clavicle_{s}': ry(k * 12 * DEG), f'upperarm_{s}': rx(100 * DEG) @ rz(k * 30 * DEG), f'forearm_{s}': rx(60 * DEG) @ rz(-k * 8 * DEG), f'hand_{s}': rx(-20 * DEG)}
+        return self.fk(p, [0, 0, 0])
+
     def bind(self):
         """name -> (R, t) of the stance, standing on the ground."""
         M = self.fk(self.stance()); y = (M['foot_L'][1][1] + M['foot_R'][1][1]) / 2; z = M['foot_L'][1][2]
