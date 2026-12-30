@@ -5,3 +5,6 @@ uploads/*
 !uploads/.gitkeep
 npm-debug.log
 .DS_Store
+__pycache__/
+*.blend1
+verticale/dist/

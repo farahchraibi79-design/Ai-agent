@@ -1,0 +1,13 @@
+// Rides a course with the autopilot inside the real game (nets, pylons, gates and buildings included) and logs falls, jumps and
+// places where the skier gets stuck. The headless tests do not know the props, so run this after every change of layout.
+//   node tools/geo/ride.mjs "map=chamonix&course=dh1" [seconds]        parks: add &mode=park
+import { createRequire } from 'node:module'; import { serve } from '../serve.mjs';
+let pw; try { pw = createRequire(import.meta.url)('playwright'); } catch { pw = createRequire('/opt/node22/lib/node_modules/')('playwright'); }
+const [q, seconds = 170] = process.argv.slice(2); const { server, url } = await serve();
+const browser = await pw.chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] }); const page = await browser.newPage({ viewport: { width: 320, height: 200 } });
+page.on('pageerror', (e) => console.log('PAGEERROR', e.message.slice(0, 200)));
+await page.goto(`${url}?shot=1&q=low&t=0&frames=1&${q}`); await page.waitForFunction(() => window.__READY === true, null, { timeout: 110000, polling: 300 });
+const log = await page.evaluate((T) => { const g = window.__game, s = () => g.physics.state, out = []; let t = 0; for (const k of ['crash', 'recover', 'gatehit', 'takeoff', 'run:end', 'gate']) g.ctx.bus.on(k, (e) => { if (k === 'gate' && e.ok) return; out.push(`${t.toFixed(1)} ${k} ${JSON.stringify(e).slice(0, 120)} @${s().pos.x.toFixed(0)},${s().pos.z.toFixed(0)} ${(s().speed * 3.6).toFixed(0)}km/h`); });
+  const P = g.ctx.map.json.pistes.find((p) => p.id === g.mode.course?.piste)?.points ?? []; const around = () => { const o = []; g.ctx.obstacles.query(s().pos.x, s().pos.z, 2.5, (b, d) => o.push(`${b.kind}@${d.toFixed(1)}`)); let b = [1e9]; for (const q of P) { const d = Math.hypot(q[0] - s().pos.x, q[1] - s().pos.z); if (d < b[0]) b = [d, q[2] / 2]; } return `near ${o.join(' ')} | centre ${b[0].toFixed(0)} m, half width ${b[1]?.toFixed(0)}`; };
+  g.ctx.bus.on('crash', () => out.push('   ' + around())); let n = 0, still = 0; while (t < T) { g.simulate(1 / 60); t += 1 / 60; still = s().speed < 0.5 && t > 8 ? still + 1 / 60 : 0; if (still > 6) { out.push(`${t.toFixed(1)} STUCK at ${s().pos.x.toFixed(0)},${s().pos.z.toFixed(0)} ` + around()); break; } if (++n % 600 === 0) out.push(`${t.toFixed(0)}s ${s().pos.x.toFixed(0)},${s().pos.z.toFixed(0)} ${(s().speed * 3.6).toFixed(0)}km/h`); if (g.mode?.phase === 'done' || out.at(-1)?.includes('run:end')) break; } return out; }, +seconds);
+console.log(q); console.log(log.join('\n')); await browser.close(); server.close(); process.exit(0);

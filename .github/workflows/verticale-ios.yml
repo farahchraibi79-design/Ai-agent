@@ -1,0 +1,90 @@
+name: Verticale iOS
+
+on:
+  pull_request:
+    paths:
+      - 'verticale/**'
+      - '.github/workflows/verticale-ios.yml'
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner image
+        type: choice
+        options: [macos-26, xcode-27]
+        default: macos-26
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verticale-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: App
+    # macos-26 is the standard arm64 image; ios/ci/ci.py picks the newest Xcode installed on it. xcode-27 runners were never
+    # assigned to this repository (job cancelled after 15 min in the queue), so that image stays opt-in.
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: verticale
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Choose Xcode
+        run: python3 ios/ci/ci.py xcode
+
+      - name: Build for the simulator
+        run: python3 ios/ci/ci.py build
+
+      - name: Play in the simulator
+        id: play
+        timeout-minutes: 18
+        run: python3 ios/ci/ci.py play
+
+      # The pictures again, small enough to travel as annotations: readable from the checks API without downloading anything.
+      - name: Previews
+        if: ${{ !cancelled() && steps.play.outcome != 'skipped' }}
+        continue-on-error: true
+        run: python3 ios/ci/ci.py preview
+
+      - name: Build for iPhone and iPad (unsigned)
+        id: ipa
+        if: ${{ !cancelled() && steps.play.outcome != 'skipped' }}
+        run: python3 ios/ci/ci.py ipa
+
+      - name: Package the simulator app
+        if: ${{ !cancelled() && steps.play.outcome != 'skipped' }}
+        run: ditto -c -k --keepParent ios/build/derived/Build/Products/Debug-iphonesimulator/Verticale.app ios/build/Verticale-simulator.zip
+
+      - name: Upload screenshots and logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: verticale-screenshots-and-logs
+          path: |
+            verticale/ios/build/screenshots
+            verticale/ios/build/*.log
+            verticale/ios/build/*.ips
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload the unsigned IPA
+        if: ${{ !cancelled() && steps.ipa.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          path: verticale/ios/build/Verticale-unsigned.ipa
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload the simulator app
+        if: ${{ !cancelled() && steps.play.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          path: verticale/ios/build/Verticale-simulator.zip
+          archive: false
+          if-no-files-found: ignore
+          retention-days: 7

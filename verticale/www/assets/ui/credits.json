@@ -1,0 +1,50 @@
+{
+  "works": [
+    [
+      "Ciel",
+      "Nuages d’après les images HDR Kloofendal 48d Partly Cloudy, Rocky Ridge, Table Mountain 2 et Kloppenheim 06 de Greg Zaal, Jarod Guest et leurs contributeurs, Poly Haven, CC0"
+    ],
+    [
+      "Ciel de nuit",
+      "Étoiles et Voie lactée : d3-celestial 0.7, Olaf Frohn, licence BSD à trois clauses, d’après le catalogue XHIP"
+    ],
+    [
+      "Skieur",
+      "Corps dérivé du maillage hm08 de MakeHuman, © 2020-2021 Data Collection AB, Joel Palmius et Jonas Hauquier, CC0. Vêtements, matériel et textures créés pour le jeu"
+    ],
+    [
+      "Panneaux et banderoles",
+      "Barlow Condensed, Jeremy Tribby et ses contributeurs, SIL Open Font License 1.1"
+    ],
+    [
+      "Sons, musique, neige et décors",
+      "Créés pour le jeu"
+    ]
+  ],
+  "licences": [
+    [
+      "three.js (MIT)",
+      "vendor/three/LICENSE"
+    ],
+    [
+      "Archivo (SIL OFL 1.1)",
+      "assets/ui/fonts/OFL.txt"
+    ],
+    [
+      "Barlow Condensed (SIL OFL 1.1)",
+      "assets/props/OFL.txt"
+    ],
+    [
+      "d3-celestial (BSD)",
+      "assets/ui/licences/d3-celestial.txt"
+    ],
+    [
+      "CC BY 4.0 (relief, forêts)",
+      "assets/ui/licences/cc-by-4.0.txt"
+    ],
+    [
+      "Licence Ouverte 2.0 (relief de l’IGN)",
+      "assets/ui/licences/licence-ouverte-2.0.txt"
+    ]
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "sourceLanguage" : "fr",
+  "strings" : {
+    "CFBundleDisplayName" : {
+      "comment" : "Name under the icon",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Verticale" } },
+        "fr" : { "stringUnit" : { "state" : "translated", "value" : "Verticale" } }
+      }
+    },
+    "NSMotionUsageDescription" : {
+      "comment" : "Tilt steering",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Device motion steers the skier when tilt control is selected." } },
+        "fr" : { "stringUnit" : { "state" : "translated", "value" : "Les mouvements de l’appareil servent à diriger le skieur quand la commande par inclinaison est choisie." } }
+      }
+    },
+    "NSPhotoLibraryAddUsageDescription" : {
+      "comment" : "Photo mode, Save Image in the share sheet",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "To save the pictures you take in photo mode to your library." } },
+        "fr" : { "stringUnit" : { "state" : "translated", "value" : "Pour enregistrer dans Photos les images prises avec le mode photo du jeu." } }
+      }
+    }
+  },
+  "version" : "1.0"
+}
