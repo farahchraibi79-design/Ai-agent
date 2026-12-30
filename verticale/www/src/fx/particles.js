@@ -220,16 +220,16 @@ export class Particles {
       };
 
       // 1. The heart: snow still packed together as it leaves the edge, opaque, in its own shade.
-      m.core += dt * 210 * scale * flow * fast; let n = Math.min(m.core | 0, 18); m.core -= n;
+      m.core += dt * 210 * scale * flow * fast * (1 + 0.5 * pow); let n = Math.min(m.core | 0, 18); m.core -= n;
       while (n-- > 0) {
         const a = rand(), h = rand() * rand(); thrown(a, 0.45 - 1.25 * rand(), h, 0.10 + 0.16 * rand(), 0.35 + 0.55 * rand());
-        this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.34 + 0.42 * rand(), 0.12 + 0.08 * rand(), (0.34 + 0.40 * rand()) * (0.8 + 0.05 * attack), 2.6 + 2.2 * rand(), 0.25, any(), 0.62 + 0.36 * rand(), sym() * 1.4, PLUME);
+        this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.34 + 0.42 * rand(), 0.12 + 0.08 * rand(), (0.34 + 0.40 * rand()) * (0.8 + 0.05 * attack), 2.6 + 2.2 * rand(), 0.25, any(), (0.62 + 0.36 * rand()) * (1 - 0.35 * pow), sym() * 1.4, PLUME);
       }
       // 2. The fan: grains and crumbs peeled off along the edge, drawn out into streaks.
-      m.grain += dt * 400 * scale * flow * fast; n = Math.min(m.grain | 0, 32); m.grain -= n;
+      m.grain += dt * 400 * scale * flow * fast * (1 - 0.6 * pow); n = Math.min(m.grain | 0, 32); m.grain -= n;
       while (n-- > 0) {
         const a = rand(), u = rand(), h = u * u; thrown(a, 0.55 - 1.35 * Math.pow(rand(), 0.8), h, (0.10 + 0.16 * rand()) * (0.5 + 0.5 * hard), 0.55 + 0.55 * h + 0.2 * bell());
-        this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.42 + 0.5 * rand(), 0.18 + 0.10 * rand(), 0.42 + 0.50 * rand() + 0.05 * attack, 1.1 + 1.9 * rand(), 0.9, 8 + any(), 0.75 + 0.25 * rand(), 0, PLUME);
+        this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.42 + 0.5 * rand(), 0.18 + 0.10 * rand(), 0.42 + 0.50 * rand() + 0.05 * attack, 1.1 + 1.9 * rand(), 0.9, 8 + any(), (0.75 + 0.25 * rand()) * (1 - 0.35 * pow), 0, PLUME);
       }
       // 3. Fine snow carried along, torn into veils.
       m.wisp += dt * (130 + 30 * pow) * scale * flow; n = Math.min(m.wisp | 0, 10); m.wisp -= n;

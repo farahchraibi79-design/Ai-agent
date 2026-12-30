@@ -80,7 +80,7 @@ void main() {
   // A puff does not dim, it is eaten away: the threshold climbs through the dissolve map until nothing is left. Grains go one by one, powder in rags.
   bool grain = tile > 7.5 && tile < 11.5, rag = ! grain && tile > 3.5; float worn = pow( t, grain ? 1.8 : 1.35 );
   float faint = 1.0 - iD.y;                                                  // thin snow has soft edges, packed snow crisp ones
-  vec3 wear = kind == 2.0 ? vec3( 0.30, 0.30, 0.25 ) : grain ? vec3( 0.03 + 0.90 * worn, 0.32 + 0.30 * faint, 1.0 ) : rag ? vec3( 0.95 * worn, 0.62 + 0.45 * faint - 0.30 * t, 0.25 ) : vec3( 0.93 * worn, 0.42 + 0.75 * faint - 0.25 * t, 0.25 );
+  vec3 wear = kind == 2.0 ? vec3( 0.30, 0.30, 0.25 ) : grain ? vec3( 0.03 + 0.55 * worn, 0.34 + 0.30 * faint, 1.0 ) : rag ? vec3( 0.95 * worn, 0.62 + 0.45 * faint - 0.30 * t, 0.25 ) : vec3( 0.93 * worn, 0.42 + 0.75 * faint - 0.25 * t, 0.25 );
 
   float g = groundH( c.xz ), h = c.y - g, op = iD.y;
   vec2 cell = vec2( mod( tile, 4.0 ), 3.0 - floor( tile * 0.25 ) ) + 0.5;
@@ -98,7 +98,7 @@ void main() {
   else { float rest = kind == 1.0 ? size * 0.32 : size * 0.12; if ( g > - 1e4 && h < rest ) { op *= smoothstep( - 1.1, 0.0, h ); c.y = g + rest; } }
 
   vec4 mv = viewMatrix * vec4( c, 1.0 ); float dist = - mv.z;
-  op *= smoothstep( uNear * 0.35, uNear + size * 0.6, dist ) * smoothstep( 0.0, 0.05, t + 0.03 ) * ( 1.0 - smoothstep( 0.86, 1.0, t ) );
+  op *= smoothstep( uNear * 0.35, uNear + size * 0.6, dist ) * smoothstep( 0.0, 0.05, t + 0.03 ) * ( 1.0 - smoothstep( 0.86, 1.0, t ) ) * ( grain ? 1.0 - 0.85 * worn : 1.0 );
   // The skier stays readable: snow between him and the camera is thinned along the line of sight.
   vec3 toBody = uBody - cameraPosition, toC = c - cameraPosition; float far = length( toBody ), s0 = dot( toC, toBody ) / max( far, 1e-3 );
   if ( kind != 2.0 && s0 < far + 0.2 && far < 16.0 ) op *= mix( 0.30, 1.0, smoothstep( 0.25, 1.0 + 0.35 * size, length( toC - toBody * ( s0 / max( far, 1e-3 ) ) ) ) );
@@ -185,7 +185,7 @@ void main() {
   vSun.x = mix( 0.80, 1.12, iR.z );                                       // a flake against a bright slope is a grey speck, against the forest a white one
   if ( uCrystal > 0.5 ) {                                                 // plates flash when a face lines up with the sun
     float f = sin( uNow * ( 1.5 + 5.0 * iR.x ) + iR.z * 60.0 ); f = pow( max( f, 0.0 ), 26.0 );
-    op = edge * uAmount * f * smoothstep( 0.8, 2.5, dist ) * mix( 1.0, cover * cover, 0.35 );
+    op = edge * uAmount * f * smoothstep( 2.0, 4.5, dist ) * mix( 1.0, cover * cover, 0.35 );
   }
   if ( op < 0.004 ) return;
   vec2 o = ( vec2( dir.y, - dir.x ) * position.x * r + dir * position.y * l ) * 1.6; ca.xy += ( vec2( o.x / aspect, o.y ) - dir * vec2( 1.0 / aspect, 1.0 ) * half_ ) * ca.w; gl_Position = ca;
