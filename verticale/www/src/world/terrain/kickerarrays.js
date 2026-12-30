@@ -31,10 +31,10 @@ export function kickerArrays(map) {
     })); grid(top, idx); grid(coarse(top, 6, 4), low);
     // Dyed edge lines: thin ribbons a hair above the snow.
     for (const s of [-1, 1]) grid(U.filter((u) => u > -f.length * 0.45 && u < -0.05).map((u) => [-0.055, 0.055].map((w) => { const [x, z] = at(u, s * (hw - 0.7) + w); map.normal(x - f.sx * 0.12, z - f.sz * 0.12, n, 0.1); return vertex(x, map.height(x, z) + 0.012, z, n, 0.92, col); })), idx);
-    // Wall under the lip, cut with a saw: near vertical, slightly uneven courses.
+    // Wall under the lip, cut with a saw: near vertical, slightly uneven courses, crumbs heaped at its foot. Red of the paint (coverage 0) = how far down the wall.
     const wall = []; for (let r = 0; r <= 8; r++) wall.push(V.map((v) => {
-      const [x0, z0] = at(-0.001, v), t = r / 8, hi = map.height(x0, z0), [gx, gz] = at(0.3, v), lo = map.ground(gx, gz) - 0.08, o = Math.max(0, hi - lo), out = r === 0 ? 0 : -0.03 + t * 0.16 + 0.05 * (noise2(v * 2.1 + q * 9, r * 1.7) - 0.5) + (r % 2 ? 0.012 : -0.012);
-      const [x, z] = at(out, v); n.set(f.sx, 0.10 + 0.25 * (noise2(v * 3.3, r * 2.9 + q) - 0.5), f.sz).normalize(); return vertex(x, hi - o * t - 0.004, z, n, 0, col);
+      const [x0, z0] = at(-0.001, v), t = r / 8, foot = Math.max(0, (t - 0.72) / 0.28) ** 1.6, hi = map.height(x0, z0), [gx, gz] = at(0.3, v), lo = map.ground(gx, gz) - 0.08, o = Math.max(0, hi - lo), out = r === 0 ? 0 : -0.03 + t * 0.16 + foot * (0.28 + 0.22 * noise2(v * 1.7, q + 4)) + 0.05 * (noise2(v * 2.1 + q * 9, r * 1.7) - 0.5) + (r % 2 ? 0.012 : -0.012);
+      const [x, z] = at(out, v); n.set(f.sx, 0.10 + 0.25 * (noise2(v * 3.3, r * 2.9 + q) - 0.5) + 0.9 * foot, f.sz).normalize(); return vertex(x, hi - o * t - 0.004 + 0.05 * foot * noise2(v * 5.1, q), z, n, 0, [t, 0, 0]);
     })); grid(wall, idx); grid(coarse(wall, 4, 4), low);
     const [cx, cz] = at(-f.length / 2, 0), cy = map.height(cx, cz); let r = 0; for (let i = at0; i < pos.length / 3; i++) r = Math.max(r, Math.hypot(pos[i * 3] - cx, pos[i * 3 + 1] - cy, pos[i * 3 + 2] - cz)); parts.push({ x: cx, y: cy, z: cz, r, fine: [first, idx.length - first], coarse: [thin.length, low.length] }); thin.push(...low);
   });

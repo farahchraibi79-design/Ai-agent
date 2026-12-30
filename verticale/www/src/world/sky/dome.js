@@ -6,7 +6,7 @@ import { packed } from '../../core/textures.js';
 
 const FRAG = /* glsl */`
 varying vec3 vDir;
-uniform sampler2D tBase, tMie; uniform float uDiscCos, uDisc, uGlare, uCloud, uEnv; uniform vec3 uBody, uBodyColor, uBounce, uCloudSun;
+uniform sampler2D tBase, tMie; uniform float uDiscCos, uDisc, uGlare, uCloud, uEnv; uniform vec3 uBody, uBodyColor, uBounce, uCloudSun, uFill, uSlopes;
 #ifdef CLOUDS
 uniform sampler2D tCloud; uniform vec2 uCloudWarp; uniform vec4 uCloudMap; // rotation offset, elevation scale, elevation power
 #endif
@@ -28,6 +28,7 @@ void main() {
     vec3 q = v * uEquator; vec2 e = vec2( atan( q.y, q.x ) * 0.15915494, asin( clamp( q.z, -1.0, 1.0 ) ) * 0.31830989 + 0.5 ); float g = texture2D( tMilky, e ).g; g *= 0.55 + 0.9 * vnoise( q.xy * 9.0 + q.z * 7.0 ) * vnoise( q.yz * 23.0 + 5.0 );
     col += vec3( 0.62, 0.72, 1.0 ) * g * uMilky * exp( - 0.2 / max( v.y + 0.03, 0.02 ) ); }
   #endif
+  vec3 snow = uBounce - uSlopes * dot( h, s ) * smoothstep( -1.0, -0.3, v.y );   // away from the sun one looks at sunlit slopes: a warm light on that side; the bright sky of the other side models the relief in the shade
   float T = 1.0;
   #ifdef CLOUDS
   if ( v.y > 0.0 ) {
@@ -37,7 +38,7 @@ void main() {
   #endif
   col += uBodyColor * sun * T * T;
   if ( uEnv > 0.5 ) { // image-based light: snow slopes around instead of the void, no disc (the directional light has it)
-    col = col - uBodyColor * sun * T * T; col = mix( uBounce, col, smoothstep( - 0.02, 0.16, v.y ) );
+    col = ( col - uBodyColor * sun * T * T ) * uFill * ( 1.0 + 0.55 * dot( h, s ) * smoothstep( 1.0, 0.4, v.y ) ); col = mix( snow, col, smoothstep( - 0.02, 0.16, v.y ) );
   }
   if ( uVeil.x > 0.0 ) {
     float a = 1.0; vec3 f = veil( v, 4000.0 ).rgb;
@@ -45,7 +46,7 @@ void main() {
     float thin = uVeil.y > 0.5 ? exp( - 1.35 * veilBank( cameraPosition + v * 140.0 ) * veilBank( cameraPosition + v * 40.0 ) / max( v.y + 0.12, 0.12 ) ) : 0.0; a = 1.0 - thin * smoothstep( 0.3, 0.7, v.y ) * ( 0.25 + 0.75 * smoothstep( 0.6, 0.98, c ) ); // blue holes high up, away from the ridges
     f += uVeilSun * ( smoothstep( uDiscCos - 1.2e-5, 1.0, c ) * 34.0 * ( 1.0 - uEnv ) ) * uGlare * exp( - 1.6 * veilBank( cameraPosition + v * 90.0 ) );
     #endif
-    if ( uEnv > 0.5 ) f = mix( uBounce, f, smoothstep( - 0.05, 0.1, v.y ) );
+    if ( uEnv > 0.5 ) f = mix( uBounce, f * ( 0.5 + 0.75 * max( v.y, 0.0 ) ) * ( 1.0 + 0.4 * dot( h, s ) * sqrt( max( 0.0, 1.0 - v.y * v.y ) ) ) * uFill, smoothstep( - 0.05, 0.1, v.y ) ); // overcast sky: the zenith gives the most, and one side a little more
     col = mix( col, f, a );
   }
   gl_FragColor = vec4( min( col, vec3( 200.0 ) ), 1.0 );
@@ -71,9 +72,9 @@ let generator = null;
 export class Dome {
   constructor(u, view, { moon, clouds, radius }) {
     this.tex = []; this.uniforms = { ...u, tBase: { value: null }, tMie: { value: null }, uDiscCos: { value: Math.cos(radius) }, uDisc: { value: 1 }, uGlare: { value: 1 }, uCloud: { value: 1 }, uEnv: { value: 0 },
-      uBody: { value: new THREE.Vector3() }, uBodyColor: { value: new THREE.Vector3() }, uBounce: { value: new THREE.Vector3() }, uCloudSun: { value: new THREE.Vector3(1, 1, 1) },
+      uBody: { value: new THREE.Vector3() }, uBodyColor: { value: new THREE.Vector3() }, uBounce: { value: new THREE.Vector3() }, uFill: { value: new THREE.Vector3(1, 1, 1) }, uSlopes: { value: new THREE.Vector3() }, uCloudSun: { value: new THREE.Vector3(1, 1, 1) },
       tCloud: { value: clouds }, uCloudMap: { value: new THREE.Vector4(0, 1, 0.8, 0.04) }, uCloudWarp: { value: new THREE.Vector2(0.0007, 0.0016) }, tMilky: { value: null }, uEquator: { value: new THREE.Matrix3() }, uMilky: { value: 0 } };
-    const make = (extra) => new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, uniforms: { ...this.uniforms, ...extra }, defines: { ...(moon ? { MOON: 1 } : {}), ...(clouds ? { CLOUDS: 1 } : {}) },
+    const make = (extra) => new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, uniforms: { ...this.uniforms, ...extra }, defines: { ...(moon ? { MOON: 1, KEY_FLOOD: 1 } : {}), ...(clouds ? { CLOUDS: 1 } : {}) },
       vertexShader: 'varying vec3 vDir; void main(){ vDir = position; vec4 p = projectionMatrix * vec4( mat3( viewMatrix ) * position, 1.0 ); gl_Position = p.xyww; }', fragmentShader: clouds ? FRAG.replace('void main()', `${CLOUD_FN}\nvoid main()`) : FRAG });
     this.geometry = new THREE.SphereGeometry(1, 48, 24); this.material = make({}); this.envMaterial = make({ uEnv: { value: 1 } });
     this.mesh = new THREE.Mesh(this.geometry, this.material); this.mesh.renderOrder = 1000; this.mesh.frustumCulled = false; if (view) this.setView(view);

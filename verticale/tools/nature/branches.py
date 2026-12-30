@@ -211,7 +211,7 @@ def topshoot(seed):
 
 
 def relief(kind):
-    """Bark and bare snow: displaced height fields. Bark is one half turn of a trunk (mirrored in the mesh)."""
+    """Bark and a cushion of snow: displaced height fields. Bark is one half turn of a trunk (mirrored in the mesh)."""
     rng = np.random.default_rng(5); W, H = 256, 512; n = 2; x, y = np.meshgrid(np.arange(W * n) / (W * n) * .5, np.arange(H * n) / (H * n))
     from scipy.ndimage import gaussian_filter as gf, map_coordinates, zoom
     def fb(sx, sy, o=4):
@@ -226,8 +226,13 @@ def relief(kind):
         e1, l1 = plates(230, .013, .010, .55); e2, l2 = plates(1500, .010, .004, .7); f = fb(24, 34, 5); g = fb(3, 4, 3); h = e1 * (.45 + .35 * l1) + .22 * e2 * l2 + f * .06; tone = .72 + .36 * l1 + .22 * l2
         base = np.array([.105, .086, .071]) * tone[..., None]; warm = np.array([.15, .095, .065]); lich = np.clip(f * .35 + g * .5 - .5, 0, 1)[..., None]
         col = base * .8 + warm * .25 * (l2 * e2)[..., None]; col = col * (.42 + .58 * np.sqrt(e1))[..., None] * (.75 + .25 * e2)[..., None] * (1 + .20 * f[..., None]); col = np.clip(col * (1 - lich * .7) + np.array([.19, .20, .165]) * lich * .7, .01, 1); amp = .012
-    else: h = gf(fb(4, 8, 5), 2) * .5; col = np.ones(x.shape + (3,)) * [.90, .905, .92]; amp = .012
-    co = np.stack([x, -y, h * amp], -1).reshape(-1, 3); a, b = x.shape; i = np.arange(a * b).reshape(a, b); mesh('r', co, quads=np.stack([i[:-1, :-1], i[1:, :-1], i[1:, 1:], i[:-1, 1:]], -1).reshape(-1, 4), color=col.reshape(-1, 3), mat=diffuse('r', attr='Col')); return 'relief'
+    else:   # a cushion of snow seen from above: rounded shoulders, ragged rim with crumbs beside it, nothing outside
+        from scipy.ndimage import distance_transform_edt as edt
+        u, t = x / .25 - 1, y * 2 - 1; env = np.sqrt(np.clip(1 - np.abs(t / .985) ** 2.6, 0, 1)); f = env * (.88 + .08 * fb(1.2, 3, 2)) - np.abs(u + .10 * fb(1, 2.5, 2)) + .085 * fb(7, 14, 3) + .05 * fb(22, 44, 2)
+        mask = (f > 0) & (np.abs(u) < .97) & (np.abs(t) < .985); d = edt(mask) / (W * n) * .5; h = .034 * (1 - np.exp(-(d / .020) ** 1.15)) + .0045 * gf(fb(5, 10, 4), 2) + .0007 * fb(40, 80, 2) * np.clip(d / .01, 0, 1); col = np.ones(x.shape + (3,)) * [.90, .905, .92]; amp = 1
+    co = np.stack([x, -y, h * amp], -1).reshape(-1, 3); a, b = x.shape; i = np.arange(a * b).reshape(a, b); q = np.stack([i[:-1, :-1], i[1:, :-1], i[1:, 1:], i[:-1, 1:]], -1).reshape(-1, 4); col = col.reshape(-1, 3)
+    if kind == 'snow': q = q[mask.ravel()[q].all(1)]; k, q = np.unique(q, return_inverse=True); q = q.reshape(-1, 4); co = co[k]; col = col[k]
+    mesh('r', co, quads=q, color=col, mat=diffuse('r', attr='Col')); return 'relief'
 
 
 def render(cell):
@@ -259,7 +264,7 @@ def pack(size=2048):
     from PIL import Image
     A = np.zeros((2048, 2048, 3), np.float32); AL = np.zeros((2048, 2048), np.float32); N = np.zeros((2048, 2048, 3), np.float32)
     for c, (x, y, w, h) in CELLS.items():
-        col, a, n, snow = finish(c); full = c in ('bark', 'snow')
+        col, a, n, snow = finish(c); full = c == 'bark'
         if full: a = np.ones_like(a)
         else: m = np.minimum.outer(np.minimum(np.arange(h), np.arange(h)[::-1]), np.full(w, 9999)); a = a * np.clip(np.minimum(np.minimum(np.arange(h), np.arange(h)[::-1])[:, None], np.arange(w)[None, ::-1]) / 3, 0, 1)
         A[y:y + h, x:x + w] = dilate(col, a); AL[y:y + h, x:x + w] = a

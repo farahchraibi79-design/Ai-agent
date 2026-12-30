@@ -5,15 +5,15 @@
 import * as THREE from 'three';
 import { SCATTER_PARS } from './scatter.js';
 
-/** kind of a vertex, aData.w * 255 / 32: 0 spray seen from above, 1 hanging card, 2 snow lump, 3 trunk, 4 snow around the foot */
+/** kind of a vertex, aData.w * 255 / 32: 0 spray seen from above, 1 hanging card, 2 snow lump, 3 trunk */
 const COMMON_VERT = /* glsl */`
 ${SCATTER_PARS}
-uniform vec4 uShakes[ 4 ]; uniform vec4 uBand; uniform float uLodScale, uSized; uniform float uCells[ 8 ];
+uniform vec4 uShakes[ 4 ]; uniform vec4 uBand; uniform float uLodScale; uniform vec2 uSized; uniform float uCells[ 8 ];
 #ifndef TREE_DEPTH
 uniform float uTime; uniform vec3 uWind;
 #endif
-/** Crossfade weight at this distance; uBand = start and slope of the fade-in, start and slope of the fade-out. Tall trees keep their detail further out. */
-float lodFade( float h ) { float d = distance( iA.xyz, cameraPosition ) * uLodScale * mix( 1.0, 14.0 / clamp( h, 7.0, 28.0 ), uSized ); return clamp( ( d - uBand.x ) * uBand.y, 0.0, 1.0 ) * ( 1.0 - clamp( ( d - uBand.z ) * uBand.w, 0.0, 1.0 ) ); }
+/** Crossfade weight at this distance; uBand = start and slope of the fade-in, start and slope of the fade-out. uSized: tall trees keep their detail further out (fade-in, fade-out). */
+float lodFade( float h ) { vec2 d = distance( iA.xyz, cameraPosition ) * uLodScale * mix( vec2( 1.0 ), vec2( 14.0 / clamp( h, 7.0, 28.0 ) ), uSized ); return clamp( ( d.x - uBand.x ) * uBand.y, 0.0, 1.0 ) * ( 1.0 - clamp( ( d.y - uBand.z ) * uBand.w, 0.0, 1.0 ) ); }
 float shaken; // share of the snow that has fallen off
 /** Displacement of point p (metres, tree frame already rotated) of an instance. */
 vec3 treeSway( vec3 p, float phase, float flex ) {
@@ -42,12 +42,11 @@ attribute vec4 aData;
 #endif
 vec3 treePoint( vec3 q, out vec3 n ) {
   fetchInstance(); float kind = floor( aData.w * 8.0 + 0.5 ), wide = 0.90 + 0.2 * fract( iB.y * 7.0 ); vec3 p = yaw( q * vec3( wide, 1.0, wide ) ) * iA.w; n = yaw( normal );
-  if ( kind > 3.5 ) { p.y += dot( p.xz, iB.zw ); n = normalize( n - vec3( iB.z, 0.0, iB.w ) ); shaken = 0.0; }
-  else { p += treeSway( p, aData.y, kind > 2.5 ? 0.0 : aData.z ); if ( kind > 1.5 && kind < 2.5 ) p -= n * ( 0.30 * shaken * iA.w ); } // shaken lumps sink through the boughs
+  p += treeSway( p, aData.y, kind > 2.5 ? 0.0 : aData.z ); if ( kind > 1.5 && kind < 2.5 ) p -= n * ( 0.30 * shaken * iA.w ); // shaken lumps sink through the boughs
 #ifndef TREE_DEPTH
   vLeaf = vec4( aData.x, kind, fract( iB.y ), aData.z ); vWorldN = n; vSnowy = vec2( shaken, length( q.xz ) );
   
-  vFade = lodFade( uCells[ int( iB.y ) ] * iA.w );
+  vFade = lodFade( uCells[ int( iB.y ) ] * iA.w ); vFade = clamp( ( vFade - aData.y * 0.75 ) * 4.0, 0.0, 1.0 ); // bough after bough: few are half there at any time
 #endif
   return iA.xyz + p;
 }`;
@@ -80,32 +79,29 @@ vec3 cardPoint( out vec3 n, out vec3 side ) {
 const ALPHA_PARS = /* glsl */`
 /**
  * Alpha -> coverage. Up close: crisp one-pixel edges around 0.5. Far away the mip average already is the coverage, so it goes to the
- * samples untouched (alpha to coverage) or, without MSAA, through a dithered test: trees neither thin out nor clot with distance.
+ * samples untouched (alpha to coverage). Without MSAA a plain test at 0.5: it keeps the cover of these pictures within 5 % down to the fourth mip and is lifted
+ * beyond. No dither: it left single black and white pixels around every crown. The levels of detail change bough by bough instead (see vFade).
  */
 float ign( vec2 p ) { return fract( 52.9829189 * fract( dot( p, vec2( 0.06711056, 0.00583715 ) ) ) ); }
 float leafCoverage( float a, vec2 gx, vec2 gy, float fade ) {
   vec2 size = vec2( textureSize( map, 0 ) ), px = max( gx * gx, gy * gy ) * size * size; float mip = max( 0.0, 0.5 * log2( max( px.x, px.y ) + 1e-6 ) );
 #ifdef ALPHA_TO_COVERAGE
-  a = mix( clamp( ( a - 0.5 ) / max( fwidth( a ), 1e-3 ) + 0.5, 0.0, 1.0 ), min( a * 1.12, 1.0 ), clamp( mip * 0.7 - 0.35, 0.0, 1.0 ) ) * fade;
-  return a + ( ign( gl_FragCoord.xy ) - 0.5 ) * 0.25 * step( 0.02, a ) * ( 1.0 - a ); // four samples cannot hold a thin twig: round at random
+  float c = mix( clamp( ( a - 0.5 ) / clamp( fwidth( a ), 1e-3, 1.0 ) + 0.5, 0.0, 1.0 ), min( a * 1.12, 1.0 ), clamp( mip * 0.7 - 0.35, 0.0, 1.0 ) ) * fade * smoothstep( 0.02, 0.10, a ); // nothing where the picture is empty
+  return c + ( ign( gl_FragCoord.xy ) - 0.5 ) * 0.25 * step( 0.02, c ) * ( 1.0 - c ); // four samples cannot hold a thin twig: round at random
 #else
-  return step( 0.5 + ( ign( gl_FragCoord.yx + 17.0 ) - 0.5 ) * clamp( mip * 0.5 - 0.25, 0.0, 0.8 ), a ) * step( ign( gl_FragCoord.xy ) * 0.98 + 0.01, fade );
+  return step( 0.5, a * ( 1.0 + 0.07 * max( mip - 2.0, 0.0 ) ) ) * step( 0.5, fade );
 #endif
 }
 `;
 
 const LIGHT = /* glsl */`
-struct Leaf { vec3 n; float snow; float thin; float ao; vec3 v; float ground; } leaf;
+struct Leaf { vec3 n; float snow; float thin; float ao; vec3 v; } leaf;
 void RE_Direct_Tree( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
   vec3 L = normalize( ( vec4( directLight.direction, 0.0 ) * viewMatrix ).xyz ); float nl = dot( leaf.n, L ), toward = max( dot( leaf.v, L ), 0.0 );
   // snow: wrapped by scattering in the first centimetres; needles: rough, partly see-through
   vec3 wrap = mix( vec3( 0.10 ), vec3( 0.16, 0.20, 0.27 ), leaf.snow ); vec3 front = max( ( nl + wrap ) / ( 1.0 + wrap ), 0.0 ); front *= mix( 0.92, 1.06, leaf.snow );
   float through = leaf.thin * ( max( - nl, 0.0 ) * 0.55 + toward * toward * toward * toward * 1.5 );
   vec3 glow = mix( vec3( 1.15, 1.2, 0.72 ) , vec3( 0.60, 0.66, 0.74 ), leaf.snow );
-  if ( leaf.ground > 0.5 ) { // same anisotropic reflectance as the terrain (Kokhanovsky fit)
-    float m0 = clamp( nl, 0.06, 1.0 ), m1 = clamp( - dot( leaf.n, leaf.v ), 0.10, 1.0 ), ang = acos( clamp( dot( leaf.v, L ), -1.0, 1.0 ) ) * 57.2958;
-    front *= min( ( 1.247 + 1.186 * ( m0 + m1 ) + 5.157 * m0 * m1 + 11.1 * exp( -0.087 * ang ) + 1.1 * exp( -0.014 * ang ) ) / ( 4.0 * ( m0 + m1 ) ), 2.3 ) * 0.85 + 0.15; through = 0.0;
-  }
   reflectedLight.directDiffuse += directLight.color * RECIPROCAL_PI * material.diffuseColor * ( front * mix( leaf.ao, 1.0, 0.45 ) + glow * through );
 }
 #undef RE_Direct
@@ -118,19 +114,20 @@ const MESH_FRAG = /* glsl */`
 varying vec4 vLeaf; varying vec3 vWorldN; varying float vFade; varying vec2 vSnowy; uniform sampler2D uNrm;`;
 const MESH_COLOR = /* glsl */`
   vec4 tx = texture2D( map, vMapUv ), nx = texture2D( uNrm, vMapUv ); vec2 gx = dFdx( vMapUv ), gy = dFdy( vMapUv ); float kind = floor( vLeaf.y + 0.5 ), occ = clamp( vLeaf.x, 0.0, 1.0 ); // samples outside the triangle extrapolate
-  float cover = leafCoverage( tx.a, gx, gy, vFade * ( kind > 2.5 ? 1.0 : smoothstep( 0.35, 0.95, length( vAerial ) ) ) ); if ( cover < 0.06 ) discard; diffuseColor.a = cover; // boughs brushing the lens dissolve
+  float away = length( vAerial ), seen = 1.0; // boughs brushing the lens dissolve; so do cards seen edge-on, whose picture would be smeared into streaks (others cross them)
+  if ( kind < 2.5 ) { seen = smoothstep( 0.7, 1.4, away ); if ( kind < 1.5 ) { vec3 flat_ = cross( dFdx( vAerial ), dFdy( vAerial ) ); seen *= mix( smoothstep( 0.10, 0.34, abs( dot( flat_, vAerial ) ) / max( length( flat_ ) * away, 1e-12 ) ), 1.0, smoothstep( 12.0, 30.0, away ) ); } }
+  float cover = leafCoverage( tx.a, gx, gy, vFade * seen ); if ( cover < 0.06 ) discard; diffuseColor.a = cover;
   float snow = nx.b, back = gl_FrontFacing ? 0.0 : 1.0; vec3 alb = tx.rgb;
   float gone = max( kind < 1.5 ? vSnowy.x * 0.85 : 0.0, kind < 0.5 ? back * 0.92 : 0.0 ); alb = mix( alb, vec3( 0.026, 0.034, 0.022 ), snow * gone ); snow *= 1.0 - gone;
   alb *= mix( mix( vec3( 0.80, 0.86, 0.90 ), vec3( 1.16, 1.12, 1.0 ), clamp( vLeaf.z, 0.0, 1.0 ) ), vec3( 1.0 ), snow );
-  if ( kind > 3.5 ) alb = vec3( 0.925, 0.94, 0.955 );
   diffuseColor.rgb = alb;`;
 /** World normal bent by the atlas: tangent frame from screen derivatives of the position. */
 const MESH_NORMAL = /* glsl */`
   vec3 N = normalize( vWorldN ); if ( kind < 0.5 && ! gl_FrontFacing ) N = - N; vec3 nonPerturbedNormal = normalize( ( viewMatrix * vec4( N, 0.0 ) ).xyz );
   { vec3 q0 = dFdx( vAerial ), q1 = dFdy( vAerial ); vec3 T = q0 * gy.y - q1 * gx.y, B = q1 * gx.x - q0 * gy.x; float det = gx.x * gy.y - gx.y * gy.x, m = max( dot( T, T ), dot( B, B ) );
-    vec2 b = nx.xy * 2.0 - 1.0; b.y = - b.y; if ( m > 1e-18 ) N = normalize( N + ( T * b.x + B * b.y ) * ( inversesqrt( m ) * sign( det ) * ( kind > 2.5 && kind < 3.5 ? 1.1 : 0.75 ) ) ); }
+    vec2 b = nx.xy * 2.0 - 1.0; b.y = - b.y; if ( m > 1e-18 ) N = normalize( N + ( T * b.x + B * b.y ) * ( inversesqrt( m ) * sign( det ) * ( kind > 2.5 ? 1.1 : 0.75 ) ) ); }
   vec3 normal = normalize( ( viewMatrix * vec4( N, 0.0 ) ).xyz );
-  leaf = Leaf( N, snow, kind > 2.5 ? 0.0 : kind > 1.5 ? 0.18 : 0.36, kind > 3.5 ? mix( mix( occ, 1.0, 0.3 ), 1.0, smoothstep( 0.35, 0.8, vLeaf.w ) ) : occ, normalize( vAerial ), kind > 3.5 ? 1.0 : 0.0 );`;
+  leaf = Leaf( N, snow, kind > 2.5 ? 0.0 : kind > 1.5 ? 0.18 : 0.36, occ, normalize( vAerial ) );`;
 
 const CARD_FRAG = /* glsl */`
 varying vec3 vRight; varying vec3 vUpv; varying float vFade; varying float vTint; varying vec2 vCell; varying vec4 vFrame; uniform sampler2D uNrm;`;
@@ -143,11 +140,11 @@ void card( float q, float e, float w, vec2 gx, vec2 gy, inout vec4 c, inout vec4
 const CARD_COLOR = /* glsl */`
   vec2 gx = dFdx( vCell ) * vec2( 0.0625, 0.125 ), gy = dFdy( vCell ) * vec2( 0.0625, 0.125 ); vec4 tx = vec4( 0.0 ), nx = vec4( 0.0 );
   card( vFrame.x, 0.0, ( 1.0 - vFrame.y ) * ( 1.0 - vFrame.w ), gx, gy, tx, nx ); card( vFrame.x + 1.0, 0.0, vFrame.y * ( 1.0 - vFrame.w ), gx, gy, tx, nx ); card( vFrame.x, 1.0, ( 1.0 - vFrame.y ) * vFrame.w, gx, gy, tx, nx ); card( vFrame.x + 1.0, 1.0, vFrame.y * vFrame.w, gx, gy, tx, nx );
-  float cover = leafCoverage( tx.a, gx, gy, vFade ); if ( cover < 0.06 ) discard; diffuseColor.a = cover; tx.rgb /= tx.a; nx /= tx.a; float snow = nx.b;
+  float cover = leafCoverage( tx.a, gx, gy, vFade ); if ( cover < 0.06 || tx.a < 0.02 ) discard; diffuseColor.a = cover; tx.rgb /= tx.a; nx /= tx.a; float snow = nx.b;
   diffuseColor.rgb = tx.rgb * mix( mix( vec3( 0.80, 0.86, 0.90 ), vec3( 1.16, 1.12, 1.0 ), vTint ), vec3( 1.0 ), snow ) * mix( 0.84, 1.0, snow * snow );`;
 const CARD_NORMAL = /* glsl */`
   vec3 b = vec3( nx.xy * 2.0 - 1.0, 0.0 ); b.z = sqrt( max( 0.0, 1.0 - dot( b.xy, b.xy ) ) ); vec3 F = normalize( cross( vRight, vUpv ) ), N = normalize( vRight * b.x + vUpv * b.y + F * b.z );
-  vec3 normal = normalize( ( viewMatrix * vec4( N, 0.0 ) ).xyz ), nonPerturbedNormal = normalize( ( viewMatrix * vec4( F, 0.0 ) ).xyz ); leaf = Leaf( N, snow, 0.34, 0.72, normalize( vAerial ), 0.0 );`;
+  vec3 normal = normalize( ( viewMatrix * vec4( N, 0.0 ) ).xyz ), nonPerturbedNormal = normalize( ( viewMatrix * vec4( F, 0.0 ) ).xyz ); leaf = Leaf( N, snow, 0.34, 0.72, normalize( vAerial ) );`;
 
 const fragment = (color, normal, bias, extra = '') => (s) => s
   .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>\n${ALPHA_PARS}${extra}`)

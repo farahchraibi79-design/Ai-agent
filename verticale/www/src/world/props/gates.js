@@ -11,7 +11,7 @@ export class Gates {
       const k = new Kit(atlas), o = { seg: lod ? 4 : 8, rows: lod ? 1 : 3, part: 1, emit: 0.2 };
       if (sl) return k.pole(0, 0, -0.25, 1.78, 0.0145, 'c:red', o).pole(0, 0, -0.06, 0.10, 0.026, 'c:black', { seg: lod ? 4 : 8, thin: false }).build();
       const w = PANEL / 2, r = big ? 0.0155 : 0.0140; for (const s of [-1, 1]) { k.pole(s * w, 0, -0.25, 1.86, r, 'c:red', o); if (!lod) k.pole(s * w, 0, -0.05, 0.09, 0.024, 'c:black', { seg: 8, thin: false }); }
-      return k.cloth(-w, w, 1.02, 1.52, -0.004, 'gate:rouge', { mirror: true, nx: lod ? 1 : 8, ny: lod ? 1 : 3, part: 2, emit: 0.16, flutter: lod ? null : (u, v) => 0.021 * Math.sin(Math.PI * u) * (0.75 + 0.5 * Math.abs(v - 0.5)) }).build();
+      return k.cloth(-w, w, 1.02, 1.52, -0.004, 'gate:rouge', { nx: lod ? 1 : 8, ny: lod ? 1 : 3, part: 2, emit: 0.16, flutter: lod ? null : (u, v) => 0.021 * Math.sin(Math.PI * u) * (0.75 + 0.5 * Math.abs(v - 0.5)) }).build();
     };
     this.pool = new Scatter(ctx, material, kit(0), kit(1), { lod: 38, cull: sl ? 330 : 460 }); this.poles = []; this.obs = [];
     const C = (a, b) => { const p = atlas.get(a), q = atlas.get(b); return [q.u0 - p.u0, q.v0 - p.v0]; }, cells = { rouge: [0, 0, 0, 0], bleu: [...C('c:red', 'c:blue'), ...C('gate:rouge', 'gate:bleu')] };

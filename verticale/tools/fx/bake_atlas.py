@@ -149,7 +149,7 @@ def grains(seed, streak, lean=0.0):
     env = np.exp(-(np.abs(x0) / wide) ** 2.6) * np.clip((0.95 - yy) / 0.25, 0, 1) * np.clip((yy + 0.96) / 0.9, 0, 1) ** 0.7 * np.clip((0.97 - np.abs(xx)) / 0.1, 0, 1)
     env *= np.clip(0.75 + 0.42 * field(0.09) + 0.38 * field(0.03), 0.02, 2.0)                    # jets and gaps
     p = (env * np.exp(0.6 * field(0.012))).ravel(); p /= p.sum()
-    for count, sd, amp in ((7500, 1.0, 0.75), (2100, 1.6, 1.0), (330, 2.6, 1.25), (45, 4.2, 1.5)):
+    for count, sd, amp in ((2600, 1.5, 0.62), (1000, 2.2, 0.9), (230, 3.2, 1.2), (26, 5.0, 1.5)):
         i = r.choice(S * S, count, p=p); y, x = np.divmod(i, S)
         for j in range(count):
             s = sd * r.lognormal(0, 0.28); sy = s * streak ** 0.45; h = int(sy * 3) + 2; w = int(s * 3) + 2; a, b, c, e = max(0, y[j] - h), min(S, y[j] + h), max(0, x[j] - w), min(S, x[j] + w)
@@ -157,7 +157,7 @@ def grains(seed, streak, lean=0.0):
             g = np.exp(-0.5 * (((np.arange(a, b) - y[j]) / sy)[:, None] ** 2 + ((np.arange(c, e) - x[j]) / s)[None, :] ** 2)) * amp * r.uniform(0.35, 1.0)
             tone[a:b, c:e] = np.where(g > img[a:b, c:e], r.uniform(0.45, 1.0), tone[a:b, c:e]); img[a:b, c:e] = np.maximum(img[a:b, c:e], g)
     small = lambda q: np.asarray(Image.fromarray(q.astype(np.float32)).resize((T, T), Image.LANCZOS))
-    fog = ndi.gaussian_filter(img, 16); a = small(np.clip(0.92 * img + 0.24 * fog, 0, 1)).clip(0, 1); tone = small(ndi.gaussian_filter(tone * img, 1.2) / (ndi.gaussian_filter(img, 1.2) + 1e-3)); tone = np.where(a > 0.03, tone, 0.75); dens = ndi.gaussian_filter(a, 5)
+    fog = ndi.gaussian_filter(img, 16); a = small(np.clip(0.92 * img + 0.10 * fog, 0, 1)).clip(0, 1); tone = small(ndi.gaussian_filter(tone * img, 1.2) / (ndi.gaussian_filter(img, 1.2) + 1e-3)); tone = np.where(a > 0.03, tone, 0.75); dens = ndi.gaussian_filter(a, 5)
     gx, gy = ndi.gaussian_filter(dens, 5, order=(0, 1)) * 24, ndi.gaussian_filter(dens, 5, order=(1, 0)) * 24; base = tone * (1 - 0.25 * dens)
     return [np.clip(base + s, 0.1, 1) for s in (-gx, gx, gy, -gy)] + [np.clip(1 - 0.5 * dens, 0, 1) * (0.7 + 0.3 * tone), a]
 

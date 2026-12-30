@@ -4,12 +4,11 @@
  *   float keyShadow( vec3 rel, vec3 n )      cascades only. rel = vAerial (camera -> point), n = world normal of the geometry
  *   float keyVisibility( vec3 rel, vec3 n )  what directionalLights[0] is multiplied by
  */
+import { FLOOD_PARS } from '../atmosphere.glsl.js';
 export const SHADOW_PARS = /* glsl */`
 uniform highp sampler2DShadow uShadowNear, uShadowFar;
 uniform mat4 uShadowView; uniform vec4 uShadowBox[ 3 ], uShadowTexel, uShadowSize; uniform float uTerrainSun;
-#ifdef KEY_FLOOD
-uniform sampler2D uFloodMap; uniform vec4 uFloodBox;
-#endif
+${FLOOD_PARS}
 float shadowTent( highp sampler2DShadow map, vec2 uv, vec2 size, float z ) { // 3x3 tent in four bilinear comparisons, no noise
   z = min( z, 1.0 ); // float depth buffers do not clamp the reference
 #ifdef LOWQ
@@ -45,5 +44,9 @@ float keyVisibility( vec3 rel, vec3 n ) {
   #else
   float t = uTerrainSun > 0.0 ? mix( 1.0, terrainSun( xz ), uTerrainSun ) : 1.0;
   #endif
+  #ifdef KEY_FLOOD
+  return t > 0.004 ? t * ( 0.28 + 0.72 * keyShadow( rel, n ) ) : 0.0; // the next masts fill in: nobody casts a black shadow in a stadium
+  #else
   return t > 0.004 ? t * keyShadow( rel, n ) : 0.0;
+  #endif
 }`;

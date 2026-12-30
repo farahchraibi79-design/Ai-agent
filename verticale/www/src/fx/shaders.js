@@ -98,11 +98,11 @@ void main() {
   else { float rest = kind == 1.0 ? size * 0.32 : size * 0.12; if ( g > - 1e4 && h < rest ) { op *= smoothstep( - 1.1, 0.0, h ); c.y = g + rest; } }
 
   vec4 mv = viewMatrix * vec4( c, 1.0 ); float dist = - mv.z;
-  op *= smoothstep( uNear * 0.35, uNear + size * 0.6, dist ) * smoothstep( 0.0, 0.05, t + 0.03 ) * ( 1.0 - smoothstep( 0.86, 1.0, t ) ) * ( grain ? 1.0 - 0.85 * worn : 1.0 );
+  op *= smoothstep( uNear * 0.35, uNear + size * 0.6, dist ) * smoothstep( 0.0, 0.05, t + 0.03 ) * ( 1.0 - smoothstep( 0.86, 1.0, t ) ) * ( kind == 2.0 ? 1.0 : 1.0 - ( grain ? 0.85 : 0.62 ) * worn );
   // The skier stays readable: snow between him and the camera is thinned along the line of sight.
   vec3 toBody = uBody - cameraPosition, toC = c - cameraPosition; float far = length( toBody ), s0 = dot( toC, toBody ) / max( far, 1e-3 );
   if ( kind != 2.0 && s0 < far + 0.2 && far < 16.0 ) op *= mix( 0.30, 1.0, smoothstep( 0.25, 1.0 + 0.35 * size, length( toC - toBody * ( s0 / max( far, 1e-3 ) ) ) ) );
-  if ( op < 0.004 ) return;
+  if ( op < 0.004 ) return; wear.y += kind == 2.0 ? 0.0 : 0.55 * smoothstep( 0.12, 0.6, size / dist );        // what fills the picture is out of focus: no hard edge
 
   // Sprite axes in view space: along the apparent motion when stretched, otherwise turned at random.
   float ang = rnd * 6.2832 + iD.z * age; vec2 ay = vec2( - sin( ang ), cos( ang ) ), stretch = vec2( 1.0 );
@@ -143,8 +143,8 @@ void main() {
     vec3 a = texture2D( uMapA, vUv ).rgb, w = vSun.xyz * vSun.xyz; float open = ( a.x + a.y + a.z + b.x ) * 0.25;                              // open: how far this spot is from the heart of the puff
     float side = w.x * ( vSun.x > 0.0 ? a.x : a.y ) + w.y * ( vSun.y > 0.0 ? a.z : b.x ) + w.z * ( vSun.z > 0.0 ? min( 1.0, 0.32 + 0.95 * open ) : b.y );
     float thin = 1.0 - 0.75 * raw, spark = fract( sin( dot( floor( vUv * 620.0 ), vec2( 12.9898, 78.233 ) ) + floor( uNow * 24.0 ) * 0.37 ) * 43758.5453 );
-    float sun = ( 0.10 + 0.98 * side ) * vShade + vSun.w * ( 0.30 + b.y ) * thin * 0.75 * ( 0.35 + 0.65 * vShade ) + vFx.w * step( 0.955, spark ) * ( 0.4 + 1.6 * vSun.w ) * raw * vShade;
-    col = uSnowSun * ( vLit * sun ) + mix( uSnowLow, uSnowAmb, 0.35 + 0.5 * a.z ) * ( ( 0.62 + 0.42 * open ) * mix( 0.72, 1.0, vShade ) ) + uSnowBounce * ( vLit * b.x );
+    float sun = ( 0.13 + 0.84 * side ) * vShade + vSun.w * ( 0.30 + b.y ) * thin * 0.75 * ( 0.35 + 0.65 * vShade ) + vFx.w * step( 0.955, spark ) * ( 0.4 + 1.6 * vSun.w ) * raw * vShade;
+    col = uSnowSun * ( vLit * sun ) + mix( uSnowLow, uSnowAmb, 0.35 + 0.5 * a.z ) * ( ( 0.80 + 0.34 * open ) * mix( 0.80, 1.04, vShade ) ) + uSnowBounce * ( vLit * b.x );
   }
 ${OUTPUT}
 }`;
@@ -156,7 +156,7 @@ ${OUTPUT}
 export const FLAKE_VERTEX = /* glsl */`
 #include <common>
 attribute vec4 iR;      // four uniform randoms
-uniform float uNow, uShutter, uCrystal, uCount, uPixel, uAmount; uniform vec3 uDrift, uFlakeVel, uCamVel;
+uniform float uNow, uShutter, uCrystal, uPixel, uAmount; uniform vec3 uDrift, uFlakeVel, uCamVel;
 varying vec2 vUv; varying vec3 vFx;
 ${LIGHT}
 ${PHASE}
@@ -164,8 +164,8 @@ ${WORLD}
 void main() {
   gl_Position = vec4( 0.0, 0.0, 2.0, 1.0 ); vUv = vec2( 0.0 ); vFx = vec3( 0.0 ); vSun = vec4( 0.0 ); vLit = 0.0;
   vAirT = vec3( 1.0 ); vAirS = vec3( 0.0 );
-  float layer = float( gl_InstanceID % 20 ); layer = layer < 6.0 ? 0.0 : layer < 14.0 ? 1.0 : 2.0;    // 6 close, 8 in the middle, 6 far out of 20
-  vec3 box = uCrystal > 0.5 ? vec3( 26.0, 9.0, 26.0 ) : layer < 0.5 ? vec3( 9.0, 7.0, 9.0 ) : layer < 1.5 ? vec3( 21.0, 13.0, 21.0 ) : vec3( 52.0, 26.0, 52.0 );
+  float layer = float( gl_InstanceID % 20 ); layer = layer < 5.0 ? 0.0 : layer < 15.0 ? 1.0 : 2.0;    // 5 close, 10 in the middle, 5 far out of 20
+  vec3 box = uCrystal > 0.5 ? vec3( 26.0, 9.0, 26.0 ) : layer < 0.5 ? vec3( 9.0, 7.0, 9.0 ) : layer < 1.5 ? vec3( 19.0, 12.0, 19.0 ) : vec3( 42.0, 22.0, 42.0 );
   float fall = ( uCrystal > 0.5 ? 0.25 : 1.0 ) * ( 0.75 + 0.6 * iR.w );
   vec3 flutter = vec3( sin( uNow * ( 1.1 + iR.x ) + iR.y * 40.0 ), 0.0, cos( uNow * ( 0.9 + iR.z ) + iR.x * 40.0 ) ) * ( uCrystal > 0.5 ? 0.12 : 0.22 );
   vec3 p = iR.xyz * box + uDrift * ( 0.85 + 0.3 * iR.w ) - vec3( 0.0, fall * uNow, 0.0 ) + flutter;
@@ -175,14 +175,14 @@ void main() {
   vec3 rel = mat3( viewMatrix ) * ( uFlakeVel - vec3( 0.0, fall, 0.0 ) - uCamVel );
   float op = edge * uAmount, dist = - a.z, focal = projectionMatrix[1][1], aspect = focal / projectionMatrix[0][0], w3 = iR.w * iR.w * iR.w;
   vec4 ca = projectionMatrix * a;
-  // Width on the picture: the flake (1 to 9 mm across), its blur when it is close to the lens, and never less than a pixel: what is smaller gets paler.
-  float r0 = ( uCrystal > 0.5 ? 0.0016 : 0.0016 + 0.0030 * iR.x + 0.0030 * w3 ) * focal / dist, blur = 0.0060 * max( 0.0, 1.0 / dist - 0.35 ), r = max( r0 + blur, uPixel * ( 0.85 + 0.45 * iR.y ) ), cover = r0 / r;
+  // Width on the picture: the flake (5 to 20 mm across, as they fall in clusters), its blur when it is close to the lens, and never less than a pixel: what is smaller gets paler.
+  float r0 = ( uCrystal > 0.5 ? 0.0016 : 0.0022 + 0.0030 * iR.x + 0.0046 * w3 ) * focal / dist, blur = 0.0060 * max( 0.0, 1.0 / dist - 0.35 ), r = max( r0 + blur, uPixel * ( 0.85 + 0.45 * iR.y ) ), cover = r0 / r;
   vec4 b = a; b.xyz -= rel * uShutter; b.z = min( b.z, - 0.3 ); vec4 cb = projectionMatrix * b;
   vec2 d = ( ca.xy / ca.w - cb.xy / cb.w ) * vec2( aspect, 1.0 ); float len = length( d ); vec2 dir = len > 1e-5 ? d / len : vec2( 0.0, 1.0 );
   float half_ = min( len * 0.5, uCrystal > 0.5 ? 0.0 : r * 2.5 ), l = r + half_;
-  op *= mix( 1.0, cover * cover, layer > 1.5 ? 0.62 : 0.80 ) * ( r / mix( r, l, 0.75 ) ) * ( 1.0 - smoothstep( 0.0042, 0.0080, r ) );
+  op *= mix( 1.0, cover * cover, layer > 1.5 ? 0.50 : 0.62 ) * ( r / mix( r, l, 0.75 ) ) * ( 1.0 - smoothstep( 0.0042, 0.0080, r ) );
   op *= mix( 1.35, 0.95, blur / r );
-  vSun.x = mix( 0.80, 1.12, iR.z );                                       // a flake against a bright slope is a grey speck, against the forest a white one
+  vSun.x = mix( 0.95, 1.45, iR.z );                                       // a flake against a bright slope is a grey speck, against the forest a white one
   if ( uCrystal > 0.5 ) {                                                 // plates flash when a face lines up with the sun
     float f = sin( uNow * ( 1.5 + 5.0 * iR.x ) + iR.z * 60.0 ); f = pow( max( f, 0.0 ), 26.0 );
     op = edge * uAmount * f * smoothstep( 2.0, 4.5, dist ) * mix( 1.0, cover * cover, 0.35 );
@@ -207,7 +207,7 @@ ${OUTPUT}
 export const DRIFT_VERTEX = /* glsl */`
 #include <common>
 attribute vec4 iR;
-uniform float uNow, uAmount; uniform vec3 uDrift, uAir;
+uniform float uNow, uAmount; uniform vec3 uSwept, uSweep;      // way and speed of the wind along the ground
 varying vec2 vUv; varying vec3 vFx;
 ${GROUND}
 ${LIGHT}
@@ -216,12 +216,12 @@ ${WORLD}
 void main() {
   gl_Position = vec4( 0.0, 0.0, 2.0, 1.0 ); vUv = vec2( 0.0 ); vFx = vec3( 0.0 ); vSun = vec4( 0.0 ); vLit = 0.0;
   vAirT = vec3( 1.0 ); vAirS = vec3( 0.0 );
-  vec2 wind = normalize( uAir.xz + 1e-4 ), across = vec2( - wind.y, wind.x );
-  vec2 p = iR.xy * 116.0 + uDrift.xz * ( 0.62 + 0.5 * iR.z ) + across * 1.6 * sin( uNow * 0.5 + iR.w * 30.0 );
+  vec2 wind = normalize( uSweep.xz + 1e-4 ), across = vec2( - wind.y, wind.x );
+  vec2 p = iR.xy * 116.0 + uSwept.xz * ( 0.62 + 0.5 * iR.z ) + across * 1.6 * sin( uNow * 0.5 + iR.w * 30.0 );
   p = uPatchC + ( fract( ( p - uPatchC ) / 116.0 ) - 0.5 ) * 116.0;
   vec2 e = abs( p - uPatchC ) / 58.0; float op = uAmount * ( 1.0 - smoothstep( 0.72, 1.0, max( e.x, e.y ) ) );
   // Gusts sweep across the slope; snow snakes only show inside them.
-  vec2 g = ( p - uDrift.xz * 0.55 ) * 0.045; float gust = sin( g.x * 1.9 + 1.7 * sin( g.y * 1.3 ) ) * sin( g.y * 2.3 + 1.3 * sin( g.x * 1.7 ) );
+  vec2 g = ( p - uSwept.xz * 0.55 ) * 0.045; float gust = sin( g.x * 1.9 + 1.7 * sin( g.y * 1.3 ) ) * sin( g.y * 2.3 + 1.3 * sin( g.x * 1.7 ) );
   op *= smoothstep( - 0.35, 0.55, gust ) * ( 0.45 + 0.55 * iR.w ) * ( 0.65 + 0.35 * sin( uNow * ( 0.7 + iR.z ) + iR.x * 50.0 ) );
   if ( op < 0.004 ) return;
   float len = 4.5 + 8.0 * iR.z, high = ( 0.38 + 0.95 * iR.w * iR.w ) * ( 0.55 + 0.75 * uAmount );

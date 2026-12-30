@@ -6,16 +6,18 @@ import { NetBuilder, resample, rightOf, curvature, runs, smooth } from './ribbon
 
 const V = new THREE.Vector3(), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(1, 1, 1), E = new THREE.Euler();
 export const matrixAt = (x, y, z, heading, out = new THREE.Matrix4()) => out.compose(V.set(x, y, z), Q.setFromEuler(E.set(0, -heading, 0)), S);
-/** Shared toolbox given to every builder. */
+/** How the snow lies around the foot of the models that are seen up close (see nature/settle.js). */
+const FEET = { signpost: { r: 1.1, core: 0.12, heap: 0.10, prints: 0.03 }, flagpole: { r: 0.5, core: 0.06, heap: 0.06 }, footing: { r: 1.9, core: 0.75, heap: 0.18 }, lance: { r: 0.8, core: 0.12, heap: 0.09 }, fangun: { r: 1.6, core: 0.5, heap: 0.10, prints: 0.03 }, flood: { r: 1.0, core: 0.25, heap: 0.12 }, cell: { r: 0.6, core: 0.12, heap: 0.06 } };
+/** Shared toolbox given to every builder. settled: the marks in the snow of the present owner (resort or course). */
 export class Yard {
-  constructor(ctx, models, atlas, batch, people, prints, wires, halos, puffs) { Object.assign(this, { ctx, models, atlas, batch, people, prints, wires, halos, puffs }); this.map = ctx.map; this.night = ctx.env.time === 'night'; this.dim = this.night || ctx.env.time === 'sunset'; }
+  constructor(ctx, models, atlas, batch, people, prints, wires, halos, puffs, settled) { Object.assign(this, { ctx, models, atlas, batch, people, prints, wires, halos, puffs, settled }); this.map = ctx.map; this.night = ctx.env.time === 'night'; this.dim = this.night || ctx.env.time === 'sunset'; }
   /** Places a model; returns { it, matrix, anchors, at(name) -> world anchors [x, y, z, heading, w, h] }. */
   put(name, x, y, z, heading, opt = {}) {
     const matrix = matrixAt(x, y, z, heading), it = this.batch.add(name, matrix, opt), anchors = this.models[`${name}@0`]?.anchors ?? {};
-    const at = (k) => (anchors[k] ?? []).map((a) => { V.set(a[0], a[1], a[2]).applyMatrix4(matrix); return [V.x, V.y, V.z, heading - a[5] * DEG, a[3], a[4]]; });
+    const at = (k) => (anchors[k] ?? []).map((a) => { V.set(a[0], a[1], a[2]).applyMatrix4(matrix); return [V.x, V.y, V.z, heading - a[5] * DEG, a[3], a[4]]; }); if (FEET[name]) this.settled.add(x, y, z, FEET[name]);
     return { it, matrix, anchors, at, x, y, z, heading };
   }
-  person(name, x, y, z, heading, { color = null, speed = 2.4, far = 260, near = 10, mid = 32 } = {}) { const c = color ? new THREE.Color(color) : null; return this.people.place(name, x, y, z, heading, { near, mid, far, scale: 0.94 + 0.12 * Math.abs(Math.sin(x * 12.7 + z * 7.3)), color: new THREE.Vector4(c ? c.r : -1, c ? c.g : -1, c ? c.b : -1, speed) }); }
+  person(name, x, y, z, heading, { color = null, speed = 2.4, far = 260, near = 10, mid = 32 } = {}) { if (Math.abs(y - this.map.ground(x, z)) < 0.25 && name !== 'p_bench') this.settled.add(x, y, z, { r: 0.62, core: 0.12, heap: 0.02, lumps: 0.012, prints: 0.04, shade: 0.9, long: 1.5, yaw: heading, far: 34 }); const c = color ? new THREE.Color(color) : null; return this.people.place(name, x, y, z, heading, { near, mid, far, scale: 0.94 + 0.12 * Math.abs(Math.sin(x * 12.7 + z * 7.3)), color: new THREE.Vector4(c ? c.r : -1, c ? c.g : -1, c ? c.b : -1, speed) }); }
   /** Rectangle of circles (obstacles reach at most 4 m in the hash). */
   block(x, z, heading, w, d, kind = 'building', top = undefined, dz = 0) {
     const c = Math.cos(heading), s = Math.sin(heading), r = Math.min(2.2, w / 2, d / 2), nx = Math.max(1, Math.ceil((w - 2 * r) / (r * 1.5)) + 1), nz = Math.max(1, Math.ceil((d - 2 * r) / (r * 1.5)) + 1), out = [];
@@ -73,7 +75,7 @@ export function buildPistes(yard, parent, printMat, nets) {
       for (const s of [-1, 1]) {
         const ex = x + nx * s * (w + 0.9), ez = z + nz * s * (w + 0.9); if (!clear(ex + nx * s * 3, ez + nz * s * 3)) continue; const y = map.height(ex, ez), tilt = (seed() - 0.5) * 0.07;
         const c = s > 0 ? cr : cl, num = s > 0 && i % 3 === 1, k = Math.min(24, total - Math.floor(i / 3)); let cell = [c[0], c[1], 0, 0];
-        markers.add(ex, y, ez, h, cell, { roll: tilt }); yard.post(ex, ez, 0.03, 1.9, 'gate'); if (num && discs) { const d = atlas.get(`n:${p.level}:${k}`); discs.add(ex, y, ez, h + Math.PI, [0, 0, d.u0 - n0.u0, d.v0 - n0.v0], { roll: -tilt }); }
+        markers.add(ex, y, ez, h, cell, { roll: tilt }); yard.settled.add(ex, y, ez, { r: 0.34, core: 0.03, heap: 0.045 }); yard.post(ex, ez, 0.03, 1.9, 'gate'); if (num && discs) { const d = atlas.get(`n:${p.level}:${k}`); discs.add(ex, y, ez, h + Math.PI, [0, 0, d.u0 - n0.u0, d.v0 - n0.v0], { roll: -tilt }); }
       }
     });
   }

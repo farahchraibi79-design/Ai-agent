@@ -6,6 +6,7 @@ import { PrintBuilder, setGlyphs } from './prints.js';
 import { DyeBuilder, NetBuilder, curvature, resample, rightOf, runs, smooth } from './ribbons.js';
 import { centreLine, matrixAt } from './resort.js';
 import { CHEER } from './materials.js';
+import { Settled } from '../nature/settle.js';
 
 const M = new THREE.Matrix4(), CREW = '#d8a514', OFFICIAL = '#b01628', surf = {};
 const FANS = ['p_clap', 'p_cheer', 'p_flag', 'p_bell', 'p_stand', 'p_photo', 'p_cheer', 'p_clap', 'p_flag', 'p_bell'];
@@ -14,12 +15,13 @@ export class Course {
   /** yard: see resort.js; mats: { print, net, dye }. */
   constructor(yard, course, mats) {
     this.yard = yard; this.ctx = yard.ctx; this.course = course; this.mats = mats; this.group = new THREE.Group(); this.solid = []; this.folk = []; this.obs = []; this.feathers = []; this.flags = []; this.pegs = []; this.wandAngle = 0; this.wandGoal = 0; this.wandV = 0; this.cheer = 0.3; this.clockText = '';
-    const { map } = yard, prints = (this.prints = new PrintBuilder(yard.atlas)), dye = new DyeBuilder(map), nets = new NetBuilder(map), saved = yard.prints; yard.prints = prints;
+    const { map } = yard, prints = (this.prints = new PrintBuilder(yard.atlas)), dye = new DyeBuilder(map), nets = new NetBuilder(map), { prints: saved, settled } = yard; yard.prints = prints; this.settled = yard.settled = new Settled(yard.ctx);
     this.race = course.discipline !== 'park' && course.discipline !== 'free'; this.fan = this.ctx.quality.tier === 'low' ? 0.4 : this.ctx.quality.tier === 'medium' ? 0.7 : 1;
     const track = [course.start, ...course.gates.map((g) => [g.x, g.z]), course.finish].map((p) => [p[0], p[1]]); this.line = smooth(resample(track, 3), 3);
     if (course.gates.length) { this.gates = new Gates(this.ctx, yard.atlas, mats.prints, course, this.group); this.#paint(dye); this.#edges(nets); }
-    if (this.race) this.#start(); this.#finish(dye, nets); this.#people(nets); yard.prints = saved;
-    this.print = prints.build(mats.print); for (const m of [this.print, dye.build(mats.dye), nets.build(mats.net)]) if (m) this.group.add(m); 
+    if (this.race) this.#start(); this.#finish(dye, nets); this.#people(nets); yard.prints = saved; yard.settled = settled;
+    this.print = prints.build(mats.print); for (const m of [this.print, dye.build(mats.dye), nets.build(mats.net)]) if (m) this.group.add(m);
+    for (const p of [...this.pegs, ...this.feathers]) this.settled.add(p[0], p[1], p[2], { r: 0.34, core: 0.03, heap: 0.045 }); this.settled.build(this.group, mats.settled);
     this.nets = nets; nets.collide(this.ctx.obstacles, this.obs); this.boards = nets.posts;
   }
   #put(name, x, y, z, h, opt) { const p = this.yard.put(name, x, y, z, h, opt); if (p.it) this.solid.push(p.it); return p; }
@@ -31,6 +33,7 @@ export class Course {
     for (const g of course.gates) { let k = 0, d = 1e9; soft.forEach((p, i) => { const e = (p[0] - g.x) ** 2 + (p[1] - g.z) ** 2; if (e < d) { d = e; k = i; } }); const need = Math.sqrt(d) + g.width / 2 + out; for (let i = Math.max(0, k - 9); i < Math.min(room.length, k + 10); i++) room[i] = Math.max(room[i], need - Math.abs(i - k) * 0.12); }
     const end = this.race ? (course.finishWidth ?? 14) / 2 : 6; for (let i = 0; i < 16; i++) { const k = room.length - 1 - i; if (k > 0) room[k] = end + (room[k] - end) * Math.max(0, (i - 6) / 10); }
     const wide = smooth(room.map((r) => [r, 0]), 4); for (const s of [-1, 1]) { const pts = soft.map((p, i) => { const [nx, nz] = rightOf(soft, i), r = wide[i][0]; return [p[0] + nx * s * r, p[1] + nz * s * r]; }).slice(4, -1); dye.line(smooth(pts, 2), sl ? 0.26 : 0.42, '#1f62c8', sl ? null : (u) => u % 31 < 29.4, sl); }
+    for (const p of this.gates.poles) for (const o of sl ? [0] : [-0.375, 0.375]) this.settled.add(p.x + p.c * o, p.y, p.z + p.s * o, { r: 0.30, core: 0.03, heap: 0.035 });
     for (const p of this.gates.poles) { dye.spot(p.x, p.z, sl ? 0.3 : 0.34); if (!sl) dye.spot(p.x + p.c * 0.37, p.z + p.s * 0.37, 0.3); }
   }
   /** B-nets on the outside of the bends, two rows deep for the downhill. */
@@ -51,6 +54,10 @@ export class Course {
       const A = L(s * 1.86, 3.55 - k * 1.2), B = L(s * 1.86, 3.55 - (k + 1) * 1.2), O = L(s * 1.95, 3.55 - k * 1.2), Q = L(s * 1.95, 3.55 - (k + 1) * 1.2), q = (a, b, up, id, span) => { const ya = yard.ground(...a), yb = yard.ground(...b); prints.quad([[a[0], ya - 0.1, a[1]], [b[0], yb - 0.1, b[1]], [b[0], yb + up, b[1]], [a[0], ya + up, a[1]]], id, null, 0, span); }, sp = [k / 3, (k + 1) / 3], rs = [1 - sp[1], 1 - sp[0]];
       if (s < 0) { q(A, B, 0.88, 'hut', sp); q(Q, O, 0.88, 'hut', rs); } else { q(B, A, 0.88, 'hut', rs); q(O, Q, 0.88, 'hut', sp); } const ya = yard.ground(...A) + 0.88, yb = yard.ground(...B) + 0.88; prints.quad([[A[0], ya, A[1]], [B[0], yb, B[1]], [Q[0], yb, Q[1]], [O[0], ya, O[1]]], 'c:white'); }
     { let r = 0; for (const s of [-1, 1]) r = Math.max(r, yard.ground(...L(s * 1.5, 3.4)) - y); this.rise = r; }
+    { // the snow in the house: heaped against its posts and boards, trodden by the crew and by those who wait their turn
+      const add = (r, b, o) => { const [u, v] = L(r, b); this.settled.add(u, yard.ground(u, v), v, o); }, along = Math.atan2(-Math.cos(h), Math.sin(h)); for (const s of [-1, 1]) { for (const b of [0, 1.6, 3.2]) add(s * 2, b, { r: 0.85, core: 0.13, heap: 0.09, lumps: 0.016 }); add(s * 0.43, -0.42, { r: 0.45, core: 0.055, heap: 0.05, lumps: 0.012 }); add(s * 1.9, 1.75, { r: 0.75, core: 0.06, heap: 0.09, lumps: 0.014, long: 3.0, yaw: along }); }
+      add(1.66, -0.12, { r: 0.45, core: 0.05, heap: 0.05 }); add(1.15, 0.9, { r: 1.2, core: 0, heap: 0, shade: 0, prints: 0.035, lumps: 0.01 }); add(-1.15, 1.2, { r: 1.2, core: 0, heap: 0, shade: 0, prints: 0.035, lumps: 0.01 }); add(1.4, 6.3, { r: 2.8, core: 0, heap: 0, shade: 0, prints: 0.03, lumps: 0.01 });
+    }
     const st = p.at('starter')[0], co = p.at('coach')[0]; this.starter = this.#person('p_starter', st[0], st[2], h - 0.95, { color: OFFICIAL, speed: 1.1, near: 16 }); this.#person('p_stand', co[0], co[2], h + 0.9, { color: '#17355f', speed: 0.8, near: 16 });
     for (const [r, b, a] of [[-0.7, 5.6, 0.1], [0.9, 7.1, -0.15], [-0.5, 8.7, 0.2]]) this.#person('p_skier', ...L(r + 2.9, b), h + a, { speed: 0.8 });
     for (const s of [-1, 1]) { const [fx, fz] = L(s * 4.4, 0.6); this.feathers.push([fx, yard.ground(fx, fz), fz, h + Math.PI, s > 0 ? 0 : 1]); }

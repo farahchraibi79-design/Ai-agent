@@ -32,7 +32,7 @@ export class CameraRig {
 
   update(dt, s) {
     this.asked = false; if (this.mode === 'free') return; const gone = Math.hypot(s.com.x - this.last.x, s.com.z - this.last.z); if (gone > 5 + s.speed * dt * 3) { this.snap = true; this.crane = false; } this.last.copy(s.com); // a teleport nobody announced
-    if (this.mode === 'fpv') this.#firstPerson(true);
+    const fpv = this.mode === 'fpv'; if (fpv) this.#firstPerson(true); this.ctx.motionBlur = !fpv;     // an action camera in full sun has a very short shutter: gloves, skis and snow are sharp
     const V = this.view, op = this[OPERATORS[this.mode]]; V.near = NEAR;
     if (this.snap) { const from = this.crane && this.pos.distanceTo(s.com) < 14 ? V : null; this.snap = this.crane = false; if (from) op.cut(s, V, from); else { this.cuts++; op.cut(s, V); } } else { const n = this.tv.cuts; op.update(dt, s, V); if (this.tv.cuts !== n) this.cuts++; }
     // the mountain trembles under an avalanche (fx.impact); a light, smooth rumble that he feels more than he sees

@@ -34,7 +34,7 @@ export function plantUndergrowth(map, info, U, clearance, obstacles) {
     map.tree(i, t);
     {
       const u = r(), v = u < 0.24 ? 0 : u < 0.44 ? 1 : u < 0.49 ? 2 : u < 0.515 ? 3 : -1, a = r() * 6.2832, d = 1.6 + 7 * r(), x = t.x + Math.cos(a) * d, z = t.z + Math.sin(a) * d, q = r(), w = r(), tint = r(); if (v < 0 || map.nearWeight(x, z) < 0.5 || !clearance.free(x, z, v === 3 ? 3 : 0.8)) continue;
-      const e = 1.2, sx = (map.ground(x + e, z) - map.ground(x - e, z)) / (2 * e), sz = (map.ground(x, z + e) - map.ground(x, z - e)) / (2 * e); let yaw = w * 6.2832; if (v === 3) yaw = Math.atan2(sx, sz) + (w - 0.5) * 0.7; // logs come to rest across the slope
+      const e = 1.2, sx = (map.ground(x + e, z) - map.ground(x - e, z)) / (2 * e), sz = (map.ground(x, z + e) - map.ground(x, z - e)) / (2 * e); let yaw = w * 6.2832; if (v === 3) yaw = Math.atan2(sx, sz) + (w - 0.5) * 0.7 * Math.max(0.15, 1 - 1.6 * Math.hypot(sx, sz)); // logs come to rest across the slope
       const s = (v === 3 ? 0.7 : v === 2 ? 0.75 : 0.65) + q * (v === 2 ? 0.35 : 0.7); U.add(x, map.ground(x, z) - 0.03, z, s, yaw, v, tint, sx, sz, I[v].H * s, I[v].R * s);
       if (v === 2) obstacles.add({ x, z, r: 0.26 * s, top: 0.75 * s, kind: 'tree' }); if (v === 3) for (const o of [-1.8, -0.6, 0.6, 1.8]) obstacles.add({ x: x + Math.cos(yaw) * o * s, z: z - Math.sin(yaw) * o * s, r: 0.22 * s, top: 0.36 * s, kind: 'tree' });
     }

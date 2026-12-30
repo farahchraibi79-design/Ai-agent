@@ -30,17 +30,18 @@ export function solidMaterial(ctx, tex, glow, opt = {}) {
         if ( aMat.x > 63.0 ) vTint.rgb *= getBatchingColor( getIndirectIndex( gl_DrawID ) ).rgb;
       #endif`)),
     fragmentPars: FPARS,
-    fragment: (s) => s.replace('#include <map_fragment>', `vec3 pUv = vec3( vTuv, floor( vSurf.x ) ); vec3 pTex = texture( uAlbedo, pUv ).rgb; vec3 pSurf = texture( uSurface, pUv ).rgb; diffuseColor.rgb = pTex * vTint.rgb * ( vSurf.w > 0.5 && vSurf.w < 1.5 ? 0.3 : 1.0 );`)
+    fragment: (s) => s.replace('#include <map_fragment>', `vec4 pTint = max( vTint, 0.0 );   // samples outside the triangle extrapolate
+      vec3 pUv = vec3( vTuv, floor( vSurf.x ) ); vec3 pTex = texture( uAlbedo, pUv ).rgb; vec3 pSurf = texture( uSurface, pUv ).rgb; diffuseColor.rgb = pTex * pTint.rgb * ( vSurf.w > 0.5 && vSurf.w < 1.5 ? 0.3 : 1.0 );`)
       .replace('#include <color_fragment>', '')
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp( vSurf.y * pSurf.b, 0.045, 1.0 );')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vSurf.z;')
       .replace('#include <normal_fragment_maps>', `{ vec3 pn; pn.xy = pSurf.xy * 2.0 - 1.0; pn.z = sqrt( max( 0.05, 1.0 - dot( pn.xy, pn.xy ) ) ); normal = normalize( propTBN( - vViewPosition, normal, vec2( vTuv.x, - vTuv.y ) ) * pn ); }`)
       .replace('#include <emissivemap_fragment>', `{ float e = vSurf.w;
-        if ( e > 0.5 ) { if ( e < 1.5 ) totalEmissiveRadiance += pTex * pTex * vec3( 1.0, 0.72, 0.42 ) * uGlow.x; else if ( e < 2.5 ) totalEmissiveRadiance += vTint.rgb * uGlow.y;
+        if ( e > 0.5 ) { if ( e < 1.5 ) totalEmissiveRadiance += pTex * pTex * vec3( 1.0, 0.72, 0.42 ) * uGlow.x; else if ( e < 2.5 ) totalEmissiveRadiance += pTint.rgb * uGlow.y;
         else if ( e < 3.5 ) totalEmissiveRadiance += vec3( 1.0, 0.03, 0.01 ) * uGlow.z; else if ( e < 4.5 ) totalEmissiveRadiance += vec3( 1.0, 0.35, 0.02 ) * uGlow.z * uBlink;
-        else if ( e < 5.5 ) totalEmissiveRadiance += vTint.rgb * 0.5; else totalEmissiveRadiance += vTint.rgb * uGlow.w; } }`)
+        else if ( e < 5.5 ) totalEmissiveRadiance += pTint.rgb * 0.5; else totalEmissiveRadiance += pTint.rgb * uGlow.w; } }`)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
-        reflectedLight.indirectDiffuse *= vTint.a; reflectedLight.indirectSpecular *= vTint.a * vTint.a; reflectedLight.directDiffuse *= 0.55 + 0.45 * vTint.a;`),
+        reflectedLight.indirectDiffuse *= pTint.a; reflectedLight.indirectSpecular *= pTint.a * pTint.a; reflectedLight.directDiffuse *= 0.55 + 0.45 * pTint.a;`),
   });
 }
 

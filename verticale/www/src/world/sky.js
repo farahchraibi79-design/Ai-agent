@@ -5,10 +5,11 @@
 import * as THREE from 'three';
 import { DEG, clamp } from '../core/math.js';
 import { run } from '../core/pool.js';
-import { TIMES, WEATHER } from './sky/presets.js';
+import { TIMES, WEATHER, sunAt } from './sky/presets.js';
 import { Dome, loadClouds } from './sky/dome.js';
 import { Shadows } from './sky/shadows.js';
 import { CloudSea } from './sky/cloudsea.js';
+import { Beams } from './sky/beams.js';
 import { equatorial, milkyWay, stars, valleyLights } from './sky/night.js';
 
 const dirOf = (az, el, out = new THREE.Vector3()) => out.set(Math.sin(az * DEG) * Math.cos(el * DEG), Math.sin(el * DEG), -Math.cos(az * DEG) * Math.cos(el * DEG));
@@ -44,16 +45,17 @@ export class Sky {
     scene.fog = new THREE.Fog(0xffffff); scene.environment = ENV_SLOT; scene.environmentIntensity = 1; this.#define('KEY_FLOOD', night); const clouds = clear ? loadClouds(renderer, T.clouds.file) : null;
     this.dome = new Dome(u, null, { moon: night, radius: (night ? 0.42 : 0.2665) * DEG, clouds }); this.group.add(this.dome.mesh); this.ctx.warm?.([this.dome.mesh]); const milky = night && clear ? milkyWay() : null;
 
-    const map = await load.map, ground = this.ground = this.#altitudes(map), az = bestAzimuth(map, T.el, T.az); dirOf(az, T.el, env.sunDir); env.azimuth = az; env.elevation = T.el; load.sunKnown?.();
-    const L = await run('light', { time: env.time, weather: env.weather, ground, az, json: { pistes: map.json.pistes }, bounds: map.bounds }, { urgent: true }), key = this.keyDir = new THREE.Vector3(...L.key), { sun, sky } = L; this.keyColor = L.keyColor; this.sky = sky;
+    const map = await load.map, ground = this.ground = this.#altitudes(map), { az, el, tone } = sunAt(map.json.id, env.time, (e, range) => bestAzimuth(map, e, range)); dirOf(az, el, env.sunDir); env.azimuth = az; env.elevation = el; load.sunKnown?.();
+    const L = await run('light', { time: env.time, weather: env.weather, ground, az, el, tone, json: { pistes: map.json.pistes }, bounds: map.bounds }, { urgent: true }), key = this.keyDir = new THREE.Vector3(...L.key), { sun, sky } = L; this.keyColor = L.keyColor; this.sky = sky;
     u.uAirSun.value.fromArray(L.air.sun); u.uAirRay.value.fromArray(L.air.ray); u.uAirAmb.value.fromArray(L.air.amb); u.uAirMie.value.fromArray(L.air.mie); u.uAirHaze.value.fromArray(L.air.haze);
     if (L.veil) { u.uVeilLow.value.fromArray(L.veil.low); u.uVeilHigh.value.fromArray(L.veil.high); u.uVeilSun.value.fromArray(L.veil.sun); u.uVeilDir.value.copy(env.sunDir); u.uVeil.value.fromArray(L.veil.density); u.uTerrainSun.value = 0; } else { u.uVeil.value.set(0, 0, 0, 0); u.uTerrainSun.value = 1; }
     u.uSunDir.value.copy(key); u.uSunColor.value.fromArray(L.keyColor); u.uSkyColor.value.fromArray(sky); this.sun.color.setRGB(...L.keyColor); if (night) this.moon.color.setRGB(...sun).multiplyScalar(clear ? 1 : 0.25);
     if (L.flood) { const { data, size, masts, box } = L.flood, t = new THREE.DataTexture(data, size, size, THREE.RedFormat, THREE.UnsignedByteType); t.minFilter = t.magFilter = THREE.LinearFilter; t.unpackAlignment = 1; t.needsUpdate = true; this.flood = { texture: t, masts, box }; u.uFloodMap.value = t; u.uFloodBox.value.fromArray(box); }
+    if (this.flood && !clear) { this.beams = new Beams(this.ctx, this.flood.masts, L.keyColor.map((c) => (c / Math.PI) * (env.weather === 'fog' ? 0.75 : 0.32))); this.group.add(this.beams.mesh); }
     this.shadows = new Shadows(this.ctx, key, { soft: !clear && !night });
 
     // Sky dome and image-based light
-    this.dome.setView(L.view); const D = this.dome.uniforms; D.uBody.value.copy(env.sunDir); D.uBodyColor.value.fromArray(night ? [2.6, 2.7, 2.8] : sun.map((s) => (s / Math.PI) * 130)); D.uBounce.value.fromArray(clear ? L.bounce : sky.map((v, i) => 0.8 * v + 0.1 * L.keyColor[i]));
+    this.dome.setView(L.view); const D = this.dome.uniforms; D.uBody.value.copy(env.sunDir); D.uBodyColor.value.fromArray(night ? [2.6, 2.7, 2.8] : sun.map((s) => (s / Math.PI) * 130)); D.uFill.value.fromArray(L.fill); D.uSlopes.value.fromArray(L.slopes); D.uBounce.value.fromArray(L.bounce);
     const C = T.clouds; if (C.warp) D.uCloudWarp.value.multiplyScalar(C.warp); D.uCloud.value = C.cover; D.uCloudMap.value.set(0.5 - az / 360 + (C.turn ?? 0), 1 / (C.stretch ?? 1), 0.8, 0.045); D.uCloudSun.value.set(...C.white.map((w, i) => (C.light * (0.82 * sun[i] / Math.PI + 0.5 * sky[i])) / w));
     if (milky) {
       const eq = equatorial((map.json.lat ?? 46) * DEG, 5.4 * 15 * DEG), px = renderer.getPixelRatio() * 0.8 + 0.25; D.uEquator.value.copy(eq.matrix); D.uMilky.value = 0.035; D.tMilky.value = await milky; // a January evening, Orion in the south
@@ -86,6 +88,6 @@ export class Sky {
   }
   dispose() {
     const { scene, materials, u } = this.ctx; scene.remove(this.group); scene.environment = null; const i = materials.onPatch.indexOf(this.hook); if (i >= 0) materials.onPatch.splice(i, 1);
-    this.shadows?.dispose(); this.dome?.dispose(); this.env?.dispose(); this.flood?.texture.dispose(); this.sea?.dispose(); this.points?.forEach((p) => { p.geometry.dispose(); p.material.dispose(); }); u.uFloodMap.value = null; this.sun?.dispose(); this.moon?.dispose();
+    this.shadows?.dispose(); this.dome?.dispose(); this.env?.dispose(); this.flood?.texture.dispose(); this.sea?.dispose(); this.beams?.dispose(); this.points?.forEach((p) => { p.geometry.dispose(); p.material.dispose(); }); u.uFloodMap.value = null; this.sun?.dispose(); this.moon?.dispose();
   }
 }

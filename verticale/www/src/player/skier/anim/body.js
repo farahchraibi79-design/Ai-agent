@@ -11,7 +11,7 @@ const V = () => new THREE.Vector3(), Qn = () => new THREE.Quaternion(), two = (f
 /** Shares of the mass of a skier and his gear, 85 kg: trunk with head and arms, then for each leg thigh, shank, boot and ski. */
 const TRUNK = 0.610, THIGH = 0.0878, SHANK = 0.0408, BOOT = (1 - TRUNK) / 2 - THIGH - SHANK, GAIN = 1 / 0.79;
 const PELVIS = 0.125, CHEST = 0.312, HEAD = 0.079, UPPER = 0.0246, FORE = 0.0140, HAND = 0.0088, ALL = PELVIS + CHEST + HEAD + 2 * (UPPER + FORE + HAND);
-const KNEES = 17 * DEG, ANKLES = 30 * DEG, FOLD = 108 * DEG, SOLE = 0.166;        // edge that knees and hips add to the lean, tilt of the snow a boot follows, hip flexion, ankle above the snow
+const KNEES = 17 * DEG, ANKLES = 30 * DEG, FOLD = 108 * DEG, SOLE = 0.166, SLACK = 0.018;        // edge that knees and hips add to the lean, tilt of the snow a boot follows, hip flexion, ankle above the snow, what the shin may lack or have too much
 const limit = (x, m) => m * Math.tanh(x / m);
 
 export class Body {
@@ -30,7 +30,7 @@ export class Body {
       } else if (S.mode === 1 && S.tame.w < 0.99999) { p.sub(centre).applyQuaternion(S.tame).add(centre); q.premultiply(S.tame); }
       // jumps of the physics (a wall, a lip) melt away in a tenth of a second
       B.subVectors(p, centre); if (!fresh) { A.subVectors(this.rawPos[i], B); if (A.length() > (ground ? 8 : 12) * dt + 0.04) mp.p.add(A); if (log(Q.copy(q).invert().premultiply(this.rawQuat[i]), A).length() > 12 * dt + 0.06) mq.p.add(A); } this.rawPos[i].copy(B); this.rawQuat[i].copy(q);
-      const out = x[a + SX], up = x[a + SY], back = x[a + SZ]; if (Math.abs(out) + Math.abs(up) + Math.abs(back) > 1e-4) { const y = height && ground ? height(p.x, p.z) : 0; p.addScaledVector(S.R, m * out).addScaledVector(S.F, -back); if (height && ground) p.y += height(p.x, p.z) - y; p.addScaledVector(S.U, up); }
+      const out = x[a + SX], up = x[a + SY], back = x[a + SZ]; if (Math.abs(out) + Math.abs(up) + Math.abs(back) > 1e-4) { const y = height && ground ? p.y - height(p.x, p.z) : 0; p.addScaledVector(S.R, m * out).addScaledVector(S.F, -back); if (height && ground) p.y = height(p.x, p.z) + y; p.addScaledVector(S.U, up); }
       if (Math.abs(x[a + SP]) + Math.abs(x[a + SW]) + Math.abs(x[a + SR]) > 1e-4) q.multiply(Q.setFromEuler(E.set(x[a + SP], -m * x[a + SW], -m * x[a + SR], 'YXZ')));
       if (S.cut) { mp.clear(); mq.clear(); } else if (fresh) { mp.clear(); mq.clear(); mp.p.copy(this.lastPos[i]).addScaledVector(s.vel, dt).sub(p); log(Q.copy(q).invert().premultiply(this.lastQuat[i]), mq.p); }
       p.add(mp.step(24, dt)); if (mq.p.lengthSq() + mq.v.lengthSq() > 1e-10) q.premultiply(exp(mq.step(24, dt), Q)); this.#keep(i);
@@ -57,6 +57,7 @@ export class Body {
       } if (worst < 1e-3) break;
     }
     P.copy(S.q).invert(); W.subVectors(pel, this.free).applyQuaternion(P); for (let c = 0; c < 3; c++) W.setComponent(c, S.cut ? reach[c].set(W.getComponent(c)) : reach[c].to(W.getComponent(c), 42, dt)); pel.copy(this.free).add(W.applyQuaternion(S.q));
+    for (let n = 0; n < 4; n++) { let worst = 0; for (let i = 0; i < 2; i++) { const h = this.#hips(i), g = rig.gap[i], over = Math.abs(g) - SLACK; if (over > 0) { W.subVectors(h, rig.knee[i]).normalize(); pel.addScaledVector(W, -Math.sign(g) * over * 0.7); worst = Math.max(worst, over); } } if (worst < 2e-3) break; }      // a bump that comes faster than that: the hips follow at once, legs are not elastic
     // ---- a fall takes over
     this.w = fall.on ? fall.w : 0; if (fall.on) { pel.lerp(A.addVectors(fall.pel, fall.base), this.w); this.qPel.slerp(fall.qPel, this.w); this.qChest.slerp(fall.qChest, this.w); for (let i = 0; i < 2; i++) { skiPos[i].lerp(A.addVectors(fall.skiPos[i], fall.base), fall.wSki); this.skiQuat[i].slerp(fall.skiQuat[i], fall.wSki); this.#keep(i); } }
     // ---- hips flex so far, then the pelvis rolls back and the spine rounds

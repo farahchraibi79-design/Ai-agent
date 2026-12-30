@@ -2,6 +2,7 @@
  * Everything printed: gate panels, banners, direction signs, piste markers, numbers, flags, displays. One canvas atlas drawn at
  * load with the names of the current mountain, one material. Vertex attribute aPrt = (part, flutter amplitude, emission, thin):
  *   part 1 / 2 : uv is shifted by aCell.xy / aCell.zw of the instance   thin > 0 : radius of a pole, widened to about one pixel far away
+ *   thin < 0 : cloth, minus the sum of the left and right edges of its cell: seen from behind, the picture is turned round and reads the right way
  */
 import * as THREE from 'three';
 import { drawn } from '../../core/textures.js';
@@ -110,9 +111,10 @@ export const PIXEL = { value: 0.002 };      // world size of a pixel at 1 m, set
 export function printMaterial(ctx, atlas, glow, { double = true } = {}) {
   const m = new THREE.MeshStandardMaterial({ map: atlas.texture, roughness: 0.62, metalness: 0, side: double ? THREE.DoubleSide : THREE.FrontSide });
   return ctx.materials.patch(m, { key: 'props-print', uniforms: { uPixel: PIXEL, uGlow: glow },
-    vertexPars: 'attribute vec4 aPrt; attribute vec4 aCell; uniform float uPixel, uTime; varying float vEmit;',
+    vertexPars: 'attribute vec4 aPrt; attribute vec4 aCell; uniform float uPixel, uTime; varying float vEmit, vTurn;',
     vertex: (s) => s.replace('#include <uv_vertex>', `#include <uv_vertex>
-      vMapUv = uv; vEmit = aPrt.z; if ( aPrt.x > 1.5 ) vMapUv += aCell.zw; else if ( aPrt.x > 0.5 ) vMapUv += aCell.xy;`)
+      vMapUv = uv; vEmit = aPrt.z; if ( aPrt.x > 1.5 ) vMapUv += aCell.zw; else if ( aPrt.x > 0.5 ) vMapUv += aCell.xy;
+      vTurn = aPrt.w < 0.0 ? 2.0 * ( vMapUv.x - uv.x ) - aPrt.w : 0.0;`)
       .replace('#include <beginnormal_vertex>', `vec3 objectNormal = normal; float pFl = 0.0;
       if ( aPrt.y > 0.0 ) { float ph = position.x * 5.2 + position.y * 1.7 - uTime * 7.5;
         #ifdef USE_INSTANCING
@@ -125,8 +127,8 @@ export function printMaterial(ctx, atlas, glow, { double = true } = {}) {
           c = instanceMatrix * c;
         #endif
         float px = - ( viewMatrix * c ).z * uPixel * 0.62; transformed.xz += normal.xz * max( 0.0, px - aPrt.w ); }`),
-    fragmentPars: 'varying float vEmit; uniform vec4 uGlow;',
-    fragment: (s) => s.replace('#include <emissivemap_fragment>', 'if ( vEmit > 0.9 ) { totalEmissiveRadiance += diffuseColor.rgb * vEmit * uGlow.w; diffuseColor.rgb *= 0.25; } else totalEmissiveRadiance += diffuseColor.rgb * vEmit; // displays | light through cloth and plastic') });
+    fragmentPars: 'varying float vEmit, vTurn; uniform vec4 uGlow;',
+    fragment: (s) => s.replace('#include <map_fragment>', 'diffuseColor *= texture2D( map, vTurn > 0.0 && ! gl_FrontFacing ? vec2( vTurn - vMapUv.x, vMapUv.y ) : vMapUv );').replace('#include <emissivemap_fragment>', 'if ( vEmit > 0.9 ) { totalEmissiveRadiance += diffuseColor.rgb * vEmit * uGlow.w; diffuseColor.rgb *= 0.25; } else totalEmissiveRadiance += diffuseColor.rgb * vEmit; // displays | light through cloth and plastic') });
 }
 
 /** Collects printed quads and coloured strips into one static mesh. */

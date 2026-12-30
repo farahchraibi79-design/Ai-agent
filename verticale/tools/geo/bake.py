@@ -95,7 +95,11 @@ def bake_near(name, s):
         if "mogul" in sp:
             a, b = sp["mogul"]
             half = sp["width"] / 2
-            moguls[win] = np.maximum(moguls[win], m * smooth(a, a + 25, arc) * (1 - smooth(b - 25, b, arc)) * smooth(-half + 9, -half + 15, v))
+            c = sp.get("swap", a)       # up to there the bumps are on the left of the run and the groomed lane on the right, below it the other way round
+            field = smooth(c, c + 25, arc) * (1 - smooth(b - 25, b, arc)) * smooth(-half + 9, -half + 15, v)
+            if c > a:
+                field = np.maximum(field, smooth(a, a + 25, arc) * (1 - smooth(c - 50, c - 25, arc)) * (1 - smooth(-7, -1, v)))
+            moguls[win] = np.maximum(moguls[win], m * field)
         pistes.append(p)
         L = p.line
         g = -np.diff(p.h) / 4

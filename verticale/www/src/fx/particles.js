@@ -32,18 +32,18 @@ class Emitter {
 }
 
 export class Particles {
-  constructor(ctx) { this.ctx = ctx; this.now = 1; this.emitters = []; this.main = null; this.off = []; this.ready = false; }
+  constructor(ctx) { this.ctx = ctx; this.now = 1; this.emitters = []; this.main = null; this.off = []; this.ready = false; this.blast = { x: 0, z: 0, amount: 0 }; }
 
   async init() {
     const { ctx } = this, { quality, scene, materials } = ctx, q = quality.particles ?? 1; this.q = q;
     const tex = (n) => shared(ctx.renderer, `fx/${n}`, { encode: 'rgb', picture: { kind: 'rgba', size: quality.tier === 'low' ? 512 : 0, urls: [`fx/${n}.webp`], flip: true } }); this.mapA = tex('snow_a'); this.mapB = tex('snow_b');
 
     this.patch = new Float32Array(PATCH * PATCH); this.patchTex = new THREE.DataTexture(this.patch, PATCH, PATCH, THREE.RedFormat, THREE.FloatType); this.pcx = this.pcz = NaN;
-    this.n = Math.round(clamp(4600 * q, 1700, 6000)); this.head = 0; this.lastDeath = 0;
+    this.n = Math.round(clamp(4600 * q, 2600, 6000)); this.head = 0; this.lastDeath = 0;
     this.data = new Float32Array(this.n * STRIDE); for (let i = 0; i < this.n; i++) { this.data[i * STRIDE + 3] = -1e4; this.data[i * STRIDE + 7] = 1; }
     const v3 = () => ({ value: new THREE.Vector3() });
     /** Uniforms shared by the three materials. */
-    const U = this.u = { uMapA: { value: this.mapA }, uMapB: { value: this.mapB }, uSnowPatch: { value: this.patchTex }, uPatchC: { value: new THREE.Vector2() }, uNow: { value: 0 }, uNear: { value: 2.3 }, uPixelSize: { value: 0.002 }, uAir: v3(), uDrift: v3(), uFlakeVel: v3(), uCamVel: v3(),
+    const U = this.u = { uMapA: { value: this.mapA }, uMapB: { value: this.mapB }, uSnowPatch: { value: this.patchTex }, uPatchC: { value: new THREE.Vector2() }, uNow: { value: 0 }, uNear: { value: 2.3 }, uPixelSize: { value: 0.002 }, uAir: v3(), uDrift: v3(), uSweep: v3(), uSwept: v3(), uFlakeVel: v3(), uCamVel: v3(),
       uSnowSun: v3(), uSnowAmb: v3(), uSnowLow: v3(), uSnowBounce: v3(), uSnowSunDir: ctx.u.uSunDir, uShutter: { value: 0.0045 }, uLocalSun: { value: 1 }, uBody: v3(), uCrystal: { value: 0 }, uPixel: { value: 0.0015 } };
     this.camVel = U.uCamVel.value; this.camLast = new THREE.Vector3().copy(ctx.camera.position);
     const material = (vertexShader, fragmentShader, key, own = {}) => materials.patch(new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms: { ...U, ...own }, transparent: true, depthWrite: false, premultipliedAlpha: true, blending: THREE.NormalBlending, side: THREE.DoubleSide }), { key });
@@ -59,7 +59,7 @@ export class Particles {
     // Falling flakes, or ice crystals on a clear cold morning.
     const weather = ctx.env.weather, snowing = (WEATHER[weather]?.snowfall ?? 0) > 0.01, crystal = !snowing && ctx.env.time === 'morning' && weather === 'clear', r = rng(7), rnd4 = (n) => { const a = new Float32Array(n * 4); for (let i = 0; i < a.length; i++) a[i] = r(); return new THREE.InstancedBufferAttribute(a, 4); };
     if (snowing || crystal) {
-      const count = snowing ? Math.round(clamp(12000 * q, 4400, 15000)) : Math.round(420 * Math.max(0.6, q)), h = new THREE.InstancedBufferGeometry(), a = new Uint16Array(count * 4); for (let i = 0; i < a.length; i++) a[i] = r() * 65535;
+      const count = snowing ? Math.round(clamp(22000 * q, 9000, 26000)) : Math.round(420 * Math.max(0.6, q)), h = new THREE.InstancedBufferGeometry(), a = new Uint16Array(count * 4); for (let i = 0; i < a.length; i++) a[i] = r() * 65535;
       h.setAttribute('position', new THREE.BufferAttribute(quad, 3)); h.setIndex([0, 1, 2, 0, 2, 3]); h.setAttribute('iR', new THREE.InstancedBufferAttribute(a, 4, true)); h.instanceCount = count;
       U.uCrystal.value = crystal ? 1 : 0; this.flakeCount = count; this.flakes = mesh(h, material(FLAKE_VERTEX, FLAKE_FRAGMENT, 'snow-flake', { uAmount: this.flakeAmount = { value: 1 } }), 22);
     }
@@ -88,7 +88,7 @@ export class Particles {
    * That share comes from a small map of the snow in the air seen from the sun: how much, how high on average, how spread (wrapped every 15 m).
    */
   #arrange(camera) {
-    if (!this.plume?.visible) return; const { data: d, sorted: S, alive, key, lit, where: W, count, sunMap: M, now } = this, air = this.u.uAir.value, e = camera.matrixWorldInverse.elements, L = this.u.uSnowSunDir.value, o = this.ctx.focus;
+    if (!this.plume?.visible || this.lastDeath <= this.now) return; const { data: d, sorted: S, alive, key, lit, where: W, count, sunMap: M, now } = this, air = this.u.uAir.value, e = camera.matrixWorldInverse.elements, L = this.u.uSnowSunDir.value, o = this.ctx.focus;
     this.u.uPixelSize.value = (2 * Math.tan((camera.fov * Math.PI) / 360)) / Math.max(320, this.ctx.renderer.domElement.height);
     const lh = Math.hypot(L.x, L.z) || 1e-3, ax = L.z / lh, az = -L.x / lh, bx = -L.y * L.x / lh, by = lh, bz = -L.y * L.z / lh; M.fill(0); count.fill(0); let n = 0;      // a, b: axes across the light
     for (let i = 0; i < this.n; i++) {
@@ -107,7 +107,7 @@ export class Particles {
     for (let k = 0; k < n; k++) {
       const q = k * 4, u = W[q], v = W[q + 1], w = W[q + 2], iu = Math.floor(u), iv = Math.floor(v), fu = u - iu, fv = v - iv; let over = 0;
       for (let p = 0; p < 4; p++) { const g = (((iu + (p & 1)) & (GRID - 1)) + ((iv + (p >> 1)) & (GRID - 1)) * GRID) * 3, m = M[g]; if (m < 1e-3) continue; const mean = M[g + 1] / m, dev = Math.sqrt(Math.max(0, M[g + 2] / m - mean * mean)) + 0.08, a = 0.5 + (mean - w) / (dev * 2.6); over += m * (a < 0 ? 0 : a > 1 ? 1 : a) * (p & 1 ? fu : 1 - fu) * (p >> 1 ? fv : 1 - fv); }
-      const at = count[key[k]]++ * STRIDE, from = alive[k] * STRIDE; for (let p = 0; p < STRIDE; p++) S[at + p] = d[from + p]; S[at + 15] += Math.min(0.99, 0.16 + 0.84 * Math.exp(-0.85 * over));
+      const at = count[key[k]]++ * STRIDE, from = alive[k] * STRIDE; for (let p = 0; p < STRIDE; p++) S[at + p] = d[from + p]; S[at + 15] += Math.min(0.99, 0.20 + 0.80 * Math.exp(-1.05 * over));
     }
     const b = this.buffer; this.plume.geometry.instanceCount = n; this.range.count = n * STRIDE; b.updateRanges.length = 0; b.updateRanges.push(this.range); b.needsUpdate = n > 0;
   }
@@ -124,7 +124,7 @@ export class Particles {
     if (dt > 2e-3) { V.copy(cam.position).sub(this.camLast).divideScalar(dt); if (V.lengthSq() > 4900) V.set(0, 0, 0); this.camVel.lerp(V, 1 - Math.exp(-25 * dt)); this.camLast.copy(cam.position); }
     // Air: mean wind with slow gusts.
     const t = this.now, gust = 1 + 0.28 * Math.sin(t * 0.61) + 0.17 * Math.sin(t * 1.73 + 1), ws = wind.length(); u.uAir.value.copy(wind).multiplyScalar(gust);
-    const D = u.uDrift.value; D.addScaledVector(u.uAir.value, dt); u.uFlakeVel.value.copy(u.uAir.value);
+    u.uDrift.value.addScaledVector(u.uAir.value, dt); u.uFlakeVel.value.copy(u.uAir.value);
     u.uPixel.value = 1.15 / Math.max(320, ctx.renderer.domElement.height);
     this.#patch(ctx.focus.x, ctx.focus.z); if ((this.lightAge -= dt) <= 0) { this.lightAge = 0.5; this.#light(); this.#others(); }
 
@@ -142,7 +142,8 @@ export class Particles {
     }
     // Snow snakes: the ground wind grows with altitude and comes in gusts.
     const blow = ws * (1 + 1.1 * smoothstep(1900, 2700, ctx.focus.y)) * (0.75 + 0.75 * smoothstep(0.1, 0.9, 0.5 + 0.5 * Math.sin(t * 0.23) * Math.sin(t * 0.071 + 1)));
-    const dr = this.driftAmount.value = clamp01(smoothstep(3.2, 11, blow) + 0.25 * fall); this.drift.visible = dr > 0.02;
+    const push = clamp01(this.blast.amount), sweep = u.uSweep.value.copy(u.uAir.value); sweep.x += (this.blast.x - sweep.x) * Math.min(1, push * 3); sweep.z += (this.blast.z - sweep.z) * Math.min(1, push * 3); u.uSwept.value.addScaledVector(sweep, dt);
+    const dr = this.driftAmount.value = clamp01(smoothstep(3.2, 11, blow) + 0.25 * fall + push); this.drift.visible = dr > 0.02;
     this.plume.visible = this.lastDeath > this.now;
   }
 
@@ -182,7 +183,7 @@ export class Particles {
     const m = new THREE.ShaderMaterial({ defines: { ENVMAP_TYPE_CUBE_UV: 1, CUBEUV_TEXEL_WIDTH: 1 / (3 * Math.max(2 ** size, 112)), CUBEUV_TEXEL_HEIGHT: 1 / h, CUBEUV_MAX_MIP: `${size}.0` }, uniforms: { envMap: { value: map }, uDirs: { value: [new THREE.Vector3(0, 1, 0), side.clone(), new THREE.Vector3(-side.x, side.y, -side.z), new THREE.Vector3(0, -1, 0)] } }, vertexShader: 'void main() { gl_Position = vec4( position.xy, 0.0, 1.0 ); }', fragmentShader: PROBE_FRAGMENT, depthTest: false, depthWrite: false, toneMapped: false });
     const rt = new THREE.WebGLRenderTarget(12, 1, { depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }), g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3)), quad = new THREE.Mesh(g, m); quad.frustumCulled = false; const s = new THREE.Scene(); s.add(quad); const px = new Uint8Array(48);
     try {
-      await renderer.compileAsync(s, this.ctx.camera); const old = renderer.getRenderTarget(); renderer.setRenderTarget(rt); renderer.render(s, this.ctx.camera); renderer.setRenderTarget(old); await renderer.readRenderTargetPixelsAsync(rt, 0, 0, 12, 1, px);
+      const into = (run) => { const old = renderer.getRenderTarget(); renderer.setRenderTarget(rt); try { return run(); } finally { renderer.setRenderTarget(old); } }; await into(() => renderer.compileAsync(s, this.ctx.camera)); into(() => renderer.render(s, this.ctx.camera)); await renderer.readRenderTargetPixelsAsync(rt, 0, 0, 12, 1, px);
       const v = (i) => (px[i * 4] + px[i * 4 + 1] / 255 + px[i * 4 + 2] / 65025) / 255 * 8, c = [0, 1, 2, 3].map((k) => new THREE.Vector3(v(k * 3), v(k * 3 + 1), v(k * 3 + 2))); return c.every((q) => q.x + q.y + q.z > 1e-4) ? c : null;
     } catch (e) { console.warn('[verticale] snow light', e?.message ?? e); return null; } finally { rt.dispose(); m.dispose(); g.dispose(); }
   }
@@ -191,15 +192,18 @@ export class Particles {
   #light() {
     const { env, u } = this.ctx, sun = this.u.uSnowSun.value, top = this.u.uSnowAmb.value, low = this.u.uSnowLow.value, c = this.shade;
     sun.copy(u.uSunColor.value).divideScalar(Math.PI); const Y = 0.2126 * sun.x + 0.7152 * sun.y + 0.0722 * sun.z; sun.lerp(V.set(Y, Y, Y), 0.3);                    // colour washes out after many bounces between grains
-    if (c) { top.copy(c[0]).multiplyScalar(0.94); low.copy(c[1]).add(c[2]).multiplyScalar(0.36).addScaledVector(c[3], 0.22); } else { top.copy(u.uSkyColor.value); low.copy(top).multiplyScalar(0.9); }
-    this.u.uSnowBounce.value.copy(sun).multiplyScalar(0.14 * clamp01((env.keyDir ?? env.sunDir).y * 1.6));
+    if (c) { // the ground here, tilted as it is, white as fresh snow, with the same bias towards the sun as world/terrain/snow.glsl.js; slightly brighter, because a cloud is lit from all around
+      const p = this.ctx.focus, L = env.keyDir ?? env.sunDir, h = Math.hypot(L.x, L.z) || 1, n = this.ctx.map.normal(p.x, p.z, N, 4), across = (n.x * L.x + n.z * L.z) / h, k = 1.12 * (0.84 + 0.46 * (across * h + n.y * 0.3) / Math.hypot(h, 0.3));
+      top.copy(c[0]).add(c[3]).multiplyScalar(0.5).addScaledVector(V.copy(c[0]).sub(c[3]), 0.5 * n.y).addScaledVector(V.copy(c[1]).sub(c[2]), 0.52 * across); top.x *= 0.915 * k; top.y *= 0.935 * k; top.z *= 0.955 * k; low.copy(c[1]).add(c[2]).multiplyScalar(0.14).addScaledVector(top, 0.62);
+    } else { top.copy(u.uSkyColor.value); low.copy(top).multiplyScalar(0.9); }
+    this.u.uSnowBounce.value.copy(sun).multiplyScalar(0.24 * clamp01((env.keyDir ?? env.sunDir).y * 1.6));
   }
 
   // ---------------------------------------------------------------- skier
   #skier(e, dt, main) {
     const s = e.state, { ctx, q } = this, v = s.speed, now = this.now;
     if (!main) { const far = s.pos.distanceTo(ctx.camera.position); if (far > 160) { e.skis[0].on = e.skis[1].on = false; return; } }
-    const scale = q * (main ? 1 : 0.45), pow = clamp01(Math.max(s.surface.powder ?? 0, 0.32 * (ctx.env.snowfall ?? 0))), hard = 1 - pow, rock = s.surface.rock ?? 0;
+    const scale = q ** 0.6 * (main ? 1 : 0.45), pow = clamp01(Math.max(s.surface.powder ?? 0, 0.32 * (ctx.env.snowfall ?? 0))), hard = 1 - pow, rock = s.surface.rock ?? 0;
     const total = Math.max(0.2, (s.skis[0].load ?? 0.5) + (s.skis[1].load ?? 0.5)), g = clamp(s.load ?? 1, 0, 3);
     // Snow clumps let go irregularly: two rates of flicker on the flow.
     e.gust += dt; const flick = 0.72 + 0.38 * Math.sin(e.gust * 47 + 3 * Math.sin(e.gust * 13)) * Math.sin(e.gust * 21) + 0.22 * Math.sin(e.gust * 7.3);
@@ -211,7 +215,7 @@ export class Particles {
       const side = s.spraySide || 1, along = s.vel.dot(F), lat = s.vel.dot(R) * side, edge = Math.abs(ski.edge), w = clamp((ski.load ?? 0.5) / total, 0, 1) * 2;
       const slip = Math.max(0, lat), attack = slip + 0.19 * Math.abs(along) * Math.sin(Math.min(1.3, edge)) * Math.min(1.6, 0.4 + 0.6 * g);      // speed at which the ski ploughs the snow
       m.flow = damp(m.flow, clamp(Math.max(s.spray * (0.35 + 0.65 * Math.min(1, slip / 4 + edge)), smoothstep(1.2, 9, attack)) * w, 0, 1.6), 22, dt);
-      const flow = m.flow * flick * (1 - 0.5 * rock), throwV = 0.9 + attack * lerp(0.92, 0.7, pow), lift = Math.min(6.0, 0.60 + attack * (0.34 + 0.34 * Math.sin(Math.min(1.2, edge))) + pow * 0.8), fast = Math.min(1, 0.35 + v / 14), any = () => (rand() * 4) | 0;
+      const flow = m.flow * flick * (1 - 0.5 * rock), throwV = 0.9 + attack * lerp(0.92, 0.7, pow), lift = Math.min(6.0, 0.60 + attack * (0.34 + 0.34 * Math.sin(Math.min(1.2, edge))) + pow * 0.8), fast = Math.min(1, 0.35 + v / 14), body = Math.min(1, 0.25 + flow), any = () => (rand() * 4) | 0;
       /** Snow thrown off the edge at a point of the ski (`at` m ahead of the boot): `h` 0..1 = low and heavy .. high and light. Neighbours leave in the same jet. */
       const thrown = (a, at, h, carry, f) => {
         const time = now - (1 - a) * dt, jt = 0.62 + 0.76 * jet(time * 21 + at * 2.6 + i * 57) * (0.7 + 0.6 * jet(time * 6.3 + 90 + i * 31));
@@ -220,16 +224,16 @@ export class Particles {
       };
 
       // 1. The heart: snow still packed together as it leaves the edge, opaque, in its own shade.
-      m.core += dt * 210 * scale * flow * fast * (1 + 0.5 * pow); let n = Math.min(m.core | 0, 18); m.core -= n;
+      m.core += dt * 290 * scale * flow * fast * (1 + 0.5 * pow); let n = Math.min(m.core | 0, 24); m.core -= n;
       while (n-- > 0) {
         const a = rand(), h = rand() * rand(); thrown(a, 0.45 - 1.25 * rand(), h, 0.10 + 0.16 * rand(), 0.35 + 0.55 * rand());
-        this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.34 + 0.42 * rand(), 0.12 + 0.08 * rand(), (0.34 + 0.40 * rand()) * (0.8 + 0.05 * attack), 2.6 + 2.2 * rand(), 0.25, any(), (0.62 + 0.36 * rand()) * (1 - 0.35 * pow), sym() * 1.4, PLUME);
+        this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.34 + 0.42 * rand(), 0.12 + 0.08 * rand(), (0.34 + 0.40 * rand()) * (0.8 + 0.05 * attack) * (0.5 + 0.5 * body), 2.6 + 2.2 * rand(), 0.25, any(), (0.62 + 0.36 * rand()) * (1 - 0.35 * pow) * body, sym() * 1.4, PLUME);
       }
       // 2. The fan: grains and crumbs peeled off along the edge, drawn out into streaks.
-      m.grain += dt * 400 * scale * flow * fast * (1 - 0.6 * pow); n = Math.min(m.grain | 0, 32); m.grain -= n;
+      m.grain += dt * 520 * scale * flow * fast * (1 - 0.6 * pow); n = Math.min(m.grain | 0, 40); m.grain -= n;
       while (n-- > 0) {
         const a = rand(), u = rand(), h = u * u; thrown(a, 0.55 - 1.35 * Math.pow(rand(), 0.8), h, (0.10 + 0.16 * rand()) * (0.5 + 0.5 * hard), 0.55 + 0.55 * h + 0.2 * bell());
-        this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.42 + 0.5 * rand(), 0.18 + 0.10 * rand(), 0.42 + 0.50 * rand() + 0.05 * attack, 1.1 + 1.9 * rand(), 0.9, 8 + any(), (0.75 + 0.25 * rand()) * (1 - 0.35 * pow), 0, PLUME);
+        this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.42 + 0.5 * rand(), 0.18 + 0.10 * rand(), 0.42 + 0.50 * rand() + 0.05 * attack, 1.1 + 1.9 * rand(), 0.9, 8 + any(), (0.75 + 0.25 * rand()) * (1 - 0.35 * pow) * body, 0, PLUME);
       }
       // 3. Fine snow carried along, torn into veils.
       m.wisp += dt * (130 + 30 * pow) * scale * flow; n = Math.min(m.wisp | 0, 10); m.wisp -= n;
@@ -242,7 +246,7 @@ export class Particles {
       while (n-- > 0) {
         const a = rand(); thrown(a, -0.5 * rand(), 0.25 + 0.5 * rand(), 0.2, 0.8 * rand());
         this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 1.2 + 1.3 * rand(), 0.35, 1.3 + 1.1 * rand() + 0.6 * pow, 6 + 7 * rand(), 0, rand() < 0.4 ? 14 : 4 + any(), 0.13 + 0.12 * rand(), sym() * 0.5, PLUME);
-        this.emit(P.x, P.y, P.z, V.x * 1.1, V.y, V.z * 1.1, (1 - a) * dt, 0.55 + 0.4 * rand(), 0.5, 1.5 + 0.8 * rand() + 0.08 * attack, 2.6, 0, rand() < 0.4 ? any() : 4 + any(), 0.34 * Math.min(1, flow), 0, SHADOW);
+        this.emit(P.x, P.y, P.z, V.x * 1.1, V.y, V.z * 1.1, (1 - a) * dt, 0.55 + 0.4 * rand(), 0.5, 1.5 + 0.8 * rand() + 0.08 * attack, 2.6, 0, rand() < 0.4 ? any() : 4 + any(), 0.52 * Math.min(1, flow), 0, SHADOW);
       }
       // 5. Lumps and single grains on their own flight, seen one by one.
       m.lump += dt * scale * Math.max(0, flow - 0.12) * (150 + 14 * Math.min(8, slip * 2)) * (1 - 0.6 * pow); n = Math.min(m.lump | 0, 14); m.lump -= n;
@@ -256,8 +260,8 @@ export class Particles {
         while (n-- > 0) {
           const a = rand(), lr = rand() < 0.5 + 0.4 * flow * side ? 1 : -1, h = Math.pow(rand(), 1.4), rise = (1.1 + 0.15 * v) * (0.7 + 0.4 * g) * (0.6 + 0.8 * jet((now - (1 - a) * dt) * 13 + i * 40));
           P.copy(m.last).lerp(ski.pos, a).addScaledVector(F, 0.75 - 0.6 * rand()).addScaledVector(R, lr * 0.1).addScaledVector(N, 0.10);
-          V.copy(F).multiplyScalar(along * (0.26 + 0.32 * rand())).addScaledVector(R, lr * (0.5 + 0.10 * v) * (0.4 + 1.1 * rand())).addScaledVector(N, rise * (0.3 + h)); const fine = rand(), op = Math.min(1.2, press + 0.35);
-          if (fine < 0.22) this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.5 + 0.6 * rand(), 0.18, 0.5 + 0.5 * rand(), 1.8 + 2 * rand(), 0.7, 8 + any(), (0.45 + 0.35 * rand()) * Math.min(1, op), 0, PLUME);
+          V.copy(F).multiplyScalar(along * (0.26 + 0.32 * rand())).addScaledVector(R, lr * (0.5 + 0.10 * v) * (0.4 + 1.1 * rand())).addScaledVector(N, rise * (0.3 + h)); const fine = rand(), op = Math.min(1.2, press + 0.45);
+          if (fine < 0.16) this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.5 + 0.6 * rand(), 0.18, 0.5 + 0.5 * rand(), 1.8 + 2 * rand(), 0.7, 8 + any(), (0.40 + 0.35 * rand()) * Math.min(1, op), 0, PLUME);
           else if (fine < 0.62) this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.6 + 0.9 * rand(), 0.24, (0.75 + 0.95 * rand()) * (0.75 + 0.35 * g), 2.6 + 2.4 * rand(), 0.15, any(), (0.24 + 0.34 * rand()) * op, sym() * 1.2, PLUME);
           else this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.8 + 1.2 * rand(), 0.35, (1.1 + 1.2 * rand()) * (0.8 + 0.3 * g), 3 + 3 * rand(), 0.3, 4 + any(), (0.20 + 0.20 * rand()) * op, sym(), PLUME);
           if (rand() < 0.05) this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.6 + 0.4 * rand(), 0.4, 1.3 + 0.7 * rand(), 3, 0, 4 + any(), 0.35 * op, 0, SHADOW);
@@ -295,9 +299,9 @@ export class Particles {
     else {
       const any = (rand() * 4) | 0, kind = rand(), g = 0.7 + 0.45 * k;
       if (kind < 0.36) this.emit(x, y, z, vx * 1.25, vy * 1.2, vz * 1.25, 0, 0.45 + 0.55 * rand(), 0.2, (0.6 + 0.6 * rand()) * g, 1.6 + 2 * rand(), 0.8, 8 + any, 0.9, 0, PLUME);
-      else if (kind < 0.76) this.emit(x, y, z, vx, vy, vz, 0, 0.5 + 0.9 * rand(), 0.22 + 0.15 * rand(), (0.6 + 0.8 * rand()) * g, 2.6 + 3 * rand(), 0.15, any, 0.55 + 0.4 * rand(), sym() * 1.2, PLUME);
+      else if (kind < 0.70) this.emit(x, y, z, vx, vy, vz, 0, 0.45 + 0.75 * rand(), 0.22 + 0.15 * rand(), (0.6 + 0.9 * rand()) * g, 2.6 + 3 * rand(), 0.15, any, 0.30 + 0.45 * rand(), sym() * 1.2, PLUME);
       else this.emit(x, y, z, vx, vy, vz, 0, 0.9 + 1.2 * rand(), 0.35, (1.0 + 1.1 * rand()) * g, 3.5 + 3.5 * rand(), 0.2, 4 + any, 0.24 + 0.2 * rand(), sym() * 0.9, PLUME);
-      if (rand() < 0.12) this.emit(x, y, z, vx, vy, vz, 0, 0.7 + 0.6 * rand(), 0.6, 1.7 + 0.9 * k, 3, 0, rand() < 0.5 ? any : 4 + any, 0.42, 0, SHADOW);
+      if (rand() < 0.12) this.emit(x, y, z, vx, vy, vz, 0, 0.5 + 0.4 * rand(), 0.6, 1.7 + 0.9 * k, 3, 0, rand() < 0.5 ? any : 4 + any, 0.30, 0, SHADOW);
     }
   }
 

@@ -74,14 +74,14 @@ def ship(im):
     return Image.fromarray(np.vstack([np.asarray(Image.fromarray(p, "L").resize((big, big), Image.LANCZOS))[m:m + SHIP, m:m + SHIP] for p in planes]), "L")
 
 
-def save(name, tile, h, extra, clip=99.6, quality=80):
-    """h in metres, tile in metres."""
+def save(name, tile, h, extra, clip=99.6, quality=80, tone=None):
+    """h in metres, tile in metres. tone: written in the place of the height."""
     px = tile / N
     gx = (np.roll(h, -1, 1) - np.roll(h, 1, 1)) / (2 * px); gy = (np.roll(h, -1, 0) - np.roll(h, 1, 0)) / (2 * px)
     s = float(np.percentile(np.hypot(gx, gy), clip))
     lo, hi = np.percentile(h, [.3, 99.7])
     enc = lambda g: np.clip(127.5 + 127.5 * g / s, 0, 255)
-    im = np.concatenate([enc(gx), enc(gy), np.clip((h - lo) / (hi - lo), 0, 1) * 255, np.clip(extra, 0, 1) * 255]).round().astype(np.uint8)
+    im = np.concatenate([enc(gx), enc(gy), np.clip((h - lo) / (hi - lo) if tone is None else tone, 0, 1) * 255, np.clip(extra, 0, 1) * 255]).round().astype(np.uint8)
     path = os.path.join(OUT, name + ".webp")
     ship(im).save(path, quality=quality, method=6)
     meta = json.load(open(os.path.join(OUT, "layers.json"))) if os.path.exists(os.path.join(OUT, "layers.json")) else {}
@@ -138,49 +138,75 @@ def scrape():
     save("scrape", T, h, np.clip(plate * .8 + .1 + .06 * s2, 0, 1), quality=58)
 
 
+def joints(r, cols, rows, amp, wx, wy, lean=.5, wide=.45, tall=.55):
+    """Rock split by near vertical joints into `cols` pillars, each broken at its own heights into about `rows` blocks; periodic. Every block stands out by
+    its own amount (amp metres) and leans a little; most lean out, so that their tops make ledges. Returns height, crack (0 at a joint), id."""
+    def cuts(n, spread):
+        c = np.cumsum(r.uniform(1 - spread, 1 + spread, n)); return c / c[-1]
+    u = (X + wx) % 1; v = (Y + wy) % 1; e = cuts(cols, wide); i = np.minimum(np.searchsorted(e, u, side="right"), cols - 1); lo = np.concatenate([[0], e[:-1]])
+    fu = (u - lo[i]) / (e[i] - lo[i]); du = np.minimum(fu, 1 - fu) * (e[i] - lo[i]) * cols
+    H = np.zeros((N, N)); dv = np.zeros((N, N)); fv = np.zeros((N, N)); ID = np.zeros((N, N))
+    for c in range(cols):
+        n = max(1, int(round(rows * r.uniform(.6, 1.5)))); k = cuts(n, tall); k0 = np.concatenate([[0], k[:-1]]); m = i == c; w = (v[m] + r.random()) % 1
+        j = np.minimum(np.searchsorted(k, w, side="right"), n - 1); f = (w - k0[j]) / (k[j] - k0[j]); val = r.random(n); tu = r.normal(0, .45, n); tv = r.normal(lean, .4, n)
+        H[m] = (val[j] - .5 + tu[j] * (fu[m] - .5) + tv[j] * (f - .5)) * amp; dv[m] = np.minimum(f, 1 - f) * (k[j] - k0[j]) * rows; fv[m] = f; ID[m] = r.random(n)[j]
+    return H, sst(0, .09, np.minimum(du, dv)), ID
+
+
+def facets(r, n, size, tall=1.6, slope=1.0, wx=0, wy=0):
+    """Broken faces: a net of random triangles, about n across the tile, tall times as high as wide, corners in and out by chance, so that planes meet in creases as in
+    fractured rock. size = metres per tile, slope = typical slope of a plane. Periodic. Returns height in metres."""
+    from scipy.interpolate import LinearNDInterpolator
+    m = max(2, int(round(n / tall))); i, j = np.meshgrid(np.arange(n), np.arange(m)); c = np.stack([(i.ravel() + .5 * (j.ravel() % 2) * (m % 2 == 0) + r.uniform(.08, .92, n * m)) / n, (j.ravel() + r.uniform(.08, .92, n * m)) / m], 1) % 1
+    z = r.uniform(-1, 1, n * m); C = np.concatenate([c + [a, b] for a in (-1, 0, 1) for b in (-1, 0, 1)]); q = 1.6 / min(n, m); keep = np.all((C > -q) & (C < 1 + q), 1)
+    f = LinearNDInterpolator(C[keep] * [1, 1 / tall], np.tile(z, 9)[keep]); return f(np.stack([(X + wx) % 1, (Y + wy) % 1 / tall], -1)) * slope * size / n * .62
+
+
 def rock():
-    """7 m: fractured alpine rock: faceted blocks at three sizes, cracks, weathering. extra = tone."""
-    r = np.random.default_rng(21); T = 7.0
-    wx, wy = field(r, 3, 60, -1.2) * 9, field(r, 3, 60, -1.2) * 9; h = 0; tone = 0
-    for n, amp, st in ((26, .30, (1, 1.7)), (150, .10, (1, 1.5)), (1100, .026, (1, 1.3))):
-        a, b, v, pl = cells(r, n, st); crack = sst(0, .10, b - a)
-        q = (v * .9 + pl * .75) * amp - (1 - crack) * amp * .30
-        h = h + warp(q, wx, wy); tone = tone + warp(v, wx, wy) * (.22 if n < 500 else .12)
-    h = h + .005 * field(r, 30, 400, -1.1) + .05 * field(r, 2, 20, -1.4)
-    h = gaussian_filter(h, 1.6, **wrap)
-    tone = .30 + tone + .10 * field(r, 3, 120, -1.1) + .05 * field(r, 100, 480, -.2)
-    save("rock", T, h, tone, 98.5)
+    """7 m of alpine rock seen close: slabs and corners at three sizes, a few open joints, grain. extra = tone."""
+    r = np.random.default_rng(21); T = 7.0; w = lambda a, hi: a * field(r, 3, hi, -1.3)
+    h = facets(r, 7, T, 1.5, 1.1, w(.006, 40), w(.006, 40)) + facets(r, 22, T, 1.3, .9, w(.002, 80), w(.002, 80)) + facets(r, 64, T, 1.2, .6)
+    j, k, v = joints(r, 6, 4, .12, .02 * np.sin(2 * np.pi * (Y + .3)) + w(.004, 60), .02 * np.sin(2 * np.pi * (X + .7)) + w(.004, 60)); h = h + j - (1 - k) * .05
+    h = h + .0045 * field(r, 30, 420, -1.0) + .03 * field(r, 2, 16, -1.5); h = gaussian_filter(h, 1.1, **wrap)
+    save("rock", T, h, 0.54 + (v - .5) * .16 - (1 - k) * .30 * sst(-.3, .9, field(r, 2, 20, -1)) + .09 * field(r, 3, 160, -1.0) + .05 * field(r, 3, 60, -1.0, ax=1, ay=6) + .05 * field(r, 100, 480, -.2), 98.5, quality=68)
 
 
 def cliff():
-    """260 m of rock face, u = along the contour, v = up: buttresses, couloirs, dipping ledges, blocks. extra = where snow holds."""
-    r = np.random.default_rng(33); T = 260.0
-    wx, wy = field(r, 2, 40, -1.3) * 13, field(r, 2, 40, -1.3) * 13; h = 0
-    for n, amp, st in ((22, 22, (1, .55)), (170, 7.5, (1, .8)), (1300, 2.4, (1, 1.1)), (9000, .8, (1, 1.3))):
-        a, b, v, pl = cells(r, n, st); crack = sst(0, .14, b - a)
-        h = h + warp((v * .8 + pl * .8) * amp - (1 - crack) * amp * .22, wx, wy)
-    g = np.abs(warp(field(r, 2, 14, -1.0, ax=1, ay=4.0), wx, wy * 0)); gully = np.exp(-(g / .16) ** 2)      # narrow couloirs up the face
-    lay = Y * 13 + X * 2 + field(r, 2, 14, -1.5) * .6; f = lay - np.floor(lay); st = np.where(f < .78, f / .78, (1 - f) / .22)
-    amp = np.clip(.3 + .6 * field(r, 2, 10, -1), 0, 1.3)
-    h = h - 9 * gaussian_filter(gully, 2.5, **wrap) + 3.2 * amp * gaussian_filter(st, 1.0, **wrap) + .25 * field(r, 60, 420, -.8)
-    h = gaussian_filter(h, 1.3, **wrap)
+    """260 m of rock face, u = along the contour, v = up: buttresses and corners, slabs, benches that step back, a few couloirs. In the place of the height: tone, dark in the cracks. extra = where snow holds."""
+    r = np.random.default_rng(33); T = 260.0; w = lambda a, hi: a * field(r, 2, hi, -1.4)
+    h = facets(r, 5, T, 1.9, 1.25, w(.010, 30), w(.010, 30)) + facets(r, 14, T, 1.8, 1.1, w(.004, 50), w(.004, 50)) + facets(r, 42, T, 1.5, .85, w(.0015, 90), w(.0015, 90)) + facets(r, 130, T, 1.2, .5)
+    dip = .040 * np.sin(2 * np.pi * (X + .2)) + .018 * np.sin(2 * np.pi * (2 * X + .6)) + w(.006, 40)
+    tone = .56
+    for c, q, amp, shade in ((9, 7, 3.4, .20), (31, 26, 1.2, .16), (84, 70, .45, .12)):
+        a, k, v = joints(r, c, q, amp, .02 * np.sin(2 * np.pi * (Y + r.random())) + w(.004, 40), dip, lean=.6); open1 = (1 - k) * sst(-.3, .9, field(r, 2, 30, -1)); h = h + a - open1 * amp * .25; tone = tone + (v - .5) * shade - open1 * .42
+    g = np.abs(field(r, 2, 9, -1.0, ax=1, ay=5.0)); gully = np.exp(-(g / .10) ** 2) * sst(-.4, .8, field(r, 1, 5, -1))      # narrow couloirs up the face
+    h = h - 5 * gaussian_filter(gully, 3, **wrap) + .10 * field(r, 60, 420, -.8); h = gaussian_filter(h, 1.0, **wrap)
     up = (np.roll(h, 1, 0) - np.roll(h, -1, 0)) / (2 * T / N)           # rows go up the face
     hollow = gaussian_filter(h, 9, **wrap) - h
-    e = .42 + .13 * np.clip(gaussian_filter(up, 1.5, **wrap), -2, 2) + .05 * np.clip(hollow, -5, 7) + .35 * gaussian_filter(gully, 2, **wrap)
-    save("cliff", T, h, e, 98.5)
+    e = .40 + .17 * np.clip(gaussian_filter(up, 1.6, **wrap), -1.5, 2.2) + .04 * np.clip(hollow, -5, 7) + .35 * gaussian_filter(gully, 2, **wrap)
+    save("cliff", T, h, e, 98.5, quality=64, tone=tone - .030 * np.clip(hollow, -5, 6) + .05 * field(r, 4, 200, -.9))
 
 
 def forest():
-    """190 m of conifer forest from above: crowns as soft cones of all sizes, clearings. extra = crown (1) or ground (0)."""
-    r = np.random.default_rng(41); T = 190.0; m = N / T; h = np.zeros((N, N), np.float32); mask = np.zeros_like(h); dens = field(r, 3, 24, -.8)
-    for k in range(5200):
-        cx, cy = r.random(2) * N
-        if dens[int(cy), int(cx)] < -.9 + .9 * r.random(): continue
-        H = 6 + 18 * r.random() ** 1.3; R = H * r.uniform(.12, .20) * m; q = int(R * 1.3) + 2
-        ii = np.arange(int(cx) - q, int(cx) + q + 1); jj = np.arange(int(cy) - q, int(cy) + q + 1)
-        dx, dy = ii[None, :] - cx, jj[:, None] - cy; d = np.hypot(dx, dy) / R; th = np.arctan2(dy, dx); d = d * (1 + .14 * np.sin(th * 5 + r.random() * 6)); z = np.clip(1 - d, 0, 1) ** .8 * H
-        g = np.ix_(jj % N, ii % N); h[g] = np.maximum(h[g], z); mask[g] = np.maximum(mask[g], sst(1.0, .75, d))
-    save("forest", T, gaussian_filter(h, .8, **wrap), mask, 97)
+    """256 m of mountain forest seen from across the valley, u = along the contour, v = up, made of the pictures of the trees of the game (assets/nature/impostor_*.webp):
+    slope x = sideways normal, slope y = how white with snow, height = light that reaches the bough, extra = how open the wood must be for this place to lose its trees."""
+    r = np.random.default_rng(41); T = 256.0; m = N / T; A = os.path.join(OUT, "..", "nature"); read = lambda n, s: np.asarray(Image.open(os.path.join(A, f"impostor_{n}.webp")).convert("RGB").resize((2048, 2048), Image.BILINEAR), np.float32) / 255
+    rgb, al, nr = read("rgb", 2048), read("a", 2048)[..., 0], read("n", 1024); cards = {}
+    out = np.zeros((N, N, 3), np.float32); out[..., 0] = .5; out[..., 1] = .8; out[..., 2] = .35; rank = np.ones((N, N), np.float32); kinds = [0, 1, 1, 2, 2, 2, 3, 5, 5, 7]; tall = [9, 17, 25, 21, 15, 17, 13, 19]
+    P = [(r.random(), r.random()) for _ in range(5200)]; P.sort(key=lambda q: -q[1])                                        # the highest on the slope are the farthest
+    for cx, cy in P:
+        k = kinds[r.integers(len(kinds))]; az = int(r.integers(8)); H = tall[k] * r.uniform(.55, 1.15); hp = max(6, int(round(H * m))); wp = max(3, hp // 2); hue = r.uniform(.75, 1.2)
+        key = (k, az, hp)
+        if key not in cards:
+            box = np.s_[k * 256:(k + 1) * 256, az * 128:(az + 1) * 128]; f = lambda a: np.asarray(Image.fromarray(a[box]).resize((wp, hp), Image.BOX))
+            cards[key] = (np.clip(f(al) * 1.5, 0, 1), f(al * nr[..., 0]), f(al * rgb.mean(-1)), np.maximum(f(al), 1e-3))
+        a, n, w, d = cards[key]; n, w = n / d, w / d; t = np.linspace(1, 0, hp)[:, None]; side = np.abs(np.linspace(-1, 1, wp))[None, :]
+        lit = np.clip(.30 + .75 * t ** .8, 0, 1) * (1 - .25 * (1 - side))
+        ii = (int(cx * N) + np.arange(wp) - wp // 2) % N; jj = (int(cy * N) + hp - 1 - np.arange(hp)) % N; g = np.ix_(jj, ii)          # row 0 of a card is its top, rows of the layer go up
+        q = np.stack([n * np.ones_like(a), np.clip(w * hue, 0, 1), lit * np.ones_like(a)], -1); out[g] = out[g] * (1 - a[..., None]) + q * a[..., None]; z = r.random(); rank[g] = np.where(a > .4, np.minimum(rank[g], z), rank[g])
+    soft = lambda k, b: gaussian_filter(out[..., k], b, **wrap)      # nobody sees this wood from nearer than 500 m: needles would only cost bytes
+    im = np.concatenate([soft(0, 1.1), soft(1, .9), soft(2, .5), np.clip(rank, 0, 1)]) * 255; path = os.path.join(OUT, "forest.webp"); ship(im.round().astype(np.uint8)).save(path, quality=58, method=6)
+    meta = json.load(open(os.path.join(OUT, "layers.json"))); meta["forest"] = dict(tile=T, slope=1, height=1); json.dump(meta, open(os.path.join(OUT, "layers.json"), "w"), indent=1, sort_keys=True); print("forest", os.path.getsize(path) // 1024, "kB")
 
 
 def macro():

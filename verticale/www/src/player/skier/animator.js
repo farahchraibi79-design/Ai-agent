@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { clamp, clamp01, lerp, smoothstep } from '../../core/math.js';
 import { Bank, SpringQ } from './anim/springs.js';
-import { ARM, F, D, CU, PY, TP, TY, TR, GY, GP, COUNT, RATE } from './anim/channels.js';
+import { ARM, F, D, CU, PY, TP, TY, TR, GY, GP, SKI, SZ, COUNT, RATE } from './anim/channels.js';
 import { Sense } from './anim/sense.js';
 import { Gestures } from './anim/gestures.js';
 import { Ground } from './anim/ground.js';
@@ -17,12 +17,12 @@ import { Rig } from './anim/rig.js';
 import { Body } from './anim/body.js';
 import { Hands } from './anim/hands.js';
 
-const G = new THREE.Vector3(), Q = new THREE.Quaternion(), P = new THREE.Quaternion(), E = new THREE.Euler(), FAR = 90 * 90, COAST = 1 / 24;
+const G = new THREE.Vector3(), Q = new THREE.Quaternion(), P = new THREE.Quaternion(), E = new THREE.Euler(), FAR = 90 * 90, COAST = 1 / 24, FORWARD = 0.28;                            // m: in first person the skis run a little ahead, so that he sees their tips
 
 export class Animator {
   constructor(skier) {
     this.skier = skier; this.lite = skier.lod > 0; const ctx = skier.ctx; this.sense = new Sense(ctx); this.rig = new Rig(skier); this.bank = new Bank(COUNT); this.bank.w.set(RATE); this.busy = new Gestures(ctx, this.lite); this.ground = new Ground(); this.air = new Air();
-    this.fall = new Fall(this.rig, ctx); this.body = new Body(this.rig, this.bank, this.fall); this.hands = new Hands(this.rig, this.bank, this.body, this.fall, this.lite); this.gaze = new SpringQ(); this.frame = new THREE.Quaternion(); this.breath = 0; this.wait = 0; this.at = new THREE.Vector3(); this.first = true; /** Lag of hem, hood and backpack behind the chest (m, world), read by skier.js. */ this.sway = new THREE.Vector3(); this.swayV = new THREE.Vector3(); this.chest = new THREE.Vector3(); this.chestV = new THREE.Vector3();
+    this.fall = new Fall(this.rig, ctx); this.body = new Body(this.rig, this.bank, this.fall); this.hands = new Hands(this.rig, this.bank, this.body, this.fall, this.lite); this.gaze = new SpringQ(); this.frame = new THREE.Quaternion(); this.breath = 0; this.wait = 0; this.at = new THREE.Vector3(); this.first = true; /** Lag of hem, hood and backpack behind the chest (m, world), read by skier.js. */ this.sway = new THREE.Vector3(); this.swayV = new THREE.Vector3(); this.chest = new THREE.Vector3(); this.chestV = new THREE.Vector3(); this.seen = new THREE.Vector3(1e9, 0, 0);
   }
   celebrate(kind = 'gold') { this.busy.celebrate(String(kind)); }
   cheer() { this.busy.celebrate('cheer'); }
@@ -39,8 +39,12 @@ export class Animator {
   #pose(dt, S, s) {
     const { bank, rig, busy, fall, body, hands } = this, { t, x, k } = bank; rig.cut = S.cut; rig.dt = dt; rig.moved.copy(this.frame).invert().premultiply(S.q); if (rig.moved.w < 0.97 || body.w > 0.5) rig.moved.identity(); this.frame.copy(S.q);
     fall.update(dt, S, s, S.cut ? null : body); busy.update(dt, S, s); t.fill(0); k.fill(1); this.ground.apply(t, k, S, s, busy); this.air.apply(t, k, S, s, busy); if (busy.party) this.ground.celebrate(t, k, S, busy.party); this.#life(dt, t, S);
-    x[TY] -= S.dHeading; x[PY] -= S.dHeading * 0.7; bank.step(dt, S.cut); x[TY] = clamp(x[TY], -1.35, 1.35); x[PY] = clamp(clamp(x[PY], x[TY] - 0.72, x[TY] + 0.72), -0.75, 0.75);      // the chest does not follow a pivot of the skis by itself
-    body.skis(dt, S, s); body.trunk(dt, S, busy); this.#head(dt, S, s); for (let i = 0; i < 2; i++) hands.update(i, dt, S, s, busy); for (let i = 0; i < 2; i++) rig.leg(i, body.skiPos[i], body.skiQuat[i]); body.weigh(dt, S); rig.write(); for (let i = 0; i < 2; i++) this.#board(this.skier.skis[i], i); if (!this.lite) this.#hang(dt, S.cut);
+    if (hands.lens.w > 0 && !S.mode) for (const g of SKI) t[g + SZ] -= FORWARD * hands.lens.w; x[TY] -= S.dHeading; x[PY] -= S.dHeading * 0.7; bank.step(dt, S.cut); x[TY] = clamp(x[TY], -1.35, 1.35); x[PY] = clamp(clamp(x[PY], x[TY] - 0.72, x[TY] + 0.72), -0.75, 0.75);      // the chest does not follow a pivot of the skis by itself
+    body.skis(dt, S, s); body.trunk(dt, S, busy); this.#head(dt, S, s); if (!this.lite) this.#eyes(dt, S); for (let i = 0; i < 2; i++) hands.update(i, dt, S, s, busy); for (let i = 0; i < 2; i++) rig.leg(i, body.skiPos[i], body.skiQuat[i]); body.weigh(dt, S); rig.write(); for (let i = 0; i < 2; i++) this.#board(this.skier.skis[i], i); if (!this.lite) this.#hang(dt, S.cut);
+  }
+  /** Camera on the goggles: tells the hands where the lens is, moved along with him since the last picture. */
+  #eyes(dt, S) {
+    const L = this.hands.lens, cam = this.skier.ctx.camera, on = this.skier.inside && cam && cam.position.distanceToSquared(this.seen) < 2.5; L.w = on ? (S.cut || !(L.w > 0) ? 1 : Math.min(1, L.w + dt * 3)) : 0; if (on) { L.pos.subVectors(cam.position, this.seen).add(S.com); L.q.copy(cam.quaternion); L.y = Math.tan((cam.fov * Math.PI) / 360); L.x = L.y * cam.aspect; } this.seen.copy(S.com);
   }
   /** What hangs from the shoulders is pulled along by a soft spring. */
   #hang(dt, cut) {

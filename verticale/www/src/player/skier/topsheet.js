@@ -7,14 +7,14 @@ const shade = (c, k) => `#${new THREE.Color(c).multiplyScalar(k).getHexString()}
 const DESIGNS = {
   /** Contour lines of a ridge between two flat fields. */
   arete(g, [a, b, c]) {
-    g.fillStyle = a; g.fillRect(0, 0, TOP, H); const r = rng(7); g.fillStyle = b; g.beginPath(); g.moveTo(0, 470); for (let i = 0; i <= 12; i++) g.lineTo((i / 12) * TOP, 470 - 260 * Math.sin((i / 12) * 2.6) * (0.75 + 0.35 * r()) - i * 9); g.lineTo(TOP, 900); g.lineTo(0, 760); g.fill();
-    g.strokeStyle = c; for (let k = 0; k < 9; k++) { g.lineWidth = 1 + (k % 3 === 0 ? 1 : 0); g.beginPath(); for (let i = 0; i <= 24; i++) { const x = (i / 24) * TOP, y = 640 + k * 17 + 24 * Math.sin(i * 0.45 + k * 0.32) - i * 5; i ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke(); }
+    g.fillStyle = a; g.fillRect(0, 0, TOP, H); const r = rng(7); g.fillStyle = b; g.beginPath(); g.moveTo(0, 410); for (let i = 0; i <= 12; i++) g.lineTo((i / 12) * TOP, 410 - 200 * Math.sin((i / 12) * 2.6) * (0.75 + 0.35 * r()) - i * 9); g.lineTo(TOP, 540); g.lineTo(0, 470); g.fill();
+    g.strokeStyle = c; for (let k = 0; k < 9; k++) { g.lineWidth = 1 + (k % 3 === 0 ? 1 : 0); g.beginPath(); for (let i = 0; i <= 24; i++) { const x = (i / 24) * TOP, y = 430 + k * 17 + 24 * Math.sin(i * 0.45 + k * 0.32) - i * 5; i ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke(); }
     g.fillStyle = c; g.fillRect(0, 1520, TOP, 46); g.fillStyle = b; g.fillRect(0, 1574, TOP, 8);
   },
-  /** Racing chevrons. */
+  /** Racing chevrons: the colour of the suit from tip to tail, white only as lines. */
   course(g, [a, b, c]) {
     g.fillStyle = a; g.fillRect(0, 0, TOP, H); g.fillStyle = b; g.fillRect(0, 0, TOP, 230); for (let k = 0; k < 4; k++) { g.beginPath(); g.moveTo(0, 300 + k * 90); g.lineTo(TOP / 2, 250 + k * 90); g.lineTo(TOP, 300 + k * 90); g.lineTo(TOP, 345 + k * 90 - k * 8); g.lineTo(TOP / 2, 295 + k * 90 - k * 8); g.lineTo(0, 345 + k * 90 - k * 8); g.fill(); }
-    g.fillStyle = c; g.fillRect(0, 1470, TOP, 330); g.fillStyle = b; g.fillRect(0, 1800, TOP, H - 1800);
+    g.fillStyle = c; g.fillRect(0, 236, TOP, 9); g.fillRect(0, 1556, TOP, 9); g.fillRect(0, 1812, TOP, 9); g.fillStyle = b; g.fillRect(0, 1821, TOP, H - 1821);
   },
   bandes(g, [a, b, c]) {
     g.fillStyle = a; g.fillRect(0, 0, TOP, H); g.save(); g.beginPath(); g.rect(0, 0, TOP, H); g.clip(); g.translate(TOP / 2, 620); g.rotate(-0.42); for (const [y, h, k] of [[-300, 120, b], [-160, 34, c], [-110, 12, b], [240, 60, b], [312, 16, c]]) { g.fillStyle = k; g.fillRect(-200, y, 400, h); } g.restore(); g.fillStyle = b; g.fillRect(0, 1700, TOP, 90); g.fillStyle = c; g.fillRect(0, 1798, TOP, 10);
@@ -31,13 +31,17 @@ const DESIGNS = {
     g.globalAlpha = 1; g.fillStyle = a; g.fillRect(0, 0, TOP, 330); g.fillStyle = b; g.fillRect(0, 330, TOP, 18); g.fillRect(0, 1720, TOP, H);
   },
 };
-/** design: { design, colors: [3] }. Returns a CanvasTexture. */
-export function topsheet({ design = 'arete', colors }) {
-  const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d', { willReadFrequently: true }), [a, b, c] = colors; g.fillStyle = '#101114'; g.fillRect(0, 0, W, H); (DESIGNS[design] ?? DESIGNS.arete)(g, colors);
+const dim = (c) => { const k = new THREE.Color(c); return k.r * 0.3 + k.g * 0.59 + k.b * 0.11; };
+/** design: { design, colors: [3] }. small: half the size, for skiers seen from further away. Returns a CanvasTexture. */
+export function topsheet({ design = 'arete', colors }, small = false) {
+  const k = small ? 0.5 : 1, cv = document.createElement('canvas'); cv.width = W * k; cv.height = H * k; const g = cv.getContext('2d', { willReadFrequently: true }), [a, b, c] = colors; g.scale(k, k); g.fillStyle = '#101114'; g.fillRect(0, 0, W, H); (DESIGNS[design] ?? DESIGNS.arete)(g, colors);
+  // interface plate under the boot: dark on every ski, so that it never melts into the snow under the bindings
+  const ink = [a, b, c].reduce((p, q) => (dim(q) < dim(p) ? q : p)), plate = dim(ink) < 0.06 ? ink : '#17191d'; g.fillStyle = plate; g.beginPath(); g.moveTo(0, 838); g.lineTo(TOP / 2, 800); g.lineTo(TOP, 838); g.lineTo(TOP, 1420); g.lineTo(TOP / 2, 1458); g.lineTo(0, 1420); g.fill();
+  g.fillStyle = 'rgba(255,255,255,.10)'; for (const y of [862, 872, 1386, 1396]) g.fillRect(14, y, TOP - 28, 3); g.fillStyle = dim(a) > 0.03 ? a : b; g.fillRect(12, 890, 5, 480); g.fillRect(TOP - 17, 890, 5, 480);
   // word marks between binding and tail, and on the shovel, read from the tail as on real skis
-  const mark = (y, px, i) => { const d = g.getImageData(TOP / 2 | 0, y, 1, 1).data; g.save(); g.translate(TOP / 2, y); g.rotate(-Math.PI / 2); g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `700 ${px}px Archivo, "Helvetica Neue", Arial, sans-serif`; g.fillStyle = d[0] * 0.3 + d[1] * 0.6 + d[2] * 0.1 > 120 ? '#15171b' : '#f1f1ee'; g.fillText('VERTICALE', 0, i); g.restore(); };
+  const mark = (y, px, i) => { const d = g.getImageData((TOP / 2) * k | 0, y * k | 0, 1, 1).data; g.save(); g.translate(TOP / 2, y); g.rotate(-Math.PI / 2); g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `700 ${px}px Archivo, "Helvetica Neue", Arial, sans-serif`; g.fillStyle = d[0] * 0.3 + d[1] * 0.6 + d[2] * 0.1 > 120 ? '#15171b' : '#f1f1ee'; g.fillText('VERTICALE', 0, i); g.restore(); };
   mark(1690, 50, 3); mark(560, 40, 3);
-  g.fillStyle = 'rgba(255,255,255,.14)'; g.fillRect(0, 0, 3, H); g.fillRect(TOP - 3, 0, 3, H);
+  g.fillStyle = 'rgba(10,12,16,.72)'; g.fillRect(0, 0, 6, H); g.fillRect(TOP - 6, 0, 6, H);      // a dark rim: the outline of the ski against the snow
   // side walls, then the base: black sintered plastic with a light wax sheen and a coloured tip
   g.fillStyle = '#15161a'; g.fillRect(TOP, 0, 64, H); g.fillStyle = b; g.fillRect(TOP + 34, 0, 6, H); g.fillStyle = '#0c0d0f'; g.fillRect(192, 0, 64, H); g.fillStyle = b; g.fillRect(200, 60, 48, 250); g.fillRect(200, 1700, 48, 200);
   const t = new THREE.CanvasTexture(cv); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;

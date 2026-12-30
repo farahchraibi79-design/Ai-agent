@@ -10,7 +10,7 @@ import { Spring, log, exp } from './springs.js';
 const V = () => new THREE.Vector3(), Qn = () => new THREE.Quaternion(), two = (f) => [f(), f()], pair = () => new Float64Array(2);
 const A = V(), B = V(), X = V(), Y = V(), Z = V(), H = V(), K = V(), Q = Qn(), P = Qn(), M = new THREE.Matrix4(), E = new THREE.Euler();
 export const GRIP = [new THREE.Vector3(0.030, -0.078, -0.004), new THREE.Vector3(-0.030, -0.078, -0.004)], POLE = 1.128;                      // palm in the hand frame, palm to tip
-const TILT = 24 * DEG, SHAFT = new THREE.Vector3(0, Math.sin(TILT), Math.cos(TILT)), REST = Math.PI / 2 - TILT, SLIP = 58 * DEG;               // direction of the shaft in the fist, its angle to the forearm
+const TILT = 24 * DEG, SHAFT = new THREE.Vector3(0, Math.sin(TILT), Math.cos(TILT)), REST = Math.PI / 2 - TILT, SLIP = 58 * DEG, TWIST = 15;               // direction of the shaft in the fist, its angle to the forearm; rad/s: how fast a leg may roll about itself
 const SPINE = { x0: -22 * DEG, x1: 8 * DEG, y: 14 * DEG, z: 12 * DEG }, NECK = { x0: -20 * DEG, x1: 35 * DEG, y: 35 * DEG, z: 20 * DEG };
 
 /** Clamp with a soft shoulder of width m. */
@@ -59,8 +59,11 @@ export class Rig {
     const l = A.dot(X.crossVectors(Y, Z)), long = Math.sqrt(Math.max(0.04, L1 * L1 - l * l)) + L2, over = r / long - 0.960, short = 0.43 - r; this.tight[i] = over > 0 ? ((over * over) / (over + 0.014)) * long / r : short > 0 ? -(short * short) / (short + 0.03) / r : 0; this.pull[i].copy(Y).multiplyScalar(-u).addScaledVector(Z, -f);   // nearly straight: how much of the leg to give back, along it; negative when he sits on his heels
     this.knee[i].copy(a).addScaledVector(Y, L2 * Math.cos(phi)).addScaledVector(Z, L2 * Math.sin(phi)); return (this.gap[i] = this.knee[i].distanceTo(hip) - L1);
   }
-  /** Axis of the knee: across the ski, seen from the bone; when the two line up (falls) the last one is kept. Result in A. */
-  #hinge(last, R, y) { A.copy(R).addScaledVector(y, -R.dot(y)); const l = A.length(), w = this.cut ? 1 : Math.min(1, l / 0.4); A.multiplyScalar(w / Math.max(l, 1e-6)).addScaledVector(last, 1 - w).addScaledVector(y, -A.dot(y)).normalize(); last.copy(A); }
+  /** Axis of the knee: across the ski, seen from the bone y; when the two line up (falls) the last one is kept, and it never turns over from one picture to the next. Result in A. */
+  #hinge(last, R, y) {
+    A.copy(R).addScaledVector(y, -R.dot(y)); const l = A.length(), w = this.cut ? 1 : Math.min(1, l / 0.4); A.multiplyScalar(w / Math.max(l, 1e-6)).addScaledVector(last, 1 - w).addScaledVector(y, -A.dot(y)).normalize();
+    if (!this.cut && this.dt > 0) { K.copy(last).addScaledVector(y, -last.dot(y)); const m = K.length(); if (m > 0.05) { K.multiplyScalar(1 / m); const a = Math.atan2(B.crossVectors(K, A).dot(y), K.dot(A)), top = TWIST * this.dt; if (Math.abs(a) > top) A.copy(K).applyAxisAngle(y, a < 0 ? -top : top); } } last.copy(A);
+  }
   leg(i, ski, quat) {
     const g = clamp(this.bend(i, ski, quat), -0.03, 0.03), hip = this.hip[i], k = this.knee[i], R = H.set(1, 0, 0).applyQuaternion(quat); this.stretch[i] = g; Y.subVectors(hip, k).normalize(); this.#hinge(this.axis[i], R, Y); basis(A, Y, this.qTh[i]); // the shin starts where the thigh really ends, so the boot is always on its ski
     B.copy(hip).addScaledVector(Y, -this.L1 - g); Y.subVectors(B, this.ankle[i]); this.shin[i] = Y.length(); Y.normalize(); this.#hinge(this.axis[i + 2], R, Y); basis(A, Y, this.qSh[i]); this.qFo[i].copy(quat);

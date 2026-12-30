@@ -11,9 +11,15 @@ function nodes(file) { const b = gunzipSync(readFileSync(DIR + file)), n = b.rea
 
 test('nature assets: every species and rock, triangle budgets, at most 6 MB', async () => {
   const { KINDS } = await game('world/vegetation.js'), trees = nodes('trees.glb'), rocks = nodes('rocks.glb');
-  for (const k of KINDS) { assert.ok(trees[`${k}_0`].tris > 2500 && trees[`${k}_0`].tris < 7600, `${k} near ${trees[`${k}_0`].tris}`); assert.ok(trees[`${k}_1`].tris < 1100, `${k} mid`); assert.ok(trees[`${k}_0`].cell >= trees[`${k}_0`].H); }
+  for (const k of KINDS) { assert.ok(trees[`${k}_0`].tris > 2500 && trees[`${k}_0`].tris < 7600, `${k} near ${trees[`${k}_0`].tris}`); assert.ok(trees[`${k}_1`].tris < 1100, `${k} mid`); if (k !== 'larch') assert.ok(trees[`${k}_2`].tris > trees[`${k}_0`].tris && trees[`${k}_2`].tris < 16000, `${k} close ${trees[`${k}_2`].tris}`); assert.ok(trees[`${k}_0`].cell >= trees[`${k}_0`].H); }
   for (const k of ['boulder', 'block', 'slab', 'outcrop', 'fin', 'ledges', 'stones']) assert.ok(rocks[`${k}_0`].tris <= 1500 && rocks[`${k}_2`].tris < 100);
   const size = readdirSync(DIR).reduce((s, f) => s + statSync(DIR + f).size, 0); assert.ok(size < 6e6, `${size} bytes`);
+});
+
+test('attributes stored as planes come out again', async () => {
+  const { unplane } = await game('world/nature/planes.js'), rows = 5, cols = 3, a = Int16Array.from([0, -5, 32767, 7, 9, -32768, -1, 300, 4, 0, 0, 1, 12, -12, 32000]), src = new Uint8Array(rows * cols * 2);
+  for (let c = 0; c < cols; c++) for (let i = 0; i < rows; i++) { const d = ((a[i * cols + c] - (i ? a[(i - 1) * cols + c] : 0)) << 16) >> 16, z = ((d << 1) ^ (d >> 31)) & 0xffff; src[c * 2 * rows + i] = z & 255; src[(c * 2 + 1) * rows + i] = z >> 8; }
+  assert.deepEqual(unplane(src, new Int16Array(rows * cols), rows, cols), a);
 });
 
 test('rocks: deterministic, off the runs, away from gates and jumps', async () => {

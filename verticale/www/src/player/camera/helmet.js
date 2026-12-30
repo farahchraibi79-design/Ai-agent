@@ -8,12 +8,12 @@ import { AngleSpring, Glide, Operator, Spring } from './spring.js';
 import { smoothHeight } from './ground.js';
 import { Line } from './line.js';
 
-const DEG = Math.PI / 180, EYES = new THREE.Vector3(0, 0.05, -0.13), PALM = new THREE.Vector3(0, -0.07, 0), E = new THREE.Vector3(), H = new THREE.Vector3(), AHEAD = 0.07, ROOM = 0.29;   // m: eyes in the frame of the head bone, clearance of the lens, distance to keep from the gloves
+const DEG = Math.PI / 180, EYES = new THREE.Vector3(0, 0.05, -0.13), PALM = new THREE.Vector3(0, -0.07, 0), E = new THREE.Vector3(), H = new THREE.Vector3(), BACK = 0.14, DROP = -0.02;   // m: eyes in the frame of the head bone; the lens sits behind and below them (the body around it is not drawn from inside)
 
 export class Helmet extends Operator {
   constructor(ctx) {
     super(ctx); this.line = new Line(ctx); const S = () => new Spring(), G = () => new Glide(), A = () => new AngleSpring();
-    this.x = G(); this.y = G(); this.z = G(); this.yaw = A(); this.pitch = S(); this.roll = S(); this.fov = S(); this.spin = A(); this.flip = A(); this.trust = S(); this.look = S(); this.fall = S(); this.up = S(); this.lift = S(); this.vx = S(); this.vz = S(); this.course = 0;
+    this.x = G(); this.y = G(); this.z = G(); this.yaw = A(); this.pitch = S(); this.roll = S(); this.fov = S(); this.spin = A(); this.flip = A(); this.trust = S(); this.look = S(); this.fall = S(); this.up = S(); this.ahead = S(); this.vx = S(); this.vz = S(); this.course = 0;
   }
   cut(s, out) { this.fresh = true; this.line.reset(); this.course = s.heading; this.update(0, s, out); this.fresh = false; }
   /** Eyes of the model, or their usual place when there is no model. */
@@ -33,9 +33,15 @@ export class Helmet extends Operator {
     // eyes on the line: into the turn first, then to the next gate
     const L = this.line.read(x, z, this.course, vh), trust = this.go(this.trust, L.trust, 2.5), lead = s.crashed ? 0 : clamp(s.curve * vh, -1.5, 1.5), look = this.go(this.look, clamp(wrapAngle(L.heading - this.course) * trust * 0.35 + lead * 0.24, -0.42, 0.42), 4.5), yaw = this.go(this.yaw, this.course, 9) + look;
     const ux = Math.sin(yaw), uz = -Math.cos(yaw), far = clamp(vh * 0.9, 9, 26), slope = Math.atan2(smoothHeight(map, x + ux * far, z + uz * far, ux, uz, 6) - smoothHeight(map, x, z, ux, uz, 6), far), portrait = smoothstep(1.25, 0.55, camera.aspect);
-    const fast = smoothstep(4, 34, vh), pitch = this.go(this.pitch, slope * 0.92 - (lerp(18, 13, portrait) * (1 - 0.32 * fast) + 7 * this.go(this.up, s.airborne ? 1 : 0, 3.5)) * DEG * (1 - fall), 5);
+    const fast = smoothstep(4, 34, vh), half = Math.atan(Math.min(2 / camera.aspect, Math.tan(this.go(this.fov, lerp(90, 92, portrait) + (calm ? 1 : 4) * fast, 3) * DEG * 0.5)));
+    const level = -Math.atan(0.82 * Math.tan(half)), dip = slope * 0.92 - (22 + 5 * this.go(this.up, s.airborne ? 1 : 0, 3.5)) * DEG * (1 - fall), pitch = this.go(this.pitch, Math.max(dip, Math.min(level, slope * 0.92)), 5);        // skis and gloves at the bottom, but the mountains across the valley stay in the picture
     const spin = this.go(this.spin, s.airborne && !calm ? s.air.yaw : 0, 18), flip = this.go(this.flip, s.airborne && !calm ? s.air.pitch : 0, 18), roll = this.go(this.roll, calm ? 0 : lerp(0.4 * s.lean + (s.airborne ? 0.6 * s.air.roll : 0), 0.35 * Math.sign(s.lean || 1), fall), 7);
-    out.fov = 2 * Math.atan(Math.min(1.66 / camera.aspect, Math.tan(this.go(this.fov, lerp(82, 90, portrait) + (calm ? 1 : 4) * fast, 3) * DEG * 0.5))) / DEG; out.yaw = yaw + spin; out.pitch = clamp(pitch, -1.3, 1) + flip; out.roll = roll;
-    const c = Math.cos(out.pitch) * AHEAD, lx = Math.sin(out.yaw) * c, ly = Math.sin(out.pitch) * AHEAD, lz = -Math.cos(out.yaw) * c, lift = this.go(this.lift, clamp((ROOM - this.gloves(e.x + lx, e.y + ly, e.z + lz)) * 1.1, 0, 0.2), 5); out.pos.set(x + lx, y + ly + lift, z + lz); out.near = 0.05; const low = map.height(out.pos.x, out.pos.z) + 0.32; if (out.pos.y < low) out.pos.y = low;
+    out.fov = (2 * half) / DEG; out.yaw = yaw + spin; out.pitch = clamp(pitch, -1.3, 1) + flip; out.roll = roll; out.near = 0.05;
+    const cp = Math.cos(out.pitch), sp = Math.sin(out.pitch), sy = Math.sin(out.yaw), cy = Math.cos(out.yaw), b = -BACK * cp + DROP * sp; out.pos.set(x + sy * b, y - BACK * sp - DROP * cp, z - cy * b); const more = this.go(this.ahead, this.#shoulders(out, half, camera.aspect), 9); out.pos.x += sy * cp * more; out.pos.y += sp * more; out.pos.z -= cy * cp * more; const low = map.height(out.pos.x, out.pos.z) + 0.32; if (out.pos.y < low) out.pos.y = low;
+  }
+  /** The trunk is not drawn from here, so nobody may see where the sleeves begin: how far (m) the lens must move forward to have both shoulders behind it. Only happens in tricks. */
+  #shoulders(out, half, aspect) {
+    const R = this.ctx.game?.skier?.pose?.rig?.shoulder; if (!R) return 0; const cp = Math.cos(out.pitch), sp = Math.sin(out.pitch), sy = Math.sin(out.yaw), cy = Math.cos(out.yaw), ty = Math.tan(half), tx = ty * aspect; let need = 0;
+    for (let i = 0; i < 2; i++) { const x = R[i].x - out.pos.x, y = R[i].y - out.pos.y, z = R[i].z - out.pos.z, f = (x * sy - z * cy) * cp + y * sp, r = x * cy + z * sy, u = y * cp - (x * sy - z * cy) * sp; if (f > 0 && Math.abs(r) < f * tx + 0.12 && Math.abs(u) < f * ty + 0.12) need = Math.max(need, f + 0.05); } return Math.min(need, 0.42);
   }
 }

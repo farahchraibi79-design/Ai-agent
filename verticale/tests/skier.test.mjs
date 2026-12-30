@@ -18,6 +18,9 @@ test('outfits', async () => {
   const { OUTFITS } = await load('player/skier/outfits.js'); assert.ok(OUTFITS.length >= 8); assert.equal(new Set(OUTFITS.map((o) => o.id)).size, OUTFITS.length); const hex = /^#[0-9a-f]{6}$/i;
   for (const o of OUTFITS) { assert.ok(o.name && o.text && o.swatch.length === 3, o.id); for (const c of [...o.swatch, ...o.cloth, ...o.pants, ...o.helmet, ...o.frame, ...o.lens, ...o.gloves, ...o.boots, ...o.ski.colors, ...o.pole, ...(o.pack ?? []), ...(o.bibColors ?? [])]) assert.match(c, hex, o.id); if (o.suit === 'race') assert.ok(o.bib > 0 && o.bibColors.length === 2); }
 });
+test('race day: every outfit has its suit, with a bib and dark ski tips', async () => {
+  const { OUTFITS, raceKit } = await load('player/skier/outfits.js'), hex = /^#[0-9a-f]{6}$/i, bibs = new Set(); for (const o of OUTFITS) { const k = raceKit(o); assert.equal(k.suit, 'race', o.id); assert.equal(raceKit(o), k, 'the same object every time'); assert.ok(k.bib > 0 && k.pack == null, o.id); bibs.add(k.bib); for (const c of [...k.cloth, ...k.bibColors, ...k.helmet, ...k.gloves, ...k.boots, ...k.ski.colors]) assert.match(c, hex, o.id); if (o.suit !== 'race') assert.notEqual(k, o); } assert.equal(bibs.size, OUTFITS.length, 'nobody shares a number');
+});
 test('a leg closes on the boot whatever the edge angle', async () => {
   const THREE = await import('three'), { solveLeg, ANKLE } = await load('player/skier/ik.js'); const g = glb('skier.glb'), bones = {}; for (const i of g.skins[0].joints) { const b = new THREE.Bone(); b.name = g.nodes[i].name; b.position.fromArray(g.nodes[i].translation); bones[b.name] = b; } for (const n of g.nodes) for (const c of n.children ?? []) if (bones[n.name] && bones[g.nodes[c].name]) bones[n.name].add(bones[g.nodes[c].name]);
   for (const edge of [-1, -0.4, 0, 0.6, 1.05]) for (const h of [0.62, 0.8, 0.94]) {

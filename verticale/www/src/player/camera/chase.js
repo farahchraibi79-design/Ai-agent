@@ -28,7 +28,7 @@ export class Chase extends Operator {
     const portrait = this.go(this.tall, smoothstep(1.25, 0.55, camera.aspect), 6);
     // ---- the subject
     const X = s.com.x, Z = s.com.z; if (!cut && Math.hypot(X - this.lx, Z - this.lz) > 0.6 + vh * dt * 2.5) this.jumped(X - this.lx, Z - this.lz); this.lx = X; this.lz = Z;
-    if (cut) { this.px.set(X, v.x); this.pz.set(Z, v.z); } const rough = this.go(this.rough, clamp01((s.surface?.mogul ?? 0) * 1.4), 1.5), firm = lerp(5.8, 3.9, rough), px = this.track(this.px, X, firm), pz = this.track(this.pz, Z, firm); // among moguls he bounces, the camera floats
+    if (cut) { this.px.set(X, v.x); this.pz.set(Z, v.z); } const rough = this.go(this.rough, clamp01((s.surface?.mogul ?? 0) * 1.4), 1.5), firm = lerp(5.8, 2.3, rough), px = this.track(this.px, X, firm), pz = this.track(this.pz, Z, firm); // among moguls he bounces, the camera floats
     // ---- where he goes, and where the course goes
     const vx = this.px.v, vz = this.pz.v, vs = Math.hypot(vx, vz); if (!s.crashed) this.course = vs > 0.3 ? s.heading + wrapAngle(headingOf(vx, vz) - s.heading) * smoothstep(0.3, 2.5, vs) : s.heading;
     const L = this.line.read(px, pz, this.course, vh), lead = clamp(s.crashed ? 0 : s.curve * vh, -1.6, 1.6), trust = this.go(this.trust, L.trust, 2.5), onto = wrapAngle(L.heading - this.course - lead * 0.3);
@@ -36,17 +36,17 @@ export class Chase extends Operator {
     // ---- the frame: distance, height, lens. In the start gate he comes closer with every beep.
     const hold = this.ctx.game?.mode, wait = hold?.holding ? clamp(hold.countdown || 0, 0, 3.7) : 0;
     const wide = lerp(0, 1.15, portrait), dist = this.go(this.dist, lerp(4.55 + 0.6 * fast + wide - 0.4 * s.tuck, 2.75 + 0.5 * fast + wide * 0.6 - 0.2 * s.tuck, low) + 1.3 * air + 2.4 * fall + 0.4 * wait, 2.6);
-    const high = this.go(this.high, lerp(2.08 + 0.25 * fast + 0.3 * portrait - 0.42 * s.tuck, 0.74 + 0.1 * fast + 0.12 * portrait - 0.1 * s.tuck, low) + 0.9 * fall, 3);
+    const high = this.go(this.high, lerp(2.08 + 0.25 * fast + 0.3 * portrait - 0.42 * s.tuck, 0.74 + 0.1 * fast + 0.12 * portrait - 0.1 * s.tuck + 0.32 * rough, low) + 0.9 * fall, 3);
     const tan = Math.tan(this.go(this.fov, lerp(56 + (calm ? 7 : 15) * fast, 63 + (calm ? 8 : 18) * fast, low) - 4 * fall, 2.4) * DEG * 0.5) * lerp(Math.min(1, (1.9 / Math.max(1.9, camera.aspect)) ** 0.5), 1.3, portrait), half = Math.min(tan, 0.93);
     // ---- the snow under both, seen from far enough to forget the bumps
-    const reach = lerp(7, 4.5, low), under = smoothHeight(map, px, pz, ux, uz, reach), rise = clamp(s.com.y - under - BODY, -1.5, 14), py = this.track(this.py, under + BODY + rise * lerp(0.4, lerp(0.72, 0.81, low), air), lerp(lerp(5.5, 4, rough), 7, low));
+    const reach = lerp(7, lerp(4.5, 7, rough), low), under = smoothHeight(map, px, pz, ux, uz, reach), rise = clamp(s.com.y - under - BODY, -1.5, 14), py = this.track(this.py, under + BODY + rise * lerp(0.4, lerp(0.72, 0.81, low), air), lerp(lerp(5.5, 2.7, rough), lerp(7, 3.4, rough), low));
     // ---- out of the trees
     let cx = px - ux * dist, cz = pz - uz * dist; const y0 = cut ? map.height(cx, cz) + high : this.y.x + this.lift.x + this.crest.x, push = clamp(sidestep(this.ctx, cx, y0, cz, ux, uz, dist, lerp(0.75, 0.45, low)), -2.2, 2.2), side = this.go(this.side, push, 6); cx += uz * -side; cz += ux * side;
-    const y = this.track(this.y, smoothHeight(map, cx, cz, ux, uz, reach) + high + clamp(rise, 0, 6) * 0.42 * air, lerp(4.5, 6, low));
+    const y = this.track(this.y, smoothHeight(map, cx, cz, ux, uz, reach) + high + clamp(rise, 0, 6) * 0.42 * air, lerp(lerp(4.5, 2.9, rough), lerp(6, 3.2, rough), low));
     // ---- never in the snow, also a third of a second from now; and over the hump that hides him
     const gap = lerp(1.05, 0.42, low); let need = 0; for (let k = 0; k <= 3; k++) { const f = Math.min(0.7, (k * vh * 0.12) / dist) * dist; need = Math.max(need, swell(map, cx + ux * f, cz + uz * f) + gap - y - (k ? 0.35 * k * 0.33 : 0)); }
     for (let k = 1; k <= 3; k++) { const t = k / 4, h = swell(map, cx + ux * dist * t, cz + uz * dist * t) + 0.25; need = Math.max(need, (h - (py - 0.3) * t) / (1 - t) - y); }
-    const lift = this.go(this.lift, clamp(need, 0, 5), need > this.lift.x ? 9 : 2.2);
+    const lift = this.go(this.lift, clamp(need, 0, 5), need > this.lift.x ? lerp(9, 5, rough) : 2.2);
     // ---- the line ahead over a roll and over his head
     const far = clamp(vh * 1.9, 16, 48), tx = px + ux * far, tz = pz + uz * far, ty = swell(map, tx, tz) + 0.7, total = far + dist; let see = (py + 0.75 - ty) * (dist / far) + py + 0.75 - y;
     for (let k = 1; k <= 5; k++) { const f = far * (k / 8.5), x = swell(map, px + ux * f, pz + uz * f) + 0.25, d = dist + f; see = Math.max(see, (x - ty) * (d / (total - d)) + x - y); }

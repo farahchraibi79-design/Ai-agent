@@ -18,11 +18,11 @@ test('groomed runs stay smooth, moguls are bumpy, powder has drifts', () => {
   assert.ok(span(off) > 0.6 && span(off) < 4.5 && slope(off) < 0.75, `off piste ${span(off)} ${slope(off)}`);
 });
 
-test('mogul rows follow the run', () => { // bumps repeat about every 4.3 m down the run, whatever its heading
+test('mogul rows follow the run', () => { // bumps repeat about every 5 m down the run, whatever its heading
   const n = 200, g = { w: n, h: n, res: 1, x0: 0, z0: 0 }, a = 0.7, dx = Math.sin(a), dz = Math.cos(a), pts = [-300, -100, 100, 300].map((t) => [100 + dx * t, 100 + dz * t, 200]), d = new Float32Array(n * n); applyRelief(d, g, flat(100, [255, 255, 0]), [{ id: 'a', points: pts }]);
   const at = (x, z) => { const i = x | 0, j = z | 0, u = x - i, v = z - j; return (d[j * n + i] * (1 - u) + d[j * n + i + 1] * u) * (1 - v) + (d[(j + 1) * n + i] * (1 - u) + d[(j + 1) * n + i + 1] * u) * v; };
   const corr = (lag) => { let s = 0, m = 0; for (let o = -30; o <= 30; o += 1.5) for (let t = -40; t < 40; t += 0.5) { const x = 100 + dx * t - dz * o, z = 100 + dz * t + dx * o; s += at(x, z) * at(x + dx * lag, z + dz * lag); m++; } return s / m; };
-  assert.ok(corr(4.3) > corr(2.15) + 0.005, `${corr(4.3)} ${corr(2.15)}`);
+  assert.ok(corr(5) > corr(2.5) + 0.005, `${corr(5)} ${corr(2.5)}`);
 });
 
 test('piste frame: distance across is signed to the right and s grows with the descent', () => {

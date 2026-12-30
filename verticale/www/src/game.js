@@ -31,6 +31,7 @@ import { Particles } from './fx/particles.js';
 import { SkierPhysics } from './player/physics.js';
 import { Skier } from './player/skier.js';
 import { CameraRig } from './player/cameraRig.js';
+import { sunnyStart } from './player/camera/ground.js';
 import { createAutopilot } from './player/autopilot.js';
 import { createMode } from './modes/index.js';
 import { career } from './modes/career.js';
@@ -198,8 +199,7 @@ export class Game {
   /** Menu backdrop: the mountain lives, the skier free-skis, television cameras follow. */
   attract(mapId) {
     if (mapId && mapId !== this.world?.id) return this.loadWorld(mapId, this.world ?? {}).then(() => this.attract()); if (!this.world) return Promise.resolve(); if (this.demo && this.mode && !this.replay) { this.paused = false; return Promise.resolve(); }
-    const list = this.ctx.map.json.pistes, p = list[Math.floor(Math.random() * list.length)]; let L = 0; for (let i = 1; i < p.points.length; i++) L += Math.hypot(p.points[i][0] - p.points[i - 1][0], p.points[i][1] - p.points[i - 1][1]);
-    this.#begin({ mode: 'free', piste: p.id, autopilot: true, demo: true, camera: 'tv', from: L * (0.05 + 0.4 * Math.random()) }); this.mode.onDemoEnd = () => this.transition(() => { this.demo = false; this.attract(); }); this.ctx.bus.emit('attract', { on: true }); return Promise.resolve();
+    this.#begin({ mode: 'free', ...sunnyStart(this.ctx, this.ctx.map.json.pistes), autopilot: true, demo: true, camera: 'tv' }); this.mode.onDemoEnd = () => this.transition(() => { this.demo = false; this.attract(); }); this.ctx.bus.emit('attract', { on: true }); return Promise.resolve();
   }
 
   // ---- pause, replay, photo ----

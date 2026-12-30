@@ -5,14 +5,14 @@
   "tile": 6.0
  },
  "cliff": {
-  "height": 40.01727,
-  "slope": 9.3937,
+  "height": 75.82447,
+  "slope": 3.5633,
   "tile": 260.0
  },
  "forest": {
-  "height": 21.25807,
-  "slope": 8.6309,
-  "tile": 190.0
+  "height": 1,
+  "slope": 1,
+  "tile": 256.0
  },
  "grain": {
   "height": 0.01766,
@@ -20,8 +20,8 @@
   "tile": 1.6
  },
  "rock": {
-  "height": 0.73454,
-  "slope": 5.4554,
+  "height": 1.31363,
+  "slope": 3.0061,
   "tile": 7.0
  },
  "scrape": {

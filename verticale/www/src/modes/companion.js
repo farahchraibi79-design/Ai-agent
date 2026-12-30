@@ -68,10 +68,9 @@ export class Ghost {
 
 /** Ski tracks of a secondary skier, only near the camera. */
 export class Trail {
-  constructor(tracks) { this.tracks = tracks; this.a = [new THREE.Vector3(), new THREE.Vector3()]; this.on = false; }
+  constructor(tracks) { this.tracks = tracks; this.pens = tracks?.pens?.() ?? null; this.on = false; }
   update(s, focus) {
-    if (!this.tracks?.addSegment || s.airborne || s.crashed || Math.abs(s.pos.x - focus.x) + Math.abs(s.pos.z - focus.z) > 90) { this.on = false; return; }
-    for (let i = 0; i < 2; i++) { const p = s.skis[i].pos; if (this.on && this.a[i].distanceToSquared(p) > 0.09) { this.tracks.addSegment(this.a[i], p, 0.07 + Math.min(0.5, Math.abs(s.skid) * 0.8), 0.6, s.edge > 0 ? -1 : 1); this.a[i].copy(p); } else if (!this.on) this.a[i].copy(p); } this.on = true;
+    if (!this.pens) return; const near = Math.abs(s.pos.x - focus.x) + Math.abs(s.pos.z - focus.z) < 90; if (!near || !this.on) this.tracks.lift(this.pens); this.on = near; if (near) this.tracks.follow(this.pens, s, 0.035);
   }
 }
 

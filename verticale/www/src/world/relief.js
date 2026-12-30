@@ -3,7 +3,7 @@
  * Whatever is added here is both skied on and rendered.
  *   off piste  rolls, wind drifts with a soft windward side and a steep lee lip, blocky ledges where the rock mask says so
  *   piste      long gentle waves, a small bank pushed up along the edges
- *   moguls     staggered rows of rounded bumps in the piste frame (3.6 x 4.2 m, 0.5 to 0.8 m deep), troughs zigzag between them
+ *   moguls     staggered rows of rounded bumps in the piste frame (every 5 m, 0.6 to 1 m deep), troughs zigzag between them
  */
 import { pisteFrame } from './terrain/pisteframe.js';
 
@@ -57,17 +57,18 @@ function slab(x, y, p, seed) {
 
 /** Bump field in piste coordinates, about -0.5..0.5 x depth. a = across (m), s = down the run (m). */
 function moguls(a, s) {
-  { const p = a * 0.085, q = s * 0.06; a += 1.5 * gnoise(p, q, 4096, 41); s += 1.3 * gnoise(p, q, 4096, 42); }
-  const W = 4.4, L = 2.15, u = a / W, v = s / L, j0 = Math.round(v); let d1 = 9, d2 = 9, h1 = 1;
+  { const p = a * 0.085, q = s * 0.06; a += 2.2 * gnoise(p, q, 4096, 41); s += 1.8 * gnoise(p, q, 4096, 42); }
+  const W = 5.0, L = 2.5, u = a / W, v = s / L, j0 = Math.round(v); let d1 = 9, d2 = 9, h1 = 1, up = 0;
   for (let j = j0 - 2; j <= j0 + 2; j++) { const o = (j & 1) * 0.5, i0 = Math.round(u - o);
     for (let i = i0 - 1; i <= i0 + 1; i++) {
-      const cx = (i + o + 0.42 * (hash(i, j, 21) - 0.5) - u) * W, cy = (j + 0.75 * (hash(i, j, 22) - 0.5) - v) * L;
-      // Bumps are longer up the hill than down it: the lower face is steep and scraped, the upper one a soft shoulder.
-      const d = Math.sqrt(cx * cx + cy * cy * (cy > 0 ? 0.72 : 1.18));
-      if (d < d1) { d2 = d1; d1 = d; h1 = 0.62 + 0.65 * hash(i, j, 23); } else if (d < d2) d2 = d;
+      const cx = (i + o + 0.38 * (hash(i, j, 21) - 0.5) - u) * W, cy = (j + 0.66 * (hash(i, j, 22) - 0.5) - v) * L, big = 0.86 + 0.28 * hash(i, j, 24);
+      // Bumps are longer up the hill than down it: the lower face is steep, the upper one a soft shoulder.
+      const d = Math.sqrt(cx * cx * 1.12 + cy * cy * (cy > 0 ? 0.70 : 1.15)) / big;
+      if (d < d1) { d2 = d1; d1 = d; h1 = 0.70 + 0.55 * hash(i, j, 23); up = cy; } else if (d < d2) d2 = d;
     } }
-  const edge = smooth(0, 1.5, d2 - d1), dome = 1 - Math.min(1, d1 / 2.25) ** 2;
-  return h1 * (0.55 * dome + 0.45 * edge) - 0.42;
+  // Round on top, cut down to a trough of its own width where the skis pass between two of them.
+  const edge = smooth(0.05, 1.8, d2 - d1), dome = 1 - Math.min(1, d1 / 2.7) ** 2;
+  return h1 * (0.50 * dome + 0.55 * edge + 0.04 * up * edge) - 0.46;
 }
 
 /** What the loop over the grid reads: the tiles, the column of the masks under each column of the grid, a slow modulation. */
@@ -123,7 +124,7 @@ export function addMoguls(data, { w, h, res, x0, z0 }, masks, pistes) {
       const p = a / B, q = b / B; let s, y;
       if (jump) { s = c[0].s + a * res * c[0].dx + b * res * c[0].dz; y = c[0].v - a * res * c[0].dz + b * res * c[0].dx; }
       else { s = (c[0].s * (1 - p) + c[1].s * p) * (1 - q) + (c[2].s * (1 - p) + c[3].s * p) * q; y = (c[0].v * (1 - p) + c[1].v * p) * (1 - q) + (c[2].v * (1 - p) + c[3].v * p) * q; }
-      data[(j + b) * w + i + a] += k * 0.82 * moguls(y, s);
+      data[(j + b) * w + i + a] += k * 0.84 * moguls(y, s);
     }
   }
 }

@@ -8,7 +8,8 @@ import { buildLut } from './post/grade.js';
 import { discardSamples, dropDepth, overwrite } from './targets.js';
 import { DOF, DOWN, FINAL, FINAL_VERT, METER, SHAFTS, UP, VERT } from './post/shaders.js';
 
-const LOOK = { exposure: 1.1, key: 0.4, adapt: [0.92, 1.6], bloom: 0.05, vignette: 0.35, grain: 0.012, streak: 0.4, shafts: 0, grade: {} };
+/** exposure of a picture whose snow has the radiance `key`; the camera makes up for part of the difference in stops (40 % of a small one, 60 % in deep shade), within `adapt`. */
+const LOOK = { exposure: 1.1, key: 0.76, adapt: [0.88, 2.9], clarity: 0.3, bloom: 0.05, vignette: 0.35, grain: 0.012, streak: 0.4, shafts: 0, grade: {} };
 
 export class Post {
   constructor(ctx) {
@@ -20,7 +21,7 @@ export class Post {
     this.karis = mat(DOWN, { t: null, px: new THREE.Vector2() }, { defines: { KARIS: 1 } }); this.down = mat(DOWN, { t: null, px: new THREE.Vector2() });
     this.up = mat(UP, { t: null, px: new THREE.Vector2(), k: 1 }, { transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
     this.shafts = mat(SHAFTS, { t: null, uSun: new THREE.Vector2() });
-    this.u = U({ tScene: null, tBloom: null, tShafts: null, tMeter: null, uAdapt: new THREE.Vector3(), tLut: null, uPx: new THREE.Vector2(), uSun: new THREE.Vector3(), uSunTint: new THREE.Vector3(1, 1, 1), uGrain: new THREE.Vector3(), uExposure: 1, uBloom: 0.05, uSharp: 0.16, uVignette: 0.3, uFade: 1,
+    this.u = U({ tScene: null, tBloom: null, tShafts: null, tMeter: null, uAdapt: new THREE.Vector3(), tLut: null, uPx: new THREE.Vector2(), uSun: new THREE.Vector3(), uSunTint: new THREE.Vector3(1, 1, 1), uGrain: new THREE.Vector3(), uExposure: 1, uBloom: 0.05, uClarity: 0.3, uSharp: 0.16, uVignette: 0.3, uFade: 1,
       uImpact: 0, uAspect: 1, uStreak: 0.4, uShaft: 0, uMotion: new THREE.Vector4(), uSkier: new THREE.Vector4(0.5, 0.5, 0.1, 0.1), uFoe: new THREE.Vector3(), uGround: new THREE.Vector3(0, 1, 0), uRayX: new THREE.Vector3(), uRayY: new THREE.Vector3(), uRayZ: new THREE.Vector3() });
     this.meter = mat(METER, { t: null, k: 1 }, { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor }); this.meterRt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }); this.snap = true; this.eye = new THREE.Vector3(); this.last = new THREE.Vector3();
     this.dof = mat(DOF, { t: null, tDepth: null, uLens: new THREE.Vector4(), uAspect: 1 }); this.finals = new Map(); this.look = null; this.v = new THREE.Vector3(); this.a = new THREE.Vector3(); this.b = new THREE.Vector3(); this.c = new THREE.Vector3(); this.n = 0; this.look = LOOK;
@@ -63,7 +64,7 @@ export class Post {
     this.#view(camera, env, fx, dt); r.autoClear = false;
     const eye = this.eye.setFromMatrixPosition(camera.matrixWorld); if (eye.distanceTo(this.last) > 12) this.snap = true; this.last.copy(eye);
     // Exposure drifts toward the brightness of the picture, like a television camera; at once after a cut.
-    this.meter.uniforms.t.value = src.texture; this.meter.uniforms.k.value = this.snap ? 1 : 1 - Math.exp(-dt / 0.9); this.snap = false; this.#pass(this.meter, this.meterRt, true); u.tMeter.value = this.meterRt.texture; u.uAdapt.value.set(Math.log2(look.key / look.exposure), look.adapt[0], look.adapt[1]);
+    this.meter.uniforms.t.value = src.texture; this.meter.uniforms.k.value = this.snap ? 1 : 1 - Math.exp(-dt / 0.9); this.snap = false; this.#pass(this.meter, this.meterRt, true); u.tMeter.value = this.meterRt.texture; u.uAdapt.value.set(Math.log2(look.key), look.adapt[0], look.adapt[1]);
     const bloom = this.mips.length > 2;
     if (bloom) {
       const M = this.mips; for (let i = 0; i < M.length; i++) { const m = i ? this.down : this.karis; m.uniforms.t.value = src.texture; m.uniforms.px.value.set(1 / src.width, 1 / src.height); this.#pass(m, M[i]); src = M[i]; }
@@ -80,7 +81,7 @@ export class Post {
     const dir = env.lensDir ?? env.sunDir; v.copy(dir).transformDirection(camera.matrixWorldInverse); const front = -v.z;
     if (front > 0.05 && look.lens !== 0) { const sx = (v.x / front) * P[0], sy = (v.y / front) * P[5], out = Math.max(Math.abs(sx), Math.abs(sy)); u.uSun.value.set(sx * 0.5 + 0.5, sy * 0.5 + 0.5, (look.lens ?? 1) * Math.max(0, 1 - Math.max(0, out - 0.98) * 25)); } else u.uSun.value.z = 0;
     const c = this.ctx.u.uSunColor.value, m = Math.max(c.x, c.y, c.z, 1e-4); u.uSunTint.value.copy(c).multiplyScalar((look.veil ?? 1) / m);
-    u.uExposure.value = look.exposure * (env.adapt ?? 1); u.uBloom.value = look.bloom; u.uVignette.value = look.vignette; u.uFade.value = 1 - (fx.fade ?? 0); u.uImpact.value = fx.impact ?? 0; u.uStreak.value = look.streak;
+    u.uExposure.value = look.exposure * (env.adapt ?? 1); u.uBloom.value = look.bloom; u.uClarity.value = look.clarity; u.uVignette.value = look.vignette; u.uFade.value = 1 - (fx.fade ?? 0); u.uImpact.value = fx.impact ?? 0; u.uStreak.value = look.streak;
     this.n = (this.n + 1) % 64; u.uGrain.value.set(look.grain, (this.n * 61.7) % 97, (this.n * 37.3) % 89);
     // Motion streaks: focus of expansion, height above the snow, skier kept sharp.
     const mo = u.uMotion.value; mo.x = 0; if (!s || !(fx.speed > 0.12) || this.ctx.quality.tier === 'low' || this.ctx.motionBlur === false) return;

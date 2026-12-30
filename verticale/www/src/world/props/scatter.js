@@ -21,10 +21,10 @@ export class Kit {
     for (; i < rows; i++) for (let k = 0; k < seg; k++) { const a = b + i * seg + k, d = b + i * seg + (k + 1) % seg; this.I.push(a, a + seg, d, d, a + seg, d + seg); }
     const top = this.vert(x, y1 + r * 0.6, z, 0, 1, 0, u, c.v1 - e, [part, 0, emit, 0]), o = b + rows * seg; for (let k = 0; k < seg; k++) this.I.push(o + k, top, o + (k + 1) % seg); return this;
   }
-  /** Upright cloth in the plane z, facing -z (two-sided material). flutter: function(u, v) -> amplitude in metres. */
-  cloth(x0, x1, y0, y1, z, cell, { nx = 1, ny = 1, part = 0, flutter = null, emit = 0, mirror = false } = {}) {
+  /** Upright cloth in the plane z, printed on both sides: it reads the right way round from either (see prints.js). flutter: function(u, v) -> amplitude in metres. */
+  cloth(x0, x1, y0, y1, z, cell, { nx = 1, ny = 1, part = 0, flutter = null, emit = 0 } = {}) {
     const c = this.atlas.get(cell), b = this.n;
-    for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) { const s = i / nx, t = j / ny, q = mirror ? s : 1 - s; this.vert(x0 + (x1 - x0) * s, y0 + (y1 - y0) * t, z, 0, 0, -1, c.u0 + (c.u1 - c.u0) * q, c.v0 + (c.v1 - c.v0) * t, [part, flutter ? flutter(s, t) : 0, emit, 0]); }
+    for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) { const s = i / nx, t = j / ny; this.vert(x0 + (x1 - x0) * s, y0 + (y1 - y0) * t, z, 0, 0, -1, c.u0 + (c.u1 - c.u0) * (1 - s), c.v0 + (c.v1 - c.v0) * t, [part, flutter ? flutter(s, t) : 0, emit, -c.u0 - c.u1]); }
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const a = b + j * (nx + 1) + i; this.I.push(a, a + nx + 1, a + 1, a + 1, a + nx + 1, a + nx + 2); } return this;
   }
   /** Disc facing -z. */

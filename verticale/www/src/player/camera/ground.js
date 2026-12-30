@@ -1,4 +1,4 @@
-/** What a camera knows about the mountain: smoothed snow, clearance, trees and buildings around it, lines of sight. No allocation per call. */
+/** What a camera knows about the mountain: smoothed snow, clearance, trees and buildings around it, lines of sight, sun and scenery. No allocation per call. */
 import { clamp, clamp01, smoothstep } from '../../core/math.js';
 
 const N = 4, W = Array.from({ length: N + 1 }, (_, k) => 0.5 + 0.5 * Math.cos((Math.PI * k) / (N + 1))), SUM = W[0] + 2 * W.slice(1).reduce((a, b) => a + b, 0);
@@ -80,4 +80,35 @@ export function sight(ctx, x, y, z, tx, ty, tz, woods = true) {
     if (woods && obstacles && over < 34) { S.hit = false; obstacles.query(S.x, S.z, Math.min(6, 1.5 + S.half), blocks); if (S.hit) return t; }
   }
   return 1;
+}
+
+// ---- light and scenery, for the cameras that choose their own place --------------------------------------------------------------------
+/** 1 in the sun .. 0 in the shadow of a mountain, 1 m above the snow. Without a sun (night, snowfall, fog) every place is as good as another: 1. */
+export function sunny(ctx, x, y, z) {
+  const { map, env } = ctx, s = env?.keyDir ?? env?.sunDir; if (!s || env.night || (env.weather && env.weather !== 'clear')) return 1; if (s.y < 0.01) return 0; let v = 1;
+  for (let d = 9; d < 16000 && v > 0; d *= 1.36) { const up = y + 1 + s.y * d; if (up > 4900) break; v = Math.min(v, clamp01(0.5 + (up - map.height(x + s.x * d, z + s.z * d)) / (1 + d * 0.02))); } return v;
+}
+/** How far one sees past the subject P, just over his head, from the lens C: metres, Infinity for the sky. Where the look ends is written into `at`. */
+export function vista(ctx, C, P, at) {
+  const dx = P.x - C.x, dy = P.y + 1.2 - C.y, dz = P.z - C.z, l = Math.hypot(dx, dy, dz) || 1; for (let d = 7; d < 9000; d *= 1.5) { at.x = P.x + (dx / l) * d; at.y = P.y + 1.2 + (dy / l) * d; at.z = P.z + (dz / l) * d; if (at.y > 4900) break; if (at.y < ctx.map.height(at.x, at.z)) return d; } return Infinity;
+}
+
+const F = { x: 0, z: 0, ux: 0, uz: 0, far: 0, half: 0, frame: 0, block: 0 };
+function near(o) {
+  const dx = o.x - F.x, dz = o.z - F.z, a = dx * F.ux + dz * F.uz; if (a < 1.2 || a > F.far * 0.85) return; const t = Math.abs(dx * F.uz - dz * F.ux) / (a * F.half);
+  if (o.kind === 'net') { if (t < 0.5) F.block++; return; } if (o.kind === 'building') { if (t < 0.6) F.block += 2; return; } if (t > 0.3 && t < 1.05) F.frame++;
+}
+/** What stands between the lens C and the subject P: `frame` things at the sides of the picture (gates, trees, people), `block` nets and walls across the middle. half: tangent of half the width of the picture. */
+export function foreground(ctx, C, P, half) {
+  F.frame = F.block = 0; if (!ctx.obstacles) return F; F.x = C.x; F.z = C.z; const dx = P.x - C.x, dz = P.z - C.z, l = (F.far = Math.hypot(dx, dz) || 1); F.ux = dx / l; F.uz = dz / l; F.half = half; const r = Math.min(14, l * 0.45); ctx.obstacles.query(C.x + F.ux * r, C.z + F.uz * r, r, near); return F;
+}
+
+/**
+ * Where the menu film should begin: a stretch of some piste that lies in the sun for the next `metres`, at random among the good ones. Returns { piste: id, from: metres from the top }.
+ */
+export function sunnyStart(ctx, pistes, random = Math.random, metres = 420) {
+  let best = null, top = -1; for (let n = 0; n < 14; n++) {
+    const p = pistes[Math.floor(random() * pistes.length)], P = p.points; let L = 0; for (let i = 1; i < P.length; i++) L += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); const from = L * (0.05 + 0.4 * random()); let s = 0, lit = 0, k = 0;
+    for (let i = 1; i < P.length && s < from + metres; i++) { s += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); if (s >= from + k * 70) { k++; lit += sunny(ctx, P[i][0], ctx.map.height(P[i][0], P[i][1]), P[i][1]); } } const v = k ? lit / k : 0; if (v > top) { top = v; best = { piste: p.id, from }; } if (v > 0.85) break;
+  } return best;
 }

@@ -20,7 +20,7 @@ SITES = {
             dict(id="mur", name="Le Mur des Aiguilles", level="noire", width=42, sigma=40, tree=.6, gr=(.3, .48, .6), gmax=.56, stiff=2500,
                  way=[(96, -1846), (330, -1770), (600, -1570)], runout=45),
             dict(id="bosses", name="Les Bosses du Col", level="noire", width=34, sigma=30, tree=.6, gr=(.3, .62, .8), gmax=.72, stiff=1500,
-                 way=[(-668, -1218), (-588, -1121), (-420, -1240), (-150, -1330)], mogul=(290, 540), runout=40),
+                 way=[(-668, -1218), (-588, -1121), (-420, -1240), (-150, -1330)], mogul=(70, 590), swap=290, runout=40),
             dict(id="parsa", name="Boulevard de Planpraz", level="bleue", rmin=95, width=46, sigma=36, tree=.6, gr=(.14, .26, .35), gmax=.4, stiff=3000,
                  way=[(-200, -930), (330, -1230), (640, -1440)], park=True, runout=40),
         ],

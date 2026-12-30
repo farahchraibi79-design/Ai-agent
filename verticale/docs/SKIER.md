@@ -6,7 +6,7 @@ Built from the CC0 MakeHuman base mesh by the scripts of `tools/skier/` (see the
 ## Runtime API
 
 ```js
-new Skier(ctx, { outfit = 0, ski = 'allmountain', lod = 0 })   // lod 1: skier_lod.glb, 2 draw calls for the body, for everybody but the hero
+new Skier(ctx, { outfit = 0, ski = 'allmountain', lod = 0 })   // lod 1: skier_lod.glb, 2 draw calls for the body, for everybody but the hero; within 12 m of the lens he gets the hero's meshes (two skiers at most)
 await skier.init(); skier.update(dt, state); skier.setVisible(v); skier.setOutfit(i); skier.setSkis(id); skier.dispose();
 skier.bones.hand_R      // THREE.Bone by name. The bones live in world space: root and pelvis.parent are identity, pelvis.position is a world position
 skier.skis[0 | 1]       // left | right ski group, world space: position on the base of the ski under the boot centre, tip -Z, +Y out of the snow
@@ -19,8 +19,11 @@ skier.mats.sway.value   // Vector3, m, world: lag of hem, hood and backpack behi
 skier.pose              // Animator (animator.js); anything with update(dt, state) will do. skier.pose.first = true forgets the past
 skier.celebrate(kind)   // 'gold' | 'silver' | 'bronze' | 'record': arms in the air while he stops, then out of breath. Shown again in the replay
 skier.cheer()           // a fist in the air without stopping (big trick)
-skier.setFirstPerson(on) // head, goggles and hood not drawn (camera on the goggles); their shadow stays
+skier.setFirstPerson(on) // head, hood, backpack and trunk not drawn (camera on the goggles), arms and legs are; the shadow stays whole
 ```
+**Race day.** `setOutfit(i)` shows an outfit as it is. When a run starts (`run:start`) on a course of `sl gs dh`, duel included, the hero changes by himself into `raceKit(OUTFITS[i])`: the tight suit, a bib and racing
+skis in the colours of his outfit, unless the player has chosen an outfit in the garage (storage key `outfit` set): that one is worn everywhere. `attract` and any other mode bring his own clothes back. An outfit may name its suit
+(`race: { cloth, bib, ... }`), otherwise it is derived. The suit's program is compiled in the background while the menu is on, and only the atlas he wears stays in GPU memory. `skier.look` = what he has on, `skier.racing`.
 `setSkis` takes the keys of `SKIS` (physics/skis.js); it follows `state.ski` by itself. `descente` also swaps in the bent poles.
 
 ## Bones
@@ -109,6 +112,16 @@ node tools/skier/scan.mjs 'zermatt-' 60       # every mode and piste: boots, joi
 node --test tests/skier-animation.test.mjs
 ```
 
+### First person
+The lens (`camera/helmet.js`) sits a hand behind the eyes and looks lower than he does; the horizon always stays in the picture. `Hands.lens` tells the arms where it is: the wrists stay in the lower corners, one on each side of the
+skis, elbows low, poles a little steeper, and the skis run 28 cm further forward than they really are so that their tips show (`FORWARD`, animator.js). Pole plants, gates and grabs still win. `limbs()` in skier.js cuts the sleeves
+and trouser legs out of the garments (another index, same vertices). No ground streaks in this view: an action camera in the sun is sharp (`ctx.motionBlur`).
+
+## Cameras (`player/camera/`)
+`television.js` (replay, menu) imagines two dozen shots and keeps the best. A shot must show him 20 % of the height of the picture on average (never under 14 %); then the sun on him, the light from the side, a far view behind him, something
+at the edge of the frame and no net across it decide (`#beauty`). `ground.js`: `sunny()` (shadow of the mountains, from the height data and `env.keyDir`), `vista()`, `foreground()`, and `sunnyStart()`, which `Game.attract` uses to begin the
+menu film on a stretch of piste in the sun. Lenses go down to 4.6 degrees for the long shots. Near a jump the camera stands low beside the landing.
+
 ## Files (`www/assets/skier/`)
 
 * `skier.glb`: one skinned mesh per material: `jacket hood pants racesuit skin helmet goggles_frame goggles_lens gloves boots backpack`. The race suit replaces jacket,
@@ -132,5 +145,7 @@ python export.py         # the three GLB files
 node studio.mjs out.png '{"poses":[{"flex":0.4}],"views":[[-1.2,1.3,-3.2,30]],"outfit":0}'   # contact sheets under the game's own light
 python cycles_check.py out_folder    # the exported GLB in extreme poses, loaded and rendered by Blender
 ```
+Ski tops are drawn by `topsheet.js`: a dark rim and a dark plate under the boot on every design, so that a ski never melts into the snow; `bricks()` (assets.js) adds plate, toe and heel piece to the light ski.
+
 Clothing details (seams, zips, pockets, colour zones) are functions of the A-pose position in `assemble.py`; rigid gear is signed distance fields in `gear.py` and
 `equipment.py`, evaluated exactly at every texel while baking. Colours and ski graphics are not in the textures: `outfits.js`, `topsheet.js`.

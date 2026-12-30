@@ -95,15 +95,18 @@ patched material. The terrain owner fills it (textures added to `ctx.u`), the sk
 * `ctx.terrain.condition.value` (Vector4: corduroy, fresh snow, wear 0..1) can be changed at any time.
 * `ctx.tracks.addSegment(a, b, width m, depth 0..1, side, {skid, powder, metres}?)`, `addMark(x, z, radius, metres)` (landing, fall, hole),
   `clear()`. The player's own marks are recorded from `state.skis`, `land`, `pole` and `crashed`; do not add them twice.
+  Any other skier: `pens = ctx.tracks.pens()` once, then `ctx.tracks.follow(pens, state)` per frame and `lift(pens)` when he is too far to matter (both skis advance together, marks begin and end tapered).
+  Marks cover each other, so a strip that enters a map is repainted in the order in which the marks were made and clipped to the strip. While a course is set, the tracks of earlier skiers near its line are left out and one worn line is drawn.
 * Relief is added by `applyRelief()` (`world/relief.js`) while loading; moguls and corduroy follow the frame of the pistes (`world/terrain/pisteframe.js`).
-* Detail textures: `tools/snow/gen_textures.py` -> `assets/snow/`. Far ground: texture array, layer 0 colour + snow, then slope, rock, forest (`farGround()` in the shader hides the ASTC layout).
+* Detail textures: `tools/snow/gen_textures.py` -> `assets/snow/`. `forest` is a wood seen from across the valley, put together from the impostors of `assets/nature` (run it again after a change of the trees); `cliff` holds a tone where the others hold a height. Far ground: texture array, layer 0 colour + snow, then slope, rock, forest (`farGround()` in the shader hides the ASTC layout).
+  Far woods stand upright and face the camera (steps of ten degrees); clearings, avalanche corridors, roads and towns come from the colour map, single houses from `houses()`.
 * Shadow casters: each near cascade has its own coarse grid; the widest cascade holds no ground (the sun map does that) and no skier who is already in a nearer one (`world/sky/casters.js`; it also gives them one depth material without a picture: the shared one of three.js would keep the painted skis of a skier who has left in GPU memory).
 * `LOWQ` (tier low) in the terrain shader: one shadow comparison instead of four, two reads for the slope of a track instead of four, one layer of wind instead of two.
 
 ### Forest and rocks
 `world/nature/scatter.js`: instances live in one float texture; every view (camera, each shadow cascade) owns an index texture filled in
-`onBeforeRender` / `onBeforeShadow`, so any camera works, also while the game is paused. Trees: near mesh, mid mesh, impostor (8 azimuths x 2
-elevations); undergrowth (saplings, bushes, stumps, logs) and rocks have their own sets. `ctx.vegetation.shake(x, z, strength 0..1)` swings the
+`onBeforeRender` / `onBeforeShadow`, so any camera works, also while the game is paused. Trees: close mesh (within a dozen metres of the lens, side
+shoots at their natural size), near mesh, mid mesh, impostor (8 azimuths x 2 elevations); the levels change bough by bough, never by dither without MSAA; undergrowth (saplings, bushes, stumps, logs) and rocks have their own sets. `ctx.vegetation.shake(x, z, strength 0..1)` swings the
 nearest tree and drops its snow (called by itself on a `crash` with cause `tree` and when the skier brushes the boughs). Assets are baked by
 `tools/nature/{branches,trees,rocks}.py` (bpy + Cycles; needs `pip install OpenEXR`), see the usage line of each script.
 
@@ -169,7 +172,9 @@ Input state: `{steer -1..1, tuck 0..1, brake 0..1, jump bool (hold to load, rele
 ## Props (`ctx.props`)
 `setCourse(course|null)`, `hitGate(i, side -1|1, speed m/s)`, `startWand(open)` (also follows `run:countdown` / `run:go`; `openGate()` = `startWand(true)`), `setLabels(bool)` peak
 names (`?labels=1` in captures). The crowd reacts to the distance of the skier and to `run:finish`; the timing board shows `game.mode.hud().time`. Everything solid is one
-`BatchedMesh`, the people another; poles, cloth, nets, dye, ropes, halos and smoke are one draw each. Models are written in Python: `tools/props/build.py` (textures: `textures.py`). After any bake of models (props, nature, skier): `python tools/squeeze.py`, a lossless recompression that keeps the first visit under its budget.
+`BatchedMesh`, the people another; poles, cloth, nets, dye, ropes, halos and smoke are one draw each. Models are written in Python: `tools/props/build.py` (textures: `textures.py`).
+Whatever stands in the snow gets a disc of `world/nature/settle.js` (`yard.settled.add(x, y, z, { r, core, heap, lumps, prints, shade })`, trees by themselves): it multiplies the terrain already drawn by the light
+of the shaped snow, so its colour always agrees. Cloth (`Kit.cloth`) reads the right way round from both sides. `trees.glb` and `models.bin` are stored as `planes()` (undone by `world/nature/planes.js`), a third lighter once packed. After any bake of models (props, nature, skier): `python tools/squeeze.py`, a lossless recompression that keeps the first visit under its budget.
 While the camera is behind the racer in the start hut only its low walls are drawn. Obstacles of gates carry `gate` (index) and `side`; nets and boards are `net`, pylons, masts and signs `post`.
 
 ## Events (`ctx.bus`)
@@ -191,8 +196,10 @@ Always **look** at your captures (Read tool on the PNG) and iterate: visual qual
 
 ## Light, air and units (`world/sky*`, `core/post*`)
 **Unit**: 1.0 = radiance of a white matte surface facing the clear noon sun, so that sun has an irradiance of about pi. All times of day stay in this scale
-(night is lifted to fit); `ctx.env.look.exposure` (1.1 noon .. 2.2 sunset) and the filmic table of `core/post/grade.js` do the rest. Sunlit snow lands at 0.5..1.0,
-snow in the shade at 0.06..0.2 and blue, a bright lamp is 5..20. The camera also adapts by about -0.1..+0.7 stop to the picture (`look.key`, `look.adapt`); it does so at once after a cut (`ctx.post.snap = true` forces it). Everything is drawn in linear HDR to a half-float target: never tone map or encode in a material.
+(night is lifted to fit); the exposure and the filmic table of `core/post/grade.js` do the rest. **These units have not changed**, the exposure has: the camera meters the snow
+(`METER`: quadratic mean of the picture, the top quarter counts half) and makes up for part of its distance to `look.key` (40 % of the stops, 60 % in deep shade) on top of `look.exposure`, within `look.adapt`. So a run in the sun gets about 1.0, a run in
+the shade up to 3; it drifts in about a second and jumps after a cut (`ctx.post.snap = true` forces it). In the picture, 8-bit luma: snow facing the clear sun 230..245, snow in the
+shade 120..150, glints and lamps burn out; keep the radiance of sunlit snow between 0.5 and 1.0 and do not brighten a material to make it look white. `look.clarity` deepens local relief with the bloom pyramid (absent on tier low). Everything is drawn in linear HDR to a half-float target: never tone map or encode in a material.
 
 * Lit materials (`MeshStandard/Physical/Lambert/Phong`) patched by `ctx.materials` get, with no other work: the key light (`directionalLights[0]`, sun or
   floodlights) times `keyVisibility()`, the moon at night (`directionalLights[1]`), sky + snow bounce through `scene.environment` (no ambient or hemisphere
@@ -203,12 +210,20 @@ snow in the shade at 0.06..0.2 and blue, a bright lamp is 5..20. The camera also
   horizontal surface in the shade, `uFogColor` colour of the distance, `uFogDensity` 1/m, `uWind` m/s, `uAir*` air, `uVeil*` weather veil, `uShadow*` cascades.
 * `ctx.env`: `sunDir` (sun or moon in the sky), `keyDir`, `keyColor`, `skyColor`, `night`, `visibility` (m), `wind` (Vector3 m/s), `snowfall` 0..1, `azimuth`, `elevation`.
 * `fx` given to `post.render`: `speed` 0..1 ground streaks (skier stays sharp), `impact` 0..1 colour split + darkening, `fade` 0..1 (1 = black), `focus` metres (depth of field) or null.
+* Where the sun stands is chosen per mountain and hour in `SUNS` (`world/sky/presets.js`: azimuth, elevation, and the elevation that gives the light its colour): every run has direct,
+  raking sun on about half of its length or more. `node tools/sky/suns.mjs` prints the shares, `node tools/sky/suns.mjs <map> az0,az1 el0,el1` looks for better places, `tests/light.test.mjs` checks them after a change of a run.
+* Night: `flood.js` bakes the pools of light under the masts (2 to 3 stops between a pool and the gap to the next), `beams.js` draws the shafts of the lamps in snow and fog, `veil()` lights the air above the lit runs.
+* The post passes ignore values below 0 or above 64 and replace a pixel with a channel at zero by its neighbours: a broken sample cannot spread, but fix it at its source.
 * Skies are cut from CC0 photographs by `tools/sky/bake_clouds.py`; stars by `tools/sky/bake_stars.py`.
 
 ## Particles and sound
 `ctx.particles`: spray of the player, the duel rival and the holiday skiers comes by itself from their state (`skis[i].pos/quat/edge/load/contact`, `spray`,
 `spraySide`, `skid`, `wedge`, `surface.powder`). `burst(pos, kind, strength = 1, dir?)` with kind `puff land crash hockey powder pole gate tree cloud
 avalanche`; `addSkier(state)` / `removeSkier(state)`; `clear()` after a teleport. Weather comes from `ctx.env.snowfall` and `ctx.env.wind`.
+The living particles are sent back to front just before each picture (`#arrange`), each with the share of sunlight left at its depth of the cloud. In the shade they take the colour of the
+ground: `#probe` reads the environment map in four directions once the sky is ready. A puff is not dimmed, it is eaten away by a rising threshold on the *dissolve* channel of the atlas
+(`tools/fx/bake_atlas.py`). `particles.blast = { x, z, amount }` sweeps snow along the ground (the avalanche uses it). Falling flakes are single quads, never sheets with a border.
+`modes/avalancheFx.js` also lays a sheet over the slope that only the shadow maps see: the shadow of the cloud reaches the skier before the wall does.
 Its shaders evaluate `applyAerial()` and `keyVisibility()` in the **vertex** stage: keep those two free of `gl_FragCoord` and `discard` (derivatives read as 0).
 
 `ctx.audio`: `play(name, {gain, rate, pan, delay, at})`, `setScene('menu'|'run'|'results'|'silent')`, `setDanger(0..1)`, `setExternalMusic(on)`, `duck()`; names in

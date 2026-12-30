@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { file } from '../../core/mountain.js';
 import { shared } from '../../core/textures.js';
+import { unplane } from '../nature/planes.js';
 
 export const LAYERS = 14;
 let models = null;       // parsed once, shared by every mountain (about 3 MB of plain arrays)
@@ -17,12 +18,12 @@ async function parse() {
     out[name] = {
       vertices: n, indices: e.i, anchors: e.a, make: null,
       geometry() {
-        const src = new Int16Array(buf, at + p, n * 3), P = new Float32Array(n * 3); for (let i = 0; i < P.length; i++) P[i] = src[i] * e.s;
-        const h = new Uint16Array(buf, at + u, n * 2), U = new Float32Array(n * 2); for (let i = 0; i < U.length; i++) U[i] = THREE.DataUtils.fromHalfFloat(h[i]);
-        const g = new THREE.BufferGeometry(), I = n < 65536 ? new Uint16Array(buf, at + x, e.i) : new Uint32Array(buf, at + x, e.i);
-        g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(buf, at + q, n * 4), 4, true)); g.setAttribute('uv', new THREE.BufferAttribute(U, 2));
-        g.setAttribute('aTint', new THREE.BufferAttribute(new Uint8Array(buf, at + t, n * 4), 4, true)); g.setAttribute('aMat', new THREE.BufferAttribute(new Uint8Array(buf, at + m, n * 4), 4, false));
-        if (extra !== undefined) { const b = new Int16Array(buf, at + extra, n * 3), B = new Float32Array(n * 3); for (let i = 0; i < B.length; i++) B[i] = b[i] * e.s; g.setAttribute('aPose', new THREE.BufferAttribute(B, 3)); }
+        const read = (T, o, rows, cols) => { const out = new T(rows * cols); unplane(new Uint8Array(buf, at + o, out.byteLength), out, rows, cols); return out; }, src = read(Int16Array, p, n, 3), P = new Float32Array(n * 3); for (let i = 0; i < P.length; i++) P[i] = src[i] * e.s;
+        const h = read(Uint16Array, u, n, 2), U = new Float32Array(n * 2); for (let i = 0; i < U.length; i++) U[i] = THREE.DataUtils.fromHalfFloat(h[i]);
+        const g = new THREE.BufferGeometry(), I = read(Uint16Array, x, e.i, 1);
+        g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(read(Int8Array, q, n, 4), 4, true)); g.setAttribute('uv', new THREE.BufferAttribute(U, 2));
+        g.setAttribute('aTint', new THREE.BufferAttribute(read(Uint8Array, t, n, 4), 4, true)); g.setAttribute('aMat', new THREE.BufferAttribute(read(Uint8Array, m, n, 4), 4, false));
+        if (extra !== undefined) { const b = read(Int16Array, extra, n, 3), B = new Float32Array(n * 3); for (let i = 0; i < B.length; i++) B[i] = b[i] * e.s; g.setAttribute('aPose', new THREE.BufferAttribute(B, 3)); }
         g.setIndex(new THREE.BufferAttribute(I, 1)); g.computeBoundingSphere(); return g;
       },
     };

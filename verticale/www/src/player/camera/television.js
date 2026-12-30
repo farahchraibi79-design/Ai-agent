@@ -2,28 +2,34 @@
  * Broadcast coverage of a run. A director places the next camera ahead of the skier (long lens beside the course, head-on from below, on the
  * snow next to a gate, helicopter, cable, jump, long shot of the mountain), checks that nothing stands in the way, stays on one side of
  * the course from one shot to the next, and cuts every 3 to 7 seconds of the viewer, never during a jump. The operators pan and zoom by hand.
+ * The skier fills a quarter to half of the height of the picture. Among the places that allow it, those win that have him in the sun, a view
+ * behind him rather than a wall of snow, and something at the edge of the frame.
  */
 import { DEG, clamp, clamp01, headingOf, lerp, rng, smoothstep, wrapAngle } from '../../core/math.js';
 import { AngleSpring, Glide, Spring, breath } from './spring.js';
 import { Future } from './future.js';
-import { expel, sight, smoothHeight } from './ground.js';
+import { expel, foreground, sight, smoothHeight, sunny, vista } from './ground.js';
 
-const SIZE = 1.75;                                                             // m of man to show
+const SIZE = 1.5, SMALL = 0.14;                                                // m of man to show; share of the height of the picture under which he is a dot
 /** w: appeal. sit: how low he stands in the picture, 0 centre .. 1 edge. lens: field of view limits, degrees. pan: quickness of the operator. sided: he sees the skier cross the picture. moving: the camera flies along. */
 const KINDS = {
-  pan: { sit: 0.1, w: 1, lens: [8, 45], pan: 6.5, near: 1, sided: true },
-  head: { sit: 0.16, w: 0.95, lens: [8, 30], pan: 5, near: 1 },
-  gate: { sit: 0.08, w: 0.95, lens: [16, 52], pan: 8, near: 0.1, sided: true },
-  jump: { sit: 0.02, w: 4, lens: [14, 45], pan: 6.5, near: 0.5, sided: true },
-  wide: { sit: 0.36, w: 0.8, lens: [8, 26], pan: 4, near: 1.5, sided: true },
-  heli: { sit: 0.3, w: 0.9, lens: [18, 45], pan: 5, near: 1, sided: true, moving: true },
-  cable: { sit: 0.12, w: 0.85, lens: [26, 45], pan: 6, near: 0.3, moving: true },
+  pan: { sit: 0.1, w: 1, lens: [6, 45], pan: 6.5, near: 1, sided: true },
+  head: { sit: 0.12, w: 0.95, lens: [4.6, 30], pan: 5, near: 1 },
+  gate: { sit: 0.08, w: 0.95, lens: [8, 52], pan: 8, near: 0.1, sided: true },
+  jump: { sit: 0.06, w: 4, lens: [12, 48], pan: 6.5, near: 0.5, sided: true },
+  wide: { sit: 0.30, w: 0.8, lens: [5, 26], pan: 4, near: 1.5, sided: true },
+  heli: { sit: 0.26, w: 0.9, lens: [13, 45], pan: 5, near: 1, sided: true, moving: true },
+  cable: { sit: 0.12, w: 0.85, lens: [22, 45], pan: 6, near: 0.3, moving: true },
   follow: { sit: 0, w: 0.3, lens: [0, 90], pan: 6, near: 0.1 },
 };
 const ORDER = ['jump', 'pan', 'head', 'jump', 'gate', 'heli', 'jump', 'cable', 'wide', 'pan', 'jump', 'gate', 'heli', 'pan', 'jump', 'wide', 'cable', 'head', 'follow', 'pan', 'jump', 'gate', 'wide'];
-const P = { x: 0, y: 0, z: 0 }, U = { x: 0, y: 0, z: 0, v: 0 }, Q = { x: 0, y: 0, z: 0 }, C = { x: 0, y: 0, z: 0 }, FLY = [0, 0];
+/** Tangent of half the vertical field of view that shows `man` metres of him as the share `f` of the height, d metres away. */
+const lens = (K, f, d, man) => clamp(man / (2 * f * d), Math.tan(K.lens[0] * DEG * 0.5), Math.tan(K.lens[1] * DEG * 0.5));
+const P = { x: 0, y: 0, z: 0 }, V = { x: 0, y: 0, z: 0 }, U = { x: 0, y: 0, z: 0, v: 0 }, Q = { x: 0, y: 0, z: 0 }, C = { x: 0, y: 0, z: 0 }, FLY = [0, 0];
 const shot = () => ({ kind: 'pan', side: 0, x: 0, y: 0, z: 0, from: 0, to: 0, f0: 0.3, f1: 0.3, a0: 0, a1: 0, r0: 0, r1: 0, h: 0, score: 0 });
 
+/** How tall he stands in the picture, m: folded in a tuck, stretched over a jump. */
+const stature = (s) => (s.airborne ? 1.85 : s.crashed ? 1.5 : 1.75 - 0.42 * Math.max(s.tuck ?? 0, 0.6 * (s.flex ?? 0)));
 let clash = false;
 const tight = (o, d) => { if (o.kind !== 'person' && d < (o.kind === 'gate' ? 0.9 : o.kind === 'tree' ? 0.6 : 0.3)) clash = true; };
 
@@ -31,7 +37,7 @@ export class Television {
   /** chase: the follow camera, borrowed for a shot now and then. */
   constructor(ctx, chase) {
     this.ctx = ctx; this.chase = chase; this.future = new Future(ctx); this.shot = shot(); this.next = shot(); this.trial = shot(); /** cuts made so far */ this.cuts = 0; this.random = rng(20); this.past = ['', '', '']; this.lastSide = 0; this.free = true; this.clock = 0;
-    const S = () => new Spring(), G = () => new Glide(); this.yaw = new AngleSpring(); this.pitch = S(); this.zoom = G(); this.lead = S(); this.sit = S(); this.qx = G(); this.qy = G(); this.qz = G(); this.way = new AngleSpring(); this.high = G();
+    const S = () => new Spring(), G = () => new Glide(); this.yaw = new AngleSpring(); this.pitch = S(); this.zoom = G(); this.man = S(); this.lead = S(); this.sit = S(); this.qx = G(); this.qy = G(); this.qz = G(); this.way = new AngleSpring(); this.high = G();
   }
 
   // ---- director -------------------------------------------------------------------------------------------------------------------------
@@ -50,28 +56,35 @@ export class Television {
     const F = this.future, K = KINDS[kind], T = this.trial, r = this.random, t0 = F.viewer(at), map = this.ctx.map, mode = this.ctx.game?.mode, gates = mode?.course?.gates, jump = F.flight(at, FLY, 0.55), room = jump ? F.viewer(FLY[0]) - t0 : 99, over = (F.n - 1) * 0.25;
     if (kind === 'jump' ? !(room > 0.6 && room < 2.9) : room < 2.2 && room > 0) return; if (kind === 'follow' && room < 4) return;
     T.kind = kind; T.side = K.sided ? (this.free || !this.lastSide ? (r() < 0.5 ? -1 : 1) : this.lastSide) : 0; const side = T.side || (r() < 0.5 ? -1 : 1), k = r(), q = r(); let end = t0 + 4.4, mid = at;
-    if (kind === 'follow') { end = t0 + 3.4 + k; } else if (kind === 'jump') { mid = lerp(FLY[0], FLY[1], 0.55); end = F.viewer(FLY[1]) + 1; T.f0 = 0.2; T.f1 = 0.27; }
-    else if (kind === 'pan') { mid = F.when(t0 + 2.3 + 2.2 * k); end = Math.max(t0 + 3.4, F.viewer(mid) + 0.9 + 1.2 * q); T.f0 = 0.24; T.f1 = 0.36; }
-    else if (kind === 'head') { F.way(at + 2, U, 2); const lead = clamp((95 + 25 * k) / U.v, 4.7, 8.5); mid = F.when(t0 + lead); end = t0 + Math.min(3.8 + 1.4 * q, lead - 1.3); T.f0 = 0.18; T.f1 = 0.36; }
-    else if (kind === 'gate') { mid = F.when(t0 + 2.7 + 0.8 * k); T.f0 = 0.26; T.f1 = 0.5; if (gates?.length) mid = this.#passing(gates, mid); end = F.viewer(mid) + 0.5; if (end - t0 < 2.8) return; }
-    else if (kind === 'wide') { mid = F.when(t0 + 2.6); end = t0 + 4.6 + 1.2 * k; T.f0 = 0.09; T.f1 = 0.16; }
-    else if (kind === 'heli') { end = t0 + 5 + 1.4 * k; T.f0 = 0.15; T.f1 = 0.22; T.a0 = lerp(165, 125, q) * DEG; T.a1 = lerp(95, 45, k) * DEG; T.r0 = 15 + 8 * r(); T.r1 = T.r0 - 5; T.h = 3.4 + 3.6 * r(); }
-    else { end = t0 + 4 + 1.2 * k; T.f0 = 0.27; T.f1 = 0.36; T.a0 = side * 14 * DEG; T.a1 = -side * 10 * DEG; T.r0 = 11 + 2 * q; T.r1 = 8.5; T.h = 2.9 + 1.3 * r(); }
+    if (kind === 'follow') { end = t0 + 3.4 + k; } else if (kind === 'jump') { mid = lerp(FLY[0], FLY[1], 0.9); end = F.viewer(FLY[1]) + 1; T.f0 = 0.25; T.f1 = 0.36; }
+    else if (kind === 'pan') { mid = F.when(t0 + 2.3 + 2.2 * k); end = Math.max(t0 + 3.4, F.viewer(mid) + 0.9 + 1.2 * q); T.f0 = 0.33; T.f1 = 0.5; }
+    else if (kind === 'head') { F.way(at + 2, U, 2); const lead = clamp((80 + 25 * k) / U.v, 4.5, 8.5); mid = F.when(t0 + lead); end = t0 + Math.min(3.8 + 1.4 * q, lead - 1.2); T.f0 = 0.30; T.f1 = 0.5; }
+    else if (kind === 'gate') { mid = F.when(t0 + 2.7 + 0.8 * k); T.f0 = 0.34; T.f1 = 0.6; if (gates?.length) mid = this.#passing(gates, mid); end = F.viewer(mid) + 0.5; if (end - t0 < 2.8) return; }
+    else if (kind === 'wide') { mid = F.when(t0 + 2.6); end = t0 + 4.6 + 1.2 * k; T.f0 = 0.22; T.f1 = 0.30; }
+    else if (kind === 'heli') { end = t0 + 5 + 1.4 * k; T.f0 = 0.26; T.f1 = 0.38; T.a0 = lerp(165, 125, q) * DEG; T.a1 = lerp(95, 45, k) * DEG; T.r0 = 13 + 6 * r(); T.r1 = T.r0 - 4; T.h = 3 + 3 * r(); }
+    else { end = t0 + 4 + 1.2 * k; T.f0 = 0.34; T.f1 = 0.46; T.a0 = side * 14 * DEG; T.a1 = -side * 10 * DEG; T.r0 = 11 + 2 * q; T.r1 = 8.5; T.h = 2.9 + 1.3 * r(); }
     if (kind !== 'jump' && jump && FLY[0] < F.when(end) + 1.1) { const before = F.viewer(FLY[0]) - 0.9; end = before > t0 + 2.8 ? before : F.viewer(FLY[1]) + 0.7; if (kind === 'gate' || kind === 'head' || end > t0 + 7) return; } // never leave him in mid-air
     if (F.known && F.viewer(over) - end < 2.6) end = F.viewer(over) + 4;                                                        // the last shot runs to the end of the tape
     T.from = this.base + at; T.to = this.base + F.when(end); if (kind === 'follow') { T.score = K.w * (this.past[0] === kind ? 0.1 : 1) * (0.8 + 0.4 * k); this.#keep(); return; } const last = Math.min(over, F.when(end));
     if (!K.moving) { // a tripod
       F.pos(mid, P); F.way(mid, U, kind === 'head' ? 2.2 : 1.3); const rx = -U.z, rz = U.x; let a = 0, b = 0, h = 1.6;
-      if (kind === 'pan') { a = 9 + 17 * r(); b = 4 + 6 * q; h = 1.7 + 3.4 * r(); } else if (kind === 'head') { a = 2.5 + 5 * q; h = 1.5 + 3 * r(); } else if (kind === 'gate') { a = 2.4 + 1.1 * r(); b = 1.4; h = 0.5 + 0.4 * r(); } else if (kind === 'jump') { a = 8 + 8 * r(); b = lerp(-9, 5, q); h = 0.8 + 3.2 * r(); } else { a = 45 + 95 * r(); b = 20 + 70 * q; h = 2.5 + 11 * r(); }
+      if (kind === 'pan') { a = 9 + 17 * r(); b = 4 + 6 * q; h = 1.7 + 3.4 * r(); } else if (kind === 'head') { a = 2.5 + 5 * q; h = 1.5 + 3 * r(); } else if (kind === 'gate') { a = 2.4 + 1.1 * r(); b = 1.4; h = 0.5 + 0.4 * r(); } else if (kind === 'jump') { a = 8 + 7 * r(); b = lerp(-3, 8, q); h = 0.9 + 2.2 * r(); } else { a = 26 + 44 * r(); b = 12 + 45 * q; h = 2 + 8 * r(); }
       T.x = P.x + rx * side * a + U.x * b; T.z = P.z + rz * side * a + U.z * b; T.y = map.height(T.x, T.z) + h; const B = map.bounds; if (B && (T.x < B.x0 + 30 || T.x > B.x1 - 30 || T.z < B.z0 + 30 || T.z > B.z1 - 30)) return;
       clash = false; this.ctx.obstacles?.query(T.x, T.z, 1, tight); if (clash) return;
     }
-    // would he be seen, and from how far?
-    let seen = 0, masked = 0, close = 1e9, far = 0; const n = 8; for (let i = 0; i < n; i++) { const t = lerp(at, Math.min(last, F.when(end - 0.3)), i / (n - 1)); F.pos(t, P); this.#where(T, t, C); const d = Math.hypot(P.x - C.x, P.y - C.y, P.z - C.z), ok = sight(this.ctx, C.x, C.y, C.z, P.x, P.y + 0.1, P.z) >= 1; close = Math.min(close, d); far = Math.max(far, d); if (ok) seen++; else if (kind === 'jump' && t < FLY[0] - 0.1 && t < at + 1.1) seen += 0.9; /* he will pop up over the lip */ else if (i < 2 || seen < i - 1) return; if (gates?.length && kind !== 'heli') masked += this.#masked(gates, C, P); if (!i) { Q.x = (C.x - P.x) / d; Q.y = (C.y - P.y) / d; Q.z = (C.z - P.z) / d; } }
-    if (seen < n - 1 || (!K.moving && close < (kind === 'gate' ? 1.7 : 5)) || far > (kind === 'wide' ? 260 : 170)) return;
-    // the same view twice in a row is a jump cut; light from the side or from behind the camera is better than flat
+    // would he be seen, from how far, how big, in what light?
+    let seen = 0, masked = 0, close = 1e9, far = 0, size = 0, least = 9, sun = 0; const n = 8; for (let i = 0; i < n; i++) { const t = lerp(at, Math.min(last, F.when(end - 0.3)), i / (n - 1)); F.pos(t, P); this.#where(T, t, C); const d = Math.hypot(P.x - C.x, P.y - C.y, P.z - C.z), ok = sight(this.ctx, C.x, C.y, C.z, P.x, P.y + 0.1, P.z) >= 1; close = Math.min(close, d); far = Math.max(far, d); if (ok) seen++; else if (kind === 'jump' && t < FLY[0] - 0.1 && t < at + 1.1) seen += 0.9; /* he will pop up over the lip */ else if (i < 2 || seen < i - 1) return;
+      const big = SIZE / (2 * d * lens(K, lerp(T.f0, T.f1, i / (n - 1)), d, SIZE)); size += big / n; least = Math.min(least, big); if (i % 3 === 1) sun += sunny(this.ctx, P.x, P.y - 0.9, P.z) / 3; if (gates?.length && kind !== 'heli') masked += this.#masked(gates, C, P); if (!i) { Q.x = (C.x - P.x) / d; Q.y = (C.y - P.y) / d; Q.z = (C.z - P.z) / d; } }
+    if (seen < n - 1 || (!K.moving && close < (kind === 'gate' ? 1.7 : 5)) || far > 200 || least < SMALL || size < 0.2) return;
+    // the same view twice in a row is a jump cut
     let score = K.w * (seen / n) ** 2 * (0.75 + 0.5 * r()) * 0.6 ** masked; if (this.past[0] === kind) score *= 0.25; else if (this.past[1] === kind) score *= 0.45; else if (this.past[2] === kind) score *= 0.75; if (this.past[0]) { const c = this.out; if (c) { const x = c.pos.x - s.com.x, y = c.pos.y - s.com.y, z = c.pos.z - s.com.z, l = Math.hypot(x, y, z) || 1, dot = (x * Q.x + y * Q.y + z * Q.z) / l; if (dot > 0.86) score *= 0.35; } }
-    if (gates?.length && kind === 'gate') score *= 1.25; if (this.ctx.game?.demo && (kind === 'wide' || kind === 'heli')) score *= 1.25; T.score = score; this.#keep();
+    if (gates?.length && kind === 'gate') score *= 1.25; if (this.ctx.game?.demo && (kind === 'wide' || kind === 'heli')) score *= 1.25; if (score <= this.next.score * 0.6) return; T.score = score * this.#beauty(T, F, F.when(lerp(t0, end, 0.6)), sun, K); this.#keep();
+  }
+  /** The picture in the middle of the shot: he stands in the sun, lit from the side or from behind rather than flat, there is a view behind him and something at the edge of the frame, no net across it. */
+  #beauty(T, F, t, sun, K) {
+    const { ctx } = this, key = ctx.env?.keyDir ?? ctx.env?.sunDir; F.pos(t, P); this.#where(T, t, C); let v = 0.35 + 0.8 * sun; if (key) { const dx = P.x - C.x, dz = P.z - C.z, c = (dx * key.x + dz * key.z) / (Math.hypot(dx, dz) * Math.hypot(key.x, key.z) || 1); v *= c > 0.9 && key.y < 0.35 ? 0.75 : c < -0.85 ? 0.9 : 1.08; }
+    const open = vista(ctx, C, P, V); v *= open < 25 ? 0.55 : open < 120 ? 0.8 : open < 700 ? 1 : 1.2; if (open > 60 && open < 9000) v *= 0.75 + 0.35 * sunny(ctx, V.x, V.y, V.z);
+    const d = Math.hypot(P.x - C.x, P.y - C.y, P.z - C.z), f = foreground(ctx, C, P, lens(K, 0.5 * (T.f0 + T.f1), d, SIZE) * (ctx.camera?.aspect ?? 1.6)); return v * (f.frame ? 1.18 : 1) * 0.72 ** Math.min(3, f.block);
   }
   #keep() { if (this.trial.score > this.next.score) { const t = this.next; this.next = this.trial; this.trial = t; } this.trial.score = 0; }
   /** 1 when the cloth of a gate stands between the lens and him. */
@@ -113,11 +126,11 @@ export class Television {
     const K = KINDS[T.kind], cut = this.fresh, cam = this.ctx.camera, calm = this.ctx.game?.settings?.motion === true, tall = smoothstep(1.25, 0.55, cam.aspect), v = s.airborne || s.crashed ? s.velCom : s.vel, p = out.pos;
     const face = Math.sin(wrapAngle(headingOf(v.x, v.z) - headingOf(s.com.x - p.x, s.com.z - p.z))) * clamp01(Math.hypot(v.x, v.z) / 6), room = Math.tanh(face * 2.2), rx = s.com.x - p.x, ry = s.com.y - p.y, rz = s.com.z - p.z, flat = Math.hypot(rx, rz) || 0.1, d = Math.hypot(flat, ry), vx = v.x - this.cx, vy = v.y - this.cy, vz = v.z - this.cz, spin = clamp((rx * vz - rz * vx) / (flat * flat), -9, 9), tilt = clamp((vy - (ry * (rx * vx + rz * vz)) / (flat * flat)) * flat / (d * d), -5, 5);
     // zoom: a chosen size of the man in the picture, reached by hand
-    const k = this.#progress(T, this.clock), size = lerp(T.f0, T.f1, k) * lerp(1, 0.66, tall), half = clamp(SIZE / (2 * size * d), Math.tan(K.lens[0] * DEG * 0.5), Math.tan(K.lens[1] * DEG * 0.5) * lerp(1, 1.25, tall)), z = Math.exp(cut ? this.zoom.set(Math.log(half)) : this.zoom.track(Math.log(half), 3, dt)), hh = Math.atan(z * cam.aspect), vv = Math.atan(z);
+    const k = this.#progress(T, this.clock), size = lerp(T.f0, T.f1, k) * lerp(1, 0.66, tall), man = cut ? this.man.set(stature(s)) : this.man.to(stature(s), 1.6, dt), half = clamp(man / (2 * size * d), Math.tan(K.lens[0] * DEG * 0.5), Math.tan(K.lens[1] * DEG * 0.5) * lerp(1, 1.25, tall)), z = Math.exp(cut ? this.zoom.set(Math.log(half)) : this.zoom.track(Math.log(half), 3, dt)), hh = Math.atan(z * cam.aspect), vv = Math.atan(z);
     // room in front of him, never behind
     const lead = (cut ? this.lead.set(room) : this.lead.to(room, 1.8, dt)) * hh * lerp(0.31, 0.2, tall), aim = headingOf(rx, rz) + lead, up = Math.atan2(ry, flat) + vv * (this.ctx.game?.demo ? lerp(K.sit * 0.4 - 0.08, K.sit, tall) : K.sit);                  // the menu writes its title at the bottom
     let yaw = cut ? this.yaw.set(aim, spin) : this.yaw.to(aim, K.pan, dt, spin * 0.94), pitch = cut ? this.pitch.set(up, tilt) : this.pitch.to(up, K.pan, dt, tilt * 0.94);
-    const wide = hh * 0.8, high = vv * 0.75, ey = wrapAngle(yaw - headingOf(rx, rz)), ep = pitch - Math.atan2(ry, flat); this.off = Math.abs(ey) / hh; if (Math.abs(ey) > wide) { yaw = this.yaw.x = headingOf(rx, rz) + Math.sign(ey) * wide; this.yaw.v = spin; } if (Math.abs(ep) > high) { pitch = this.pitch.x = Math.atan2(ry, flat) + Math.sign(ep) * high; this.pitch.v = tilt; }
+    const wide = hh * lerp(0.66, 0.6, tall), high = vv * 0.5, ey = wrapAngle(yaw - headingOf(rx, rz)), ep = pitch - Math.atan2(ry, flat); this.off = Math.abs(ey) / hh; if (Math.abs(ey) > wide) { yaw = this.yaw.x = headingOf(rx, rz) + Math.sign(ey) * wide; this.yaw.v = spin; } if (Math.abs(ep) > high) { pitch = this.pitch.x = Math.atan2(ry, flat) + Math.sign(ep) * high; this.pitch.v = tilt; }
     const n = calm ? 0 : vv * 0.022; out.yaw = yaw + breath(this.clock * 1.3, 1) * n; out.pitch = pitch + breath(this.clock * 1.1, 5) * n * 0.7; out.roll = 0; out.fov = (2 * vv) / DEG;
   }
   /** Leaves a shot that no longer works. */
