@@ -15,6 +15,7 @@ export class FreeMode extends Mode {
     this.piste = list.find((p) => p.id === (opts.piste ?? c?.piste)) ?? list[0]; this.path = Path.smooth(this.piste.points, 5); this.title = this.piste.name; this.defaultSki = 'allmountain';
     this.where = { s: 0, lateral: 0, width: 0, heading: 0, dist: 0, index: 0 }; this.pisteOut = { name: this.piste.name, level: this.piste.level, on: true }; this.others = list.length > 1 ? list.map((p) => ({ p, path: new Path(p.points) })) : null; this.t = 0;
     this.length = this.path.length; this.first = this.piste; this.planned = freeLength(this.map.json, this.piste); if (c) { this.title = c.name; this.course = c; const a = this.path.project(c.start[0], c.start[1]).s, b = this.path.project(c.finish[0], c.finish[1]).s; if (b > a + 100) { this.opts = { ...opts, from: Math.max(6, a) }; this.length = Math.min(this.length, b + 12); } }
+    if (opts.to > (opts.from ?? 0)) { this.length = Math.min(this.length, opts.to); this.others = null; } // the menu film cuts where the light is lost, whatever joins there
   }
   enter() {
     super.enter(); const g = this.game, P = { x: 0, z: 0, heading: 0, width: 0 }; this.path.at(this.opts.from ?? 6, P); this.place(P.x, P.z, P.heading / DEG, this.opts.skipCountdown || g.demo ? 5 : 6.5);    // already gliding: the first gesture must turn him at once

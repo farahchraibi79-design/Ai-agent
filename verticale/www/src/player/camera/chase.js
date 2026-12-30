@@ -2,6 +2,7 @@
  * Follow camera: a skier with a gimbal, a few metres behind and above. He takes a calmer line than the racer, knows the course and the mountain
  * (so he looks where the turn is going and climbs before a breakover hides it), absorbs every bump and never enters the snow or a tree.
  * The same operator does the low, close variant: `low` 0..1 blends the two.
+ * Once per avalanche, when the front comes within forty metres for the first time, he runs round to the front for a moment and shows what is behind (lookBack).
  */
 import { clamp, clamp01, headingOf, lerp, smoothstep, wrapAngle } from '../../core/math.js';
 import { AngleSpring, Glide, Operator, Spring } from './spring.js';
@@ -9,7 +10,7 @@ import { expel, sidestep, smoothHeight, swell } from './ground.js';
 import { Line } from './line.js';
 
 const DEG = Math.PI / 180, BODY = 0.92;                                        // m: height of the centre of mass above the snow, on average
-const ROLL = 6 * DEG;
+const ROLL = 6 * DEG, BACK = 1.5;                                               // s: the whole look back
 
 export class Chase extends Operator {
   constructor(ctx) {
@@ -17,6 +18,7 @@ export class Chase extends Operator {
     this.px = G(); this.py = G(); this.pz = G();                               // the skier, smoothed
     this.yaw = new AngleSpring(); this.dist = S(); this.high = S(); this.fov = S(); this.look = S(); this.sit = S(); this.roll = S();
     this.y = G(); this.lift = G(); this.crest = G(); this.side = G(); this.air = S(); this.kick = S(); this.drop = S(); this.low = S(); this.tall = S(); this.fast = S(); this.fall = S(); this.trust = S(); this.rough = S();
+    this.seen = null; this.turned = 9; this.swing = 1;                         // look back at an avalanche: the pursuit it was for, s since it began, side of the way round
     this.course = 0; this.flying = false; this.vn = 0; this.wantLow = 0; this.lx = 0; this.lz = 0;
   }
   /** Cut: everything at its goal at once. */
@@ -57,6 +59,20 @@ export class Chase extends Operator {
     const sky = clamp((4 * DEG - pitch0 - Math.atan(half)) / Math.atan(half), 0, 1), sit = this.go(this.sit, lerp(lerp(0.15 + 0.17 * sky, 0.02, low), 0.32 + 0.08 * sky, portrait) * (1 - 0.6 * fall) - 0.1 * air * (1 - 2.6 * low), lerp(2.4, 4, air * low));
     out.pos.set(cx, cy, cz); if (this.floor(out.pos, lerp(0.55, 0.28, low))) this.lift.shift(out.pos.y - cy);
     out.yaw = yaw0 + look; out.pitch = clamp(pitch0 + Math.atan(sit * half) + (calm ? 0 : kick * 0.1), -1.35, 0.9); out.roll = calm ? 0 : this.go(this.roll, ROLL * Math.tanh((s.crashed ? 0 : s.lean) * 1.25) * (1 - 0.7 * air), 4.2); out.fov = (2 * Math.atan(half)) / DEG;
+    this.lookBack(dt, s, out, ux, uz, portrait, cut || calm);
+  }
+  /**
+   * The player looks down the hill: an avalanche behind him is a number on the screen until he sees it. Half a second of it, in slow motion so that he loses no ground: the camera swings round the
+   * skier, holds him in the foreground with the wall above him, and comes back the way it went. Not when the player has asked for calm pictures, not in the air, not in a replay.
+   */
+  lookBack(dt, s, out, ux, uz, portrait, off) {
+    const { map, game } = this.ctx, P = game?.mode?.pursuit; if (!P) return; if (off && this.turned < BACK) this.turned = 9;
+    if (P !== this.seen && P.released && P.t > 6 && P.gap < 40 && !P.caught && !P.spent) { if (s.airborne || s.crashed || game.replay) return; this.seen = P; if (off) return; this.turned = 0; this.swing = s.lean > 0 ? -1 : 1; game.slowMotion?.(0.32, BACK - 0.25); }
+    if (this.turned >= BACK) return; this.turned += dt / clamp(game.warp ?? 1, 0.2, 1); const t = this.turned, k = smoothstep(0, 0.42, t) * (1 - smoothstep(BACK - 0.48, BACK, t)); if (k <= 0) return;
+    const X = s.com.x, Z = s.com.z, dx = out.pos.x - X, dz = out.pos.z - Z, r0 = Math.hypot(dx, dz), a0 = Math.atan2(dx, -dz), yaw0 = headingOf(-dx, -dz), pitch0 = Math.atan2(s.com.y - out.pos.y, r0);     // where he stands now, seen from the skier
+    const a = a0 + this.swing * k * (Math.PI - 0.30), r = lerp(r0, 5.4 + 1.2 * portrait, k), sx = Math.sin(a), sz = -Math.cos(a), h0 = out.pos.y - map.height(X + dx, Z + dz); out.pos.set(X + sx * r, 0, Z + sz * r); out.pos.y = smoothHeight(map, out.pos.x, out.pos.z, ux, uz, 5) + lerp(h0, 1.25, k); this.floor(out.pos, 0.6);
+    const seen = Math.atan2(s.com.y - out.pos.y, r), half = (out.fov * DEG) / 2; out.yaw = headingOf(X - out.pos.x, Z - out.pos.z) + wrapAngle(out.yaw - yaw0) * (1 - k) + this.swing * 0.16 * k * (1 - portrait); // he stands beside the middle, the cloud has the rest
+    out.pitch = clamp(lerp(seen + (out.pitch - pitch0) * (1 - k), seen + half * 0.52, k), -1.2, 0.9); out.roll *= 1 - k;
   }
   /** Compression of the operator's legs when both land. */
   shock(dt, s, cut) {

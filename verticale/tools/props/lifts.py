@@ -19,15 +19,14 @@ def mast(lod):
 
 
 def footing(lod):
-    """Concrete base, crash mats and the snow collar at ground level."""
-    m = Mesh('footing', 4); m.box(0, -2.5, 0, 1.9, 2.75, 1.9, CONC, bevel=.05 if lod == 0 else 0)
+    """Concrete plinth, deep enough for the steepest slope, and crash mats. The snow around it is a disc of world/nature/settle.js, which follows the ground."""
+    m = Mesh('footing', 4); m.box(0, -3.4, 0, 1.9, 3.6, 1.9, CONC, bevel=.05 if lod == 0 else 0)
     mat = Mat('fabric', srgb('#d3202c'), rough=.8, tint=True); n = 8 if lod == 0 else 6
     for k in range(n):                                                     # upright foam mattresses strapped round the mast
         a = 2 * math.pi * k / n; w = 2 * .68 * math.tan(math.pi / n)
         m.box(.72 * math.sin(a), .22, .72 * math.cos(a), w * .97, 2.0, .24, mat, bevel=.05 if lod == 0 else 0, ry=math.degrees(a), grain='y')
     if lod == 0:
         for y in (.7, 1.7): m.tube([(.86 * math.sin(2 * math.pi * (k + .5) / n) * 1.03, y, .86 * math.cos(2 * math.pi * (k + .5) / n) * 1.03) for k in range(n)], .035, DARK, 4, closed=True)
-    with m.at(0, -.65, 0): m.pillow(4.6, 4.6, 1.05, SNOW, 9 if lod == 0 else 4, 9 if lod == 0 else 4, r=1.0, noise=.1, lip=0, seed=5)
     return m
 
 

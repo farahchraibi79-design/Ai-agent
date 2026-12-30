@@ -38,7 +38,7 @@ export async function near({ dir, json, sun }, emit) {
 export function scatter({ dir, trees, far, tree, small, rock, tracks }) {
   const { json, near } = mine(dir), map = new GameMap(dir, json, near, far, null, trees); map.farHeight = (x, z) => bilinear(far, x, z);
   const n = map.trees.count, clear = new Clearance(map), solid = new ObstacleList(), forest = plantForest(map, tree, new Store(forestCapacity(n)), clear, solid).pack(), under = plantUndergrowth(map, small, new Store(undergrowthCapacity(n), 32), clear, solid).pack(), rocks = scatterRocks(map, rock, solid).pack(), obstacles = solid.pack(), old = oldTracks(map, tracks), kickers = kickerArrays(map);
-  return { value: { forest: forest.value, under: under.value, rocks: rocks.value, obstacles: obstacles.value, tracks: old, kickers }, transfer: [...forest.transfer, ...under.transfer, ...rocks.transfer, ...obstacles.transfer, old.data.buffer, ...(kickers ? [kickers.pos.buffer, kickers.nor.buffer, kickers.pai.buffer, kickers.idx.buffer] : [])] };
+  return { value: { forest: forest.value, under: under.value, rocks: rocks.value, obstacles: obstacles.value, tracks: old, kickers }, transfer: [...forest.transfer, ...under.transfer, ...rocks.transfer, ...obstacles.transfer, old.data.buffer, ...(kickers ? [kickers.pos.buffer, kickers.nor.buffer, kickers.pai.buffer, kickers.cut.buffer, kickers.idx.buffer] : [])] };
 }
 /** Textures of the near ground: normals, masks with occlusion, heights in 16 bits. */
 export function shade({ dir }) {

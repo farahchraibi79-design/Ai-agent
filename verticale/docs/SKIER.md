@@ -12,7 +12,7 @@ skier.bones.hand_R      // THREE.Bone by name. The bones live in world space: ro
 skier.skis[0 | 1]       // left | right ski group, world space: position on the base of the ski under the boot centre, tip -Z, +Y out of the snow
 skier.poles[0 | 1]      // child of hand_L | hand_R, origin in the palm, shaft along -Y
 skier.grip[0 | 1]       // natural orientation of the pole in the fist (quaternion in the hand frame)
-skier.bend[0 | 1].value // curvature of the ski (1/m), bends it in the vertex shader. 0.05 to 0.1 in a hard carve, about -0.01 in the air
+skier.bend[0 | 1].value // curvature of the ski (1/m), bends it in the vertex shader. Set by body.js: 0.05 to 0.13 in a hard carve, up to 0.3 across a hollow, -0.01 in the air
 skier.mats.snow.value   // 0..1 powder stuck to boots, trousers, gloves and jacket
 skier.mats.flutter.value // amplitude (m) of the ripples of jacket and trousers in the wind, 0 to 0.0025 (set from the speed)
 skier.mats.sway.value   // Vector3, m, world: lag of hem, hood and backpack behind the chest (set from the animator)
@@ -71,7 +71,7 @@ if the pelvis is out of reach. `solveArm(bones, side, wrist, elbowDirection)` do
 | clavicle | y -15 .. 25, z -5 .. 30 |
 | shoulder (`upperarm`) | x -50 .. 165, z -20 .. 110 |
 | elbow (`forearm`) | x 0 .. 140 |
-| wrist (`hand`) | x -40 .. 50, z ±25, y ±80 (shared with the twist bone) |
+| wrist (`hand`) | x -48 .. 48 (the ends only in a tuck and with a planted pole), z ±25, y ±80 (shared with the twist bone) |
 
 ### Bind pose
 Everything was modelled and draped in an **athletic stance** (the inverse bind matrices are those of this stance, not of the identity pose), so the usual skiing
@@ -96,7 +96,9 @@ No clip, no key frame: everything follows from the player state, once per pictur
 | `fall.js` | light ragdoll (17 points at 120 Hz on the real snow) dragged into the tumble of the physics; a ski may come off and wait near him; sits up, squats, then the living pose takes over after `recover` |
 
 Rules worth knowing before changing anything:
-* **The skis are the truth.** On the snow `skier.skis[i]` equals `state.skis[i]` except for what a body cannot follow (more than 17 degrees of edge beyond the lean, more than 17 cm between the feet), feet closer in the bumps, and the tips
+* **The drawn skis lie on the snow** (`Body.#lay`). The physics only knows the middle of a ski, at the height of the snow, so an edged ski would be half buried. Seven points of its lower edge are measured against the real ground: the ski bends until
+  that edge touches all along, nods with the bump under it, and rises by what was buried. The edge bites 4 mm, a flat ski shows 5 mm of its side, tips may push a little deeper into moguls. Checked by `tests/skier-animation.test.mjs`. `state.skis` stays as it is.
+* **The skis are the truth.** On the snow `skier.skis[i]` equals `state.skis[i]` except for that height and what a body cannot follow (more than 17 degrees of edge beyond the lean, more than 17 cm between the feet), feet closer in the bumps, and the tips
   kept apart in a snowplough. The boot is always exactly on its ski: whatever is missing (1 to 3 cm at the end of a leg) goes into the length of the shin.
 * **Balance is solved, not posed.** Give the chest more forward bend and the hips go back by themselves; keep it upright in a turn and they go inside. Do not add hip offsets, use `com: [right, up, back]`.
 * The chest keeps facing `S.facing`: the direction of travel, low-passed (`HOLD` per ski). Short turns therefore separate the upper body, long ones do not, and a hockey stop leaves the chest facing down the hill.
@@ -114,18 +116,19 @@ node --test tests/skier-animation.test.mjs
 
 ### First person
 The lens (`camera/helmet.js`) sits a hand behind the eyes and looks lower than he does; the horizon always stays in the picture. `Hands.lens` tells the arms where it is: the wrists stay in the lower corners, one on each side of the
-skis, elbows low, poles a little steeper, and the skis run 28 cm further forward than they really are so that their tips show (`FORWARD`, animator.js). Pole plants, gates and grabs still win. `limbs()` in skier.js cuts the sleeves
+skis, elbows bent and below the picture (the sleeve comes up from the bottom edge), poles spread a little, and the skis run 28 cm further forward than they really are so that their tips show (`FORWARD`, animator.js). Pole plants, gates and grabs still win. `limbs()` in skier.js cuts the sleeves
 and trouser legs out of the garments (another index, same vertices). No ground streaks in this view: an action camera in the sun is sharp (`ctx.motionBlur`).
 
 ## Cameras (`player/camera/`)
 `television.js` (replay, menu) imagines two dozen shots and keeps the best. A shot must show him 20 % of the height of the picture on average (never under 14 %); then the sun on him, the light from the side, a far view behind him, something
-at the edge of the frame and no net across it decide (`#beauty`). `ground.js`: `sunny()` (shadow of the mountains, from the height data and `env.keyDir`), `vista()`, `foreground()`, and `sunnyStart()`, which `Game.attract` uses to begin the
+at the edge of the frame and no net across it decide (`#beauty`); `#bare` looks along nine lines beside and above him and throws out shots that show nothing but near, empty snow. Tripods and helicopter film without ground streaks (`sharp`). `ground.js`: `sunny()` (shadow of the mountains, from the height data and `env.keyDir`), `vista()`, `foreground()`, and `sunnyStart()`, which `Game.attract` uses to begin the
 menu film on a stretch of piste in the sun. Lenses go down to 4.6 degrees for the long shots. Near a jump the camera stands low beside the landing.
 
 ## Files (`www/assets/skier/`)
 
 * `skier.glb`: one skinned mesh per material: `jacket hood pants racesuit skin helmet goggles_frame goggles_lens gloves boots backpack`. The race suit replaces jacket,
-  hood and trousers; the backpack shows when the outfit has one. The fingers are modelled closed on the grip.
+  hood and trousers; the backpack shows when the outfit has one. The gloves are closed fists modelled round the grip (`glove()` in `gear.py`: four fingers wrapped round the shaft, thumb over the index, strap of the pole round the wrist),
+  so the pole may only lean 11 degrees in them (20 when its tip is planted, `SLIP` in `rig.js`): the wrist turns, or the pole gives way.
 * `skier_lod.glb`: `lod_cloth lod_gear lod_pack lod_race`, same skeleton. Vertex colour red x 16 = palette entry (see `materials.js`). The hero also loads it: these
   meshes cast his shadow (`skier.casters`, invisible in the picture), his own meshes do not cast.
 * `gear.glb`: `ski_L ski_R pole_L pole_R` plus a `library` of ski bodies per discipline, bent poles and simplified versions. Vertex colours = masks.
@@ -147,5 +150,5 @@ python cycles_check.py out_folder    # the exported GLB in extreme poses, loaded
 ```
 Ski tops are drawn by `topsheet.js`: a dark rim and a dark plate under the boot on every design, so that a ski never melts into the snow; `bricks()` (assets.js) adds plate, toe and heel piece to the light ski.
 
-Clothing details (seams, zips, pockets, colour zones) are functions of the A-pose position in `assemble.py`; rigid gear is signed distance fields in `gear.py` and
+Clothing details (seams, zips, pockets, colour zones, `sleeve_folds()`) are functions of the A-pose position in `assemble.py`, and their hollows darken the occlusion mask; rigid gear is signed distance fields in `gear.py` and
 `equipment.py`, evaluated exactly at every texel while baking. Colours and ski graphics are not in the textures: `outfits.js`, `topsheet.js`.

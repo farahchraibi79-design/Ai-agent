@@ -28,17 +28,17 @@ void main() {
     vec3 q = v * uEquator; vec2 e = vec2( atan( q.y, q.x ) * 0.15915494, asin( clamp( q.z, -1.0, 1.0 ) ) * 0.31830989 + 0.5 ); float g = texture2D( tMilky, e ).g; g *= 0.55 + 0.9 * vnoise( q.xy * 9.0 + q.z * 7.0 ) * vnoise( q.yz * 23.0 + 5.0 );
     col += vec3( 0.62, 0.72, 1.0 ) * g * uMilky * exp( - 0.2 / max( v.y + 0.03, 0.02 ) ); }
   #endif
-  vec3 snow = uBounce - uSlopes * dot( h, s ) * smoothstep( -1.0, -0.3, v.y );   // away from the sun one looks at sunlit slopes: a warm light on that side; the bright sky of the other side models the relief in the shade
-  float T = 1.0;
+  float turned = - dot( h, s ); vec3 snow = max( uBounce + uSlopes * turned * smoothstep( -1.0, -0.3, v.y ), 0.35 * uBounce );   // away from the sun one looks at slopes in full light: a warm light on that side, which models the relief in the shade
+  float T = 1.0, lens = smoothstep( 0.0014, 0.0004, length( fwidth( v ) ) );
   #ifdef CLOUDS
   if ( v.y > 0.0 ) {
-    vec4 k = cloudAt( v, el ) * uCloud; T = 1.0 - k.a; float air = exp( - uCloudMap.w / ( v.y + 0.03 ) ); // distant clouds sink into the haze
+    vec4 k = cloudAt( v, el, lens ) * uCloud; T = 1.0 - k.a; float air = exp( - uCloudMap.w / ( v.y + 0.03 ) ); // distant clouds sink into the haze
     col = col * ( 1.0 - k.a * air ) + k.rgb * air * ( 1.0 + 1.1 * pow( max( c, 0.0 ), 24.0 ) ); // thin cloud glows around the sun
   }
   #endif
   col += uBodyColor * sun * T * T;
   if ( uEnv > 0.5 ) { // image-based light: snow slopes around instead of the void, no disc (the directional light has it)
-    col = ( col - uBodyColor * sun * T * T ) * uFill * ( 1.0 + 0.55 * dot( h, s ) * smoothstep( 1.0, 0.4, v.y ) ); col = mix( snow, col, smoothstep( - 0.02, 0.16, v.y ) );
+    col = ( col - uBodyColor * sun * T * T ) * uFill * ( 1.0 + 0.55 * dot( h, s ) * smoothstep( 1.0, 0.4, v.y ) ); float ridge = 0.13 * max( turned, 0.0 ); col = mix( snow, col, smoothstep( ridge - 0.02, ridge + 0.16, v.y ) );      // they stand higher than the horizon
   }
   if ( uVeil.x > 0.0 ) {
     float a = 1.0; vec3 f = veil( v, 4000.0 ).rgb;
@@ -53,11 +53,16 @@ void main() {
 }`;
 
 const CLOUD_FN = /* glsl */`
-vec4 cloudAt( vec3 v, float el ) { // tCloud: premultiplied colour (square-root encoded), opacity
+float billow2( vec2 p ) { return 0.5 * vnoise( p ) + 0.27 * vnoise( p * 2.17 + 3.1 ) + 0.15 * vnoise( p * 4.7 + 7.7 ) + 0.08 * vnoise( p * 10.3 + 1.9 ); }
+float billow( vec3 v, float k, float o ) { float s = smoothstep( - 0.06, 0.06, abs( v.x ) - abs( v.z ) ); return s <= 0.0 ? billow2( v.xy * k + o ) : s >= 1.0 ? billow2( v.zy * k + o ) : mix( billow2( v.xy * k + o ), billow2( v.zy * k + o ), s ); } // as wide as high, without a seam
+vec4 cloudAt( vec3 v, float el, float lens ) { // tCloud: premultiplied colour (square-root encoded), opacity. lens 0..1: a long lens shows more than the photograph holds, so its edges curl and its body billows
   float a = atan( v.x, - v.z ) * 0.15915494 + uCloudMap.x, y = clamp( pow( el * uCloudMap.y, uCloudMap.z ), 0.0, 1.0 );
   vec2 w = v.xz / ( v.y + 0.25 ); vec2 d = vec2( vnoise( w * 90.0 ) + 0.5 * vnoise( w * 210.0 ), vnoise( w * 90.0 + 31.0 ) + 0.5 * vnoise( w * 210.0 + 17.0 ) ) - 0.75; // sub-texel fibres
+  if ( lens > 0.0 ) d += ( vec2( billow( v, 50.0, 60.0 ), billow( v, 50.0, 101.0 ) ) - 0.5 ) * 17.0 * lens;
   vec2 uv = vec2( a, y ) + d * uCloudWarp; uv.y = clamp( uv.y, 0.003, 0.997 );
-  vec4 c = texture2D( tCloud, uv ); return vec4( c.rgb * c.rgb * uCloudSun, c.a );
+  vec4 c = texture2D( tCloud, uv ); vec3 l = c.rgb * c.rgb; l = mix( l, vec3( dot( l, vec3( 0.2126, 0.7152, 0.0722 ) ) ), 0.6 * lens );      // clouds are white: the tints of the packed picture are not
+  if ( lens > 0.0 ) { float n = billow( v, 34.0, 77.0 ) - 0.5, e = clamp( c.a + n * 7.0 * lens * c.a * ( 1.0 - c.a ), 0.0, 1.0 ); l *= e / max( c.a, 1e-3 ) * ( 1.0 + 0.6 * n * lens ); c.a = e; }
+  return vec4( l * uCloudSun, c.a );
 }`;
 
 /** Real cloud layer cut out of a CC0 sky photograph (tools/sky/bake_clouds.py). */

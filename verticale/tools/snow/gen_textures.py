@@ -194,6 +194,7 @@ def forest():
     rgb, al, nr = read("rgb", 2048), read("a", 2048)[..., 0], read("n", 1024); cards = {}
     out = np.zeros((N, N, 3), np.float32); out[..., 0] = .5; out[..., 1] = .8; out[..., 2] = .35; rank = np.ones((N, N), np.float32); kinds = [0, 1, 1, 2, 2, 2, 3, 5, 5, 7]; tall = [9, 17, 25, 21, 15, 17, 13, 19]
     P = [(r.random(), r.random()) for _ in range(5200)]; P.sort(key=lambda q: -q[1])                                        # the highest on the slope are the farthest
+    over = []                                                # tops that cross the upper border of the tile stand in front of the feet they land on
     for cx, cy in P:
         k = kinds[r.integers(len(kinds))]; az = int(r.integers(8)); H = tall[k] * r.uniform(.55, 1.15); hp = max(6, int(round(H * m))); wp = max(3, hp // 2); hue = r.uniform(.75, 1.2)
         key = (k, az, hp)
@@ -202,8 +203,10 @@ def forest():
             cards[key] = (np.clip(f(al) * 1.5, 0, 1), f(al * nr[..., 0]), f(al * rgb.mean(-1)), np.maximum(f(al), 1e-3))
         a, n, w, d = cards[key]; n, w = n / d, w / d; t = np.linspace(1, 0, hp)[:, None]; side = np.abs(np.linspace(-1, 1, wp))[None, :]
         lit = np.clip(.30 + .75 * t ** .8, 0, 1) * (1 - .25 * (1 - side))
-        ii = (int(cx * N) + np.arange(wp) - wp // 2) % N; jj = (int(cy * N) + hp - 1 - np.arange(hp)) % N; g = np.ix_(jj, ii)          # row 0 of a card is its top, rows of the layer go up
+        ii = (int(cx * N) + np.arange(wp) - wp // 2) % N; up = int(cy * N) + hp - 1 - np.arange(hp); jj = up % N; g = np.ix_(jj, ii)          # row 0 of a card is its top, rows of the layer go up
         q = np.stack([n * np.ones_like(a), np.clip(w * hue, 0, 1), lit * np.ones_like(a)], -1); out[g] = out[g] * (1 - a[..., None]) + q * a[..., None]; z = r.random(); rank[g] = np.where(a > .4, np.minimum(rank[g], z), rank[g])
+        if up[0] >= N: c = int(up[0] - N + 1); over.append((np.ix_(jj[:c], ii), a[:c], q[:c]))
+    for g, a, q in over: out[g] = out[g] * (1 - a[..., None]) + q * a[..., None]
     soft = lambda k, b: gaussian_filter(out[..., k], b, **wrap)      # nobody sees this wood from nearer than 500 m: needles would only cost bytes
     im = np.concatenate([soft(0, 1.1), soft(1, .9), soft(2, .5), np.clip(rank, 0, 1)]) * 255; path = os.path.join(OUT, "forest.webp"); ship(im.round().astype(np.uint8)).save(path, quality=58, method=6)
     meta = json.load(open(os.path.join(OUT, "layers.json"))); meta["forest"] = dict(tile=T, slope=1, height=1); json.dump(meta, open(os.path.join(OUT, "layers.json"), "w"), indent=1, sort_keys=True); print("forest", os.path.getsize(path) // 1024, "kB")

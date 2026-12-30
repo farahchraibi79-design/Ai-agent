@@ -37,6 +37,7 @@ class Mesh:
 def load(name):
     z = dict(np.load(f'{BUILD}/low_{name}.npz'))
     if name == 'cloth': y = z['trousers_rest'][:, 1]; k = np.clip((y - .94) / .07, 0, 1); z['trousers_v'] = z['trousers_v'] - z['trousers_n'] * (.012 * k * k * (3 - 2 * k))[:, None]   # the waistband stays under the jacket in every pose
+    if name == 'skin': S = lambda a, b, x: (lambda k: k * k * (3 - 2 * k))(np.clip((x - a) / (b - a), 0, 1)); x, y = np.abs(z['v'][:, 0]), z['v'][:, 1]; z['v'] = z['v'] - z['n'] * (.014 * np.maximum(S(.066, .095, x), S(1.572, 1.530, y)))[:, None]   # shoulders and root of the neck stay under the tight suit when he folds up
     return z
 
 
@@ -59,7 +60,7 @@ def hero_meshes(B, M):
         else: vv, nn = place(M, bone, B, v, n)
         if frame != 'bone' and S == 'L': t, uv = t[:, ::-1], uv[:, ::-1]
         w = rigid(len(v), bone)
-        if name == 'glove': k = np.clip((v[:, 1] - .004) / .05, 0, 1) * .6; w[:, INDEX[bone]] = 1 - k; w[:, INDEX[f'forearm_twist_{S}']] = k
+        if name == 'glove': k = np.clip((v[:, 1] + .016) / .036, 0, 1); k = k * k * (3 - 2 * k) * .97; w[:, INDEX[bone]] = 1 - k; w[:, INDEX[f'forearm_twist_{S}']] = k
         out[mat].corners(vv, t, nn, w, uv)
     part('helmet', 'helmet', 'head'); part('goggles', 'goggles_frame', 'head')
     for S in 'LR': part('boot_shell', 'boots', f'foot_{S}', 'boot'); part('boot_cuff', 'boots', f'shin_{S}', 'boot'); part('glove', 'gloves', f'hand_{S}', 'hand')

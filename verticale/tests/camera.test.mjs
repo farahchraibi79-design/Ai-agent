@@ -66,6 +66,13 @@ for (const id of maps) test(`television on ${id}`, async (t) => {
   });
 });
 
+test('television finds a place to film him in: seldom nothing but empty snow behind him', async () => {
+  const D = new THREE.Vector3(), M = { rock: 0 }; let n = 0, bare = 0; for (const id of maps) {
+    const g = await studio(id), { map, obstacles } = g.ctx; for (const [o, opt] of [[GS, { replay: 45 }], [DH, { replay: 45 }], [pistes(g)[0], { seconds: 40 }]]) { let k = 0; film(g, o, { seconds: 45, ...opt, camera: 'tv', each: (cam, s) => {
+      if (k++ % 20) return; const far = cam.position.distanceTo(s.com) + 150; let empty = 0; for (const v of [0.35, 0.65, 0.92]) for (const u of [-0.75, 0, 0.75]) { D.set(u, v, 0.5).unproject(cam).sub(cam.position).normalize(); for (let a = 2; a < far; a = a * 1.06 + 0.5) { const x = cam.position.x + D.x * a, z = cam.position.z + D.z * a; if (cam.position.y + D.y * a > map.height(x, z)) continue; const reach = Math.min(9, Math.max(1, a * Math.tan(cam.fov * DEG / 2) * cam.aspect * 0.35)); let near = 0; obstacles.query(x, z, reach, (q, d) => { if (d < reach) near++; }); map.surface(x, z, M); empty += near || M.rock > 0.35 ? 0.3 : 1; break; } } n++; if (empty / 9 > 0.8) bare++; } }); }
+  } assert.ok(bare / n < 0.17, `${(100 * bare / n).toFixed(0)} % of the time a man on white paper`);
+});
+
 test('showcase: crane from the follow camera, eye height, clear of the snow, then a slow turn', async () => {
   const g = await studio(maps[0]); let at = null, jump = 0, last = null; const far = [], r = film(g, GS, { seconds: 16, each: (c, s, t, rig) => { if (last) jump = Math.max(jump, c.position.distanceTo(last) - s.speed / 60); last = c.position.clone(); if (t > 4 && at === null) { at = t; rig.setMode('orbit'); g.ctx.input.override = (dt, i) => { i.steer = 0; i.tuck = 0; i.brake = 1; }; } if (at !== null && t > at + 7) far.push(c.position.distanceTo(s.com)); } });
   assert.ok(jump < 0.35, `the crane jumps by ${jump.toFixed(2)} m`); assert.ok(Math.min(...far) > 3 && Math.max(...far) < 6.5, `${Math.min(...far)}..${Math.max(...far)}`); assert.ok(r.frames.every((f) => f.over > 0.34)); const e = r.frames.at(-1); assert.ok(Math.abs(e.sx) < 0.2 && Math.abs(e.sy) < 0.3); assert.equal(new Set(r.frames.map((f) => f.cut)).size, 1, 'one single shot');

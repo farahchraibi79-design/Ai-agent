@@ -76,8 +76,8 @@ def pole(bent=False, lod=False):
     # basket: cone hub, ring, spokes
     c0 = line(np.array([y1 + .075]))[0]; R = .024 if bent else .046; seg = 20; a = np.linspace(0, 2 * np.pi, seg + 1)[:-1]; cs = np.stack([np.cos(a), 0 * a, np.sin(a)], 1); prof = [(.0055, .016), (.0088, .012), (.0100, .001), (R * .55, -.0015), (R * .86, -.003), (R, -.001), (R, .0015), (R * .84, .0005), (R * .5, .0020), (.0088, .005), (.0055, .006)]
     v = np.concatenate([c0 + cs * r_ + [0, h, 0] for r_, h in prof]); i = np.arange(len(v)).reshape(-1, seg); j = np.roll(i, -1, 1); f = np.stack([i[:-1], j[:-1], j[1:], i[1:]], 2).reshape(-1, 4); add(v, f, np.array([1, 1, 0, 1.]))
-    # strap: from the head of the grip, over the back of the hand and back to the grip
-    v, f = g.ribbon([[0, .062, .012], [.020, .052, .034], [.046, .022, .062], [.058, -.014, .066], [.044, -.040, .046], [.022, -.034, .024], [.004, -.012, .015]], [[.2, .3, 1], [.7, .2, 1], [1, .1, .7], [1, -.2, .6], [1, -.5, .3], [.4, -.6, .6], [0, -.3, 1]], .020, .0018, 14); add(v, f, np.array([.9, 0, .5, 1.]))
+    # strap: from the head of the grip into the hollow between thumb and index; the glove carries the rest of it
+    v, f = g.ribbon([[0, .064, .010], [.002, .069, .024], [.004, .060, .037], [.005, .044, .039], [.004, .028, .031]], [[0, 1, .3], [0, .9, .6], [.1, .4, 1], [.1, -.1, 1], [.1, -.5, 1]], .0176, .0020, 9); add(v, f, np.array([.9, 0, .5, 1.]))
     return merge(out)
 
 

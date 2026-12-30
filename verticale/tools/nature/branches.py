@@ -210,8 +210,26 @@ def topshoot(seed):
     p.build(rough=.005); return 'side'
 
 
+def clump(seed):
+    """Clumps of snow caught on a shoot, seen from above, 0.5 m x 1 m, the shoot runs down the middle: two or three lumps grown together, needles through the thin places and past the rim."""
+    from scipy.ndimage import gaussian_filter as gf, distance_transform_edt as edt
+    p = Plant(seed); r = p.r; ax = p.twig((.25, -.03, 0), (0, -1, 0), .88, .006, .002, n=20, wobble=.015, color=TWIG); p.needles(ax, 2400, .020, .0018, *NEEDLE, up=.8)
+    for s in np.arange(.03, .85, .040):
+        i = min(int(s / .88 * 20), 19); q = ax[i] + (ax[i + 1] - ax[i]) * (s / .88 * 20 - i)
+        for sd in (-1, 1):
+            if r.uniform() < .10: continue
+            a = math.radians(r.uniform(40, 62)); ln = (.10 + .17 * math.sin(math.pi * min(1, .15 + s)) ** .8) * r.uniform(.75, 1.1); la = p.twig(q, (sd * math.sin(a), -math.cos(a), r.uniform(-.12, .06)), ln, .0034, .0012, n=7, bend=(0, -.4, -.15), wobble=.03, color=TWIG); p.needles(la, 1700, .0175, .0018, *NEEDLE)
+            for j in range(1, 7):
+                if r.uniform() < .85: d = norm(la[j] - la[j - 1]); nr = np.array([-d[1], d[0], 0]) * (1 if j % 2 else -1); p.needles(p.twig(la[j], d * .8 + nr * .7, r.uniform(.025, .07), .0016, .001, n=3, color=TWIG), 1700, .0165, .0018, *NEEDLE)
+    c = 1 / 1024; W, H = 512, 1024; x, y = np.meshgrid((np.arange(W) + .5) * c, (np.arange(H) + .5) * c); big, mid, fine = fractal((H, W), 170, 3, r), fractal((H, W), 48, 3, r), fractal((H, W), 14, 3, r); f = np.full((H, W), -1.)
+    for v, w, l, o in ((.19, .135, .125, -.020), (.45, .165, .135, .026), (.72, .115, .120, -.024), (.90, .060, .060, .010)): d = np.hypot((x - .25 - o) / w, (y - v) / l); f = np.logaddexp(f * 7, (1 - d) * 7) / 7
+    f = f + .20 * big + .20 * mid + .10 * fine; mask = (f > 0) & (x > .02) & (x < .48) & (y > .015) & (y < .985); d = edt(mask) * c; h = .046 * (1 - np.exp(-(d / .024) ** 1.1)) * np.clip(.80 + .30 * big + .30 * mid, .35, 1.5) + .0035 * mid + .0022 * fine; h = gf(h, 1.2)
+    i = np.arange(H * W).reshape(H, W); q = np.stack([i[:-1, :-1], i[1:, :-1], i[1:, 1:], i[:-1, 1:]], -1).reshape(-1, 4); q = q[mask.ravel()[q].all(1)]; k, q = np.unique(q, return_inverse=True); q = q.reshape(-1, 4); co = np.stack([x, -y, h - .006], -1).reshape(-1, 3)[k]; print('clump cover', mask.mean())
+    p.build(); mesh('clump', co, quads=q, mat=diffuse('snowc', (.90, .905, .92))); return 'relief'
+
+
 def relief(kind):
-    """Bark and a cushion of snow: displaced height fields. Bark is one half turn of a trunk (mirrored in the mesh)."""
+    """Bark: a displaced height field, one half turn of a trunk (mirrored in the mesh)."""
     rng = np.random.default_rng(5); W, H = 256, 512; n = 2; x, y = np.meshgrid(np.arange(W * n) / (W * n) * .5, np.arange(H * n) / (H * n))
     from scipy.ndimage import gaussian_filter as gf, map_coordinates, zoom
     def fb(sx, sy, o=4):
@@ -226,19 +244,14 @@ def relief(kind):
         e1, l1 = plates(230, .013, .010, .55); e2, l2 = plates(1500, .010, .004, .7); f = fb(24, 34, 5); g = fb(3, 4, 3); h = e1 * (.45 + .35 * l1) + .22 * e2 * l2 + f * .06; tone = .72 + .36 * l1 + .22 * l2
         base = np.array([.105, .086, .071]) * tone[..., None]; warm = np.array([.15, .095, .065]); lich = np.clip(f * .35 + g * .5 - .5, 0, 1)[..., None]
         col = base * .8 + warm * .25 * (l2 * e2)[..., None]; col = col * (.42 + .58 * np.sqrt(e1))[..., None] * (.75 + .25 * e2)[..., None] * (1 + .20 * f[..., None]); col = np.clip(col * (1 - lich * .7) + np.array([.19, .20, .165]) * lich * .7, .01, 1); amp = .012
-    else:   # a cushion of snow seen from above: rounded shoulders, ragged rim with crumbs beside it, nothing outside
-        from scipy.ndimage import distance_transform_edt as edt
-        u, t = x / .25 - 1, y * 2 - 1; env = np.sqrt(np.clip(1 - np.abs(t / .985) ** 2.6, 0, 1)); f = env * (.88 + .08 * fb(1.2, 3, 2)) - np.abs(u + .10 * fb(1, 2.5, 2)) + .085 * fb(7, 14, 3) + .05 * fb(22, 44, 2)
-        mask = (f > 0) & (np.abs(u) < .97) & (np.abs(t) < .985); d = edt(mask) / (W * n) * .5; h = .034 * (1 - np.exp(-(d / .020) ** 1.15)) + .0045 * gf(fb(5, 10, 4), 2) + .0007 * fb(40, 80, 2) * np.clip(d / .01, 0, 1); col = np.ones(x.shape + (3,)) * [.90, .905, .92]; amp = 1
     co = np.stack([x, -y, h * amp], -1).reshape(-1, 3); a, b = x.shape; i = np.arange(a * b).reshape(a, b); q = np.stack([i[:-1, :-1], i[1:, :-1], i[1:, 1:], i[:-1, 1:]], -1).reshape(-1, 4); col = col.reshape(-1, 3)
-    if kind == 'snow': q = q[mask.ravel()[q].all(1)]; k, q = np.unique(q, return_inverse=True); q = q.reshape(-1, 4); co = co[k]; col = col[k]
     mesh('r', co, quads=q, color=col, mat=diffuse('r', attr='Col')); return 'relief'
 
 
 def render(cell):
     reset(samples=int(__import__('os').environ.get('SPP', '48'))); s = SEED[cell]; w, h = CELLS[cell][2:]
     view = {'light': lambda: spruce(s, .20, .014), 'medium': lambda: spruce(s, .52, .026), 'heavy': lambda: spruce(s, .86, .045), 'curtain': lambda: curtain(s), 'larch': lambda: larch(s), 'pine': lambda: pine(s), 'dead': lambda: dead(s), 'shrub': lambda: shrub(s), 'top': lambda: topshoot(s),
-            'bark': lambda: relief('bark'), 'snow': lambda: relief('snow')}[cell]()
+            'bark': lambda: relief('bark'), 'snow': lambda: clump(s)}[cell]()
     W = w / 512; Hh = h / 512
     if view == 'top': ortho((W / 2, 0, 5), (0, 0, 0), W, w, h)
     elif view == 'relief': ortho((.25, -.5, 5), (0, 0, 0), .5 if w < h else 1, w, h)

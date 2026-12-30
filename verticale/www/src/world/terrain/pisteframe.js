@@ -52,3 +52,18 @@ export function smooth(P, step = 4) {
   }
   if (n) out.push([...P[n - 1]]); return out;
 }
+
+/**
+ * The line a groomer follows: the centreline of a run without its small wiggles, a point [x, z, width, kind of bend 1/m (+ = to the right)] every `step` metres,
+ * smoothed over `sigma` metres and carried on straight for `beyond` metres at both ends.
+ */
+export function centreline(points, step = 2, sigma = 15, beyond = 0) {
+  const P = smooth(points, step), A = []; let run = 0, next = 0;
+  for (let i = 0; i < P.length - 1; i++) { const a = P[i], b = P[i + 1], l = Math.hypot(b[0] - a[0], b[1] - a[1]); for (; next <= run + l && l > 0; next += step) { const t = (next - run) / l; A.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]); } run += l; }
+  const n = A.length; if (n < 3) return A.map((p) => [...p, 0]); const R = Math.ceil(3 * sigma / step), W = Array.from({ length: 2 * R + 1 }, (_, q) => Math.exp(-(((q - R) * step / sigma) ** 2) / 2)), sum = W.reduce((a, b) => a + b), m = Math.round(beyond / step);
+  // Beyond its ends the line is mirrored through its last point, so that smoothing does not shorten it.
+  const at = (i, q) => { const e = i < 0 ? 0 : i >= n ? n - 1 : i, j = Math.max(0, Math.min(n - 1, 2 * e - i)); return q < 2 && e !== i ? 2 * A[e][q] - A[j][q] : A[j][q]; };
+  const B = A.map((_, i) => [0, 1, 2].map((q) => { let s = 0; for (let k = -R; k <= R; k++) s += at(i + k, q) * W[k + R]; return s / sum; }));
+  const head = [], tail = [], [a, b] = B, y = B[n - 1], z = B[n - 2]; for (let k = m; k > 0; k--) head.push([a[0] + (a[0] - b[0]) * k, a[1] + (a[1] - b[1]) * k, a[2]]); for (let k = 1; k <= m; k++) tail.push([y[0] + (y[0] - z[0]) * k, y[1] + (y[1] - z[1]) * k, y[2]]);
+  const out = [...head, ...B, ...tail]; return out.map((p, i) => { if (!i || i === out.length - 1) return [...p, 0]; const u = out[i - 1], v = out[i + 1], x1 = p[0] - u[0], z1 = p[1] - u[1], x2 = v[0] - p[0], z2 = v[1] - p[1]; return [...p, (2 * (x1 * z2 - z1 * x2)) / (Math.hypot(x1, z1) * Math.hypot(x2, z2) * Math.hypot(v[0] - u[0], v[1] - u[1]) || 1)]; });
+}

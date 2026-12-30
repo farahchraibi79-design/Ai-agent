@@ -36,9 +36,9 @@ class CascadeShadow {
 }
 
 export class Shadows {
-  /** soft: overcast light, larger texels give wide soft contact shadows. */
+  /** soft: overcast light, which has no shadows but a soft dark place under things: large texels, few of them. */
   constructor(ctx, dir, { soft = false } = {}) {
-    this.ctx = ctx; this.dir = dir.clone().normalize(); const q = ctx.quality, size = soft ? 512 : q.shadows, near = q.shadows >= 2048;
+    this.ctx = ctx; this.dir = dir.clone().normalize(); const q = ctx.quality, size = soft ? 256 : q.shadows, near = q.shadows >= 2048;
     this.half = soft ? [20, 90, 300] : near ? [21, 78, 290] : [13, 60, 230]; this.sizes = [size, size, Math.min(size, 2048)];
     this.near = new CascadeShadow(CAMS.slice(0, 2), size, ctx.renderer); this.far = new CascadeShadow(CAMS.slice(2), this.sizes[2], ctx.renderer); this.far.autoUpdate = false; this.far.needsUpdate = true;
     this.lights = [this.near, this.far].map((shadow) => ({ shadow, isPointLight: false, name: 'key' }));

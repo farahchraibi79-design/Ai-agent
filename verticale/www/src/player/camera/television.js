@@ -23,14 +23,18 @@ const KINDS = {
   follow: { sit: 0, w: 0.3, lens: [0, 90], pan: 6, near: 0.1 },
 };
 const ORDER = ['jump', 'pan', 'head', 'jump', 'gate', 'heli', 'jump', 'cable', 'wide', 'pan', 'jump', 'gate', 'heli', 'pan', 'jump', 'wide', 'cable', 'head', 'follow', 'pan', 'jump', 'gate', 'wide'];
+/** How many times the list is tried for each shot. */
+const ROUNDS = 3;
 /** Tangent of half the vertical field of view that shows `man` metres of him as the share `f` of the height, d metres away. */
 const lens = (K, f, d, man) => clamp(man / (2 * f * d), Math.tan(K.lens[0] * DEG * 0.5), Math.tan(K.lens[1] * DEG * 0.5));
-const P = { x: 0, y: 0, z: 0 }, V = { x: 0, y: 0, z: 0 }, U = { x: 0, y: 0, z: 0, v: 0 }, Q = { x: 0, y: 0, z: 0 }, C = { x: 0, y: 0, z: 0 }, FLY = [0, 0];
+/** Where the picture is tried for scenery: height above the middle, then sideways, 1 = the edge. */
+const SKY = [0.34, 0.64, 0.92], ACROSS = [-0.72, 0, 0.72], EMPTY = 150;      // m behind him from which a slope is scenery
+const G = { rock: 0 }, P = { x: 0, y: 0, z: 0 }, V = { x: 0, y: 0, z: 0 }, U = { x: 0, y: 0, z: 0, v: 0 }, Q = { x: 0, y: 0, z: 0 }, C = { x: 0, y: 0, z: 0 }, FLY = [0, 0];
 const shot = () => ({ kind: 'pan', side: 0, x: 0, y: 0, z: 0, from: 0, to: 0, f0: 0.3, f1: 0.3, a0: 0, a1: 0, r0: 0, r1: 0, h: 0, score: 0 });
 
 /** How tall he stands in the picture, m: folded in a tuck, stretched over a jump. */
 const stature = (s) => (s.airborne ? 1.85 : s.crashed ? 1.5 : 1.75 - 0.42 * Math.max(s.tuck ?? 0, 0.6 * (s.flex ?? 0)));
-let clash = false;
+let clash = false, props = 0, reach = 9; const stands = (o, d) => { if (d < reach) props++; };
 const tight = (o, d) => { if (o.kind !== 'person' && d < (o.kind === 'gate' ? 0.9 : o.kind === 'tree' ? 0.6 : 0.3)) clash = true; };
 
 export class Television {
@@ -44,9 +48,12 @@ export class Television {
   /** Starts the coverage from here: after a teleport, a seek, or when the television takes over. */
   cut(s, out) { this.free = true; this.next.score = 0; this.plan = -1; this.#open(s, out); }
 
+  /** A camera on a tripod or in the air films with a fast shutter: no streaks on the snow. Only the shots that ride along with him keep them. */
+  get sharp() { return this.shot.kind !== 'follow' && this.shot.kind !== 'cable'; }
+
   #open(s, out) {
     if (this.clock - this.next.from > 0.5) this.next.score = 0;                 // a flight held the previous shot: that idea is out of date
-    if (!(this.next.score > 0)) { this.future.read(s); this.base = this.clock; this.next.score = 0; for (let i = 0; i < ORDER.length * 2 && !(i >= ORDER.length && this.next.score > 0.5); i++) this.#propose(ORDER[i % ORDER.length], 0, s); if (!(this.next.score > 0)) this.#follow(this.next, 0); }
+    if (!(this.next.score > 0)) { this.future.read(s); this.base = this.clock; this.next.score = 0; for (let i = 0; i < ORDER.length * ROUNDS && !(i >= ORDER.length && this.next.score > 0.5); i++) this.#propose(ORDER[i % ORDER.length], 0, s); if (!(this.next.score > 0)) this.#follow(this.next, 0); }
     const n = this.next; this.next = this.shot; this.shot = n; this.next.score = 0; this.plan = -1; this.past[2] = this.past[1]; this.past[1] = this.past[0]; this.past[0] = n.kind; this.lastSide = n.side || this.lastSide; this.free = !KINDS[n.kind].sided; this.cuts++; this.age = 0; this.blind = 0; this.look = 0; this.held = 0; this.fresh = true; this.update(0, s, out); this.fresh = false;
   }
   #follow(T, at) { T.kind = 'follow'; T.side = 0; T.from = this.base + at; T.to = this.base + this.future.when(this.future.viewer(at) + 4); T.score = 0.01; }
@@ -84,7 +91,16 @@ export class Television {
   #beauty(T, F, t, sun, K) {
     const { ctx } = this, key = ctx.env?.keyDir ?? ctx.env?.sunDir; F.pos(t, P); this.#where(T, t, C); let v = 0.35 + 0.8 * sun; if (key) { const dx = P.x - C.x, dz = P.z - C.z, c = (dx * key.x + dz * key.z) / (Math.hypot(dx, dz) * Math.hypot(key.x, key.z) || 1); v *= c > 0.9 && key.y < 0.35 ? 0.75 : c < -0.85 ? 0.9 : 1.08; }
     const open = vista(ctx, C, P, V); v *= open < 25 ? 0.55 : open < 120 ? 0.8 : open < 700 ? 1 : 1.2; if (open > 60 && open < 9000) v *= 0.75 + 0.35 * sunny(ctx, V.x, V.y, V.z);
-    const d = Math.hypot(P.x - C.x, P.y - C.y, P.z - C.z), f = foreground(ctx, C, P, lens(K, 0.5 * (T.f0 + T.f1), d, SIZE) * (ctx.camera?.aspect ?? 1.6)); return v * (f.frame ? 1.18 : 1) * 0.72 ** Math.min(3, f.block);
+    const d = Math.hypot(P.x - C.x, P.y - C.y, P.z - C.z), f = foreground(ctx, C, P, lens(K, 0.5 * (T.f0 + T.f1), d, SIZE) * (ctx.camera?.aspect ?? 1.6)); v *= (f.frame ? 1.18 : 1) * 0.72 ** Math.min(3, f.block); const l = T.to - this.base, from = T.from - this.base, b = Math.max(this.#bare(T, F, lerp(from, l, 0.25), K), this.#bare(T, F, lerp(from, l, 0.8), K)); return v * (1.1 - 1.02 * smoothstep(0.35, 0.95, b));
+  }
+  /** Share of the picture beside and above him that is nothing but near, empty snow: a man pasted on white paper. Something far away, the sky, rock, trees, people or cloth make a place of it. */
+  #bare(T, F, t, K) {
+    const { map, obstacles, camera } = this.ctx; this.#where(T, t, C); F.pos(t, P); F.way(t, U, 1.6); const dx = P.x - C.x, dy = P.y - C.y, dz = P.z - C.z, flat = Math.hypot(dx, dz) || 0.1, d = Math.hypot(flat, dy), vv = lens(K, lerp(T.f0, T.f1, this.#progress(T, this.base + t)), d, SIZE), hh = vv * (camera?.aspect ?? 1.6);
+    const yaw = headingOf(dx, dz), aim = yaw + Math.tanh(Math.sin(wrapAngle(headingOf(U.x, U.z) - yaw)) * 2.2) * Math.atan(hh) * 0.31, up = Math.atan2(dy, flat) + Math.atan(vv) * K.sit; let bare = 0;
+    for (const v of SKY) for (const u of ACROSS) {
+      const p = up + Math.atan(vv * v), a = aim + Math.atan(hh * u), x = Math.sin(a) * Math.cos(p), y = Math.sin(p), z = -Math.cos(a) * Math.cos(p); let far = Infinity; for (let s = Math.max(3, d * 0.45); s < d + EMPTY; s = s * 1.16 + 0.5) if (C.y + y * s < map.height(C.x + x * s, C.z + z * s)) { far = s; break; }
+      if (far === Infinity) continue; const hx = C.x + x * far, hz = C.z + z * far; props = 0; reach = clamp(far * hh * 0.35, 1, 9); obstacles?.query(hx, hz, reach, stands); map.surface?.(hx, hz, G); bare += props ? 0.3 : G.rock > 0.35 ? 0.3 : 1;
+    } return bare / (SKY.length * ACROSS.length);
   }
   #keep() { if (this.trial.score > this.next.score) { const t = this.next; this.next = this.trial; this.trial = t; } this.trial.score = 0; }
   /** 1 when the cloth of a gate stands between the lens and him. */
@@ -107,7 +123,7 @@ export class Television {
     const rep = this.ctx.game?.replay, pace = rep ? Math.max(0.05, (rep.rate ?? 1) * (rep.speed ?? 1)) : 1, T = this.shot; this.clock += dt; this.age += dt / pace; this.out = out;
     if (!this.fresh && dt > 0) {
       const left = T.to - this.clock; // the next camera is found during the shot, one idea per frame
-      if (left < 2 * pace && this.age > 0.6) { if (this.plan < 0) { this.future.read(s); this.base = this.clock; this.at = Math.max(0, left); this.plan = 0; this.next.score = 0; this.free = !KINDS[T.kind].sided; } else if (this.plan < ORDER.length * 2) this.#propose(ORDER[this.plan++ % ORDER.length], this.at, s); }
+      if (left < 2 * pace && this.age > 0.6) { if (this.plan < 0) { this.future.read(s); this.base = this.clock; this.at = Math.max(0, left); this.plan = 0; this.next.score = 0; this.free = !KINDS[T.kind].sided; } else if (this.plan < ORDER.length * ROUNDS) this.#propose(ORDER[this.plan++ % ORDER.length], this.at, s); }
       const flight = s.airborne && (s.airTime > 0.25 || s.landIn > 0.3), over = left <= 0 || this.lost; if (over && !flight && !(s.crashed && s.crashTime < 2.2 && this.held < 4)) { if (this.lost) this.next.score = 0; this.lost = false; this.#open(s, out); return; } if (over) this.held += dt;
     }
     out.near = KINDS[T.kind].near; if (T.kind === 'follow') { if (this.fresh) { this.chase.wantLow = 0.55; this.chase.cut(s, out); } else this.chase.update(dt, s, out); return; }

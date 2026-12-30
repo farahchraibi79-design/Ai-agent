@@ -124,8 +124,8 @@ export function buildPistes(yard, parent, printMat, nets) {
 export function dressKickers(yard, dye, feathers) {
   const { map } = yard, parks = (map.json.courses ?? []).filter((c) => c.discipline === 'park').map((c) => map.json.pistes?.find((p) => p.id === c.piste)).filter(Boolean), inPark = (f) => parks.some((p) => p.points.some((q) => Math.hypot(q[0] - f.x, q[1] - f.z) < 25)); let n = 0;
   for (const f of map.features ?? []) {
-    if (f.type && f.type !== 'kicker') continue; const h = f.heading * DEG, hw = f.width / 2 - 0.35, P = (r, b) => yard.local(f.x, f.z, h, r, b), col = '#1d50c0';
-    dye.line([P(-hw, 0.45), P(hw, 0.45)], 0.42, col); for (const s of [-1, 1]) dye.line([P(s * hw, 0.4), P(s * hw, f.length * 0.8)], 0.32, col); dye.line([P(-hw, f.length + 1.2), P(hw, f.length + 1.2)], 0.3, col);
+    if (f.type && f.type !== 'kicker') continue; const h = f.heading * DEG, hw = f.width / 2 - 0.70, P = (r, b) => yard.local(f.x, f.z, h, r, b), ink = n % 2 ? 'red' : 'blue';      // on the bands that terrain/kickerarrays.js lays along the lip and the edges: mist, drops and uneven density over their flat colour
+    dye.line([P(-hw, 0.14), P(hw, 0.14)], 0.24, ink); for (const s of [-1, 1]) dye.line([P(s * hw, 0.2), P(s * hw, f.length * 0.8)], 0.17, ink); dye.line([P(-hw, f.length + 1.2), P(hw, f.length + 1.2)], 0.16);
     for (const s of [-1, 1]) { const [x, z] = P(s * (f.width / 2 + 1.2), 0.6), [x1, z1] = P(s * (f.width / 2 + 2.6), f.length * 0.55); yard.pegs.push([x, yard.map.ground(x, z), z]); if (yard.map.json.pistes?.length) feathers.push([x1, yard.map.height(x1, z1), z1, h + Math.PI, inPark(f) && (n + (s > 0 ? 1 : 0)) % 2 ? 2 : s > 0 ? 0 : 1]); } n++;
   }
 }

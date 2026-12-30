@@ -51,7 +51,7 @@ export class SkierMaterials {
   /** Speed suit: stretch fabric with a light gloss; zone 1 + 2 is the bib, printed at run time (second uv set, attribute bibUv). */
   race(c, bib, paper) {
     const { race_n: n, race_m: m } = this.tex, u = { uC0: col(fabric(c[0])), uC1: col(fabric(c[1])), uC2: col(fabric(c[2])), uC3: col(paper), tBib: { value: bib }, tWeave: { value: weaveTexture() }, uSnow: this.snow, uDust: { value: 0.3 } };
-    const mat = new THREE.MeshPhysicalMaterial({ side: THREE.DoubleSide, map: m, normalMap: n, roughness: 0.36, metalness: 0, sheen: 0.45, sheenColor: 0xffffff, sheenRoughness: 0.32, specularIntensity: 1 }); mat.name = 'racesuit';
+    const mat = new THREE.MeshPhysicalMaterial({ side: THREE.DoubleSide, map: m, normalMap: n, roughness: 0.6, metalness: 0, sheen: 0.45, sheenColor: 0xffffff, sheenRoughness: 0.45, specularIntensity: 0.7 }); mat.name = 'racesuit';
     return this.make(mat, { key: 'skier-race', uniforms: u, vertexPars: 'attribute vec2 bibUv; varying vec2 vBib;', vertex: (v) => v.replace('#include <begin_vertex>', '#include <begin_vertex>\nvBib = bibUv;'), fragmentPars: `uniform vec3 uC0, uC1, uC2, uC3; uniform sampler2D tWeave, tBib; varying vec2 vBib; ${SNOW} float vAo = 1.0, snowK = 0.0;`,
       fragment: (f) => f.replace('#include <map_fragment>', glsl`vec3 mk = texture2D( map, vMapUv ).rgb; vAo = 0.12 + 0.88 * mk.r; mk.gb = smoothstep( 0.35, 0.65, mk.gb ); float bib = mk.g * mk.b; vec3 paper = uC3; vec4 ink = texture2D( tBib, vBib ); vec2 inside = step( abs( vBib - 0.5 ), vec2( 0.5 ) ); paper = mix( paper, ink.rgb, ink.a * inside.x * inside.y );
           diffuseColor.rgb = mix( mix( uC0, uC1, mk.g ), mix( uC2, paper, mk.g ), mk.b ); ${DUST}`)

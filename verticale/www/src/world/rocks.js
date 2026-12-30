@@ -31,13 +31,13 @@ export class Rocks {
     const A = this.main; M.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); if (!A.moved(M)) return; A.reset();
     const T = this.set, f = T.f, B = T.box, R = T.r, P = this.frustum.setFromProjectionMatrix(M).planes, c = V.setFromMatrixPosition(camera.matrixWorld), zoom = Math.max(0.1, Math.tan((camera.fov * Math.PI) / 360) / 0.577), [a0, a1, b0, b1] = this.range; this.lodScale.value = zoom;
     for (let j = 0; j < T.cells; j++) {
-      if (!T.cellVisible(j, P)) continue; for (let i = T.first[j]; i < T.first[j + 1]; i++) { if (!T.visible(i, P)) continue; const k = i * 8, size = Math.max(0.6, R[i]), x = f[k] - c.x, y = f[k + 1] - c.y, z = f[k + 2] - c.z, e = Math.sqrt(x * x + y * y + z * z) * zoom, d = e * 2.2 / size, v = f[k + 5] | 0; if (e > size * 420) continue; if (d < a1) A.push(v, i); if (d > a0 && d < b1) A.push(K + v, i); if (d > b0) A.push(2 * K + v, i); }
+      if (!T.cellVisible(j, P)) continue; for (let i = T.first[j]; i < T.first[j + 1]; i++) { if (!T.visible(i, P)) continue; const k = i * 8, size = Math.max(0.6, R[i]), x = f[k] - c.x, y = f[k + 1] - c.y, z = f[k + 2] - c.z, e = Math.sqrt(x * x + y * y + z * z) * zoom, d = e * 2.2 / size, v = f[k + 5] | 0; if (e > (R[i] < 0.5 ? R[i] * 260 : size * 420)) continue; if (d < a1) A.push(v, i); if (d > a0 && d < b1) A.push(K + v, i); if (d > b0) A.push(2 * K + v, i); }
     }
     A.texture.needsUpdate = true;
   }
   #cast(cam) {
     const A = this.casts.get(cam); M.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); if (!A.moved(M)) return A; A.reset(); const far = cam.right - cam.left > 250;
-    const T = this.set, P = this.frustum.setFromProjectionMatrix(M).planes; for (let j = 0; j < T.cells; j++) { if (!T.cellVisible(j, P)) continue; for (let i = T.first[j]; i < T.first[j + 1]; i++) if ((!far || T.r[i] > 2.2) && T.visible(i, P)) A.push(T.f[i * 8 + 5] | 0, i); }
+    const T = this.set, P = this.frustum.setFromProjectionMatrix(M).planes; for (let j = 0; j < T.cells; j++) { if (!T.cellVisible(j, P)) continue; for (let i = T.first[j]; i < T.first[j + 1]; i++) if (T.r[i] > (far ? 2.2 : 0.2) && T.visible(i, P)) A.push(T.f[i * 8 + 5] | 0, i); }
     A.texture.needsUpdate = true; return A;
   }
   update() {}

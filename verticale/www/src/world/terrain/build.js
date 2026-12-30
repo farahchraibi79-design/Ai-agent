@@ -3,7 +3,7 @@
  * Pure functions, run in a worker (core/jobs/map.js) and by tools/textures (far layers).
  */
 import { rtin } from './rtin.js';
-import { smooth } from './pisteframe.js';
+import { centreline } from './pisteframe.js';
 
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 const sst = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -70,23 +70,45 @@ export function farSlope({ far }, nodes, size) {
   return out;
 }
 
-/** Distance across (v) and along (s) the nearest piste centreline, RG32F at `cell` metres; v = 1e4 away from any run. */
+/**
+ * The pattern of the groomers: for a grid of `cell` metres, distance across (v, + = right of travel) and along (s) the line of a run, the direction across, and how much of
+ * a pattern there is. Where two runs meet, the passes of the first of the list go through and those of the other end before them; there, and wherever neighbouring points do
+ * not belong together, the weight is zero, so nobody ever interpolates between two patterns.
+ * RG32UI: x = v in half millimetres + 2^17 (18 bits), s in quarter metres (14 bits); y = direction x, z (12 bits each), weight (8 bits). Read by groomed() in snow.glsl.js.
+ */
 export function lateral(near, pistes, cell) {
-  const w = Math.ceil(near.w * near.res / cell), h = Math.ceil(near.h * near.res / cell), out = new Float32Array(w * h * 2).fill(1e4), best = new Float32Array(w * h).fill(1e9); let s0 = 0;
-  for (const p of pistes) {
-    const P = smooth(p.points, 6);
-    for (let n = 0; n < P.length - 1; n++) {
-      const [ax, az, wd] = P[n], dx0 = P[n + 1][0] - ax, dz0 = P[n + 1][1] - az, l = Math.hypot(dx0, dz0); if (l < 0.01) continue; const dx = dx0 / l, dz = dz0 / l, R = wd / 2 + 16;
-      const i0 = Math.max(0, Math.floor((ax - R - near.x0) / cell)), i1 = Math.min(w - 1, Math.ceil((ax + R - near.x0) / cell)), j0 = Math.max(0, Math.floor((az - R - near.z0) / cell)), j1 = Math.min(h - 1, Math.ceil((az + R - near.z0) / cell));
-      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-        const px = near.x0 + i * cell - ax, pz = near.z0 + j * cell - az, t = clamp(px * dx + pz * dz, 0, l), ex = px - dx * t, ez = pz - dz * t, d = ex * ex + ez * ez, k = j * w + i;
-        if (d < best[k] && d < R * R) { best[k] = d; out[k * 2] = (pz * dx - px * dz < 0 ? -1 : 1) * Math.sqrt(d); out[k * 2 + 1] = s0 + t; }
+  const w = Math.ceil(near.w * near.res / cell) + 1, h = Math.ceil(near.h * near.res / cell) + 1, n = w * h, own = new Int8Array(n).fill(-1), V = new Float32Array(n), S = new Float32Array(n), X = new Float32Array(n), Z = new Float32Array(n), M = new Float32Array(n), inner = new Float32Array(n), diag = cell * 1.4143, best = new Float32Array(n), slot = new Int32Array(n);
+  const ramp = (x) => clamp(x, 0, 1), claimed = []; let P;
+  pistes.forEach((p, q) => {
+    P = centreline(p.points, 2, 15, 40); const at = [], v = [], s = [], x = [], z = [], e = [], T = P.map((_, i) => { const a = P[Math.max(0, i - 1)], b = P[Math.min(P.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; });
+    for (let i = 0, along = 0; i < P.length - 1; i++) {
+      const [ax, az, wd] = P[i], ux = P[i + 1][0] - ax, uz = P[i + 1][1] - az, l = Math.hypot(ux, uz); if (l < 0.01) continue; const dx = ux / l, dz = uz / l, R = wd / 2 + 22, first = i === 0, last = i === P.length - 2;
+      const i0 = Math.max(0, Math.ceil((ax - R - near.x0) / cell)), i1 = Math.min(w - 1, Math.floor((ax + R - near.x0) / cell)), j0 = Math.max(0, Math.ceil((az - R - near.z0) / cell)), j1 = Math.min(h - 1, Math.floor((az + R - near.z0) / cell));
+      for (let j = j0; j <= j1; j++) {
+        // Only the strip across the line at this place (3 m to spare on both sides) can have it as the nearest.
+        const pz = near.z0 + j * cell - az, e0 = (-3 - pz * dz) / dx, e1 = (l + 3 - pz * dz) / dx, wide = Math.abs(dx) < 1e-3, c0 = wide ? i0 : Math.max(i0, Math.ceil((ax + Math.min(e0, e1) - near.x0) / cell)), c1 = wide ? i1 : Math.min(i1, Math.floor((ax + Math.max(e0, e1) - near.x0) / cell));
+        for (let c = c0; c <= c1; c++) {
+          const px = near.x0 + c * cell - ax, r = px * dx + pz * dz, t = clamp(r, 0, l); if ((first && r < 0) || (last && r > l)) continue; const ex = px - dx * t, ez = pz - dz * t, d = Math.sqrt(ex * ex + ez * ez), k = j * w + c; if (d > R) continue;
+          let o = slot[k] - 1; if (o >= 0 && best[k] <= d) continue; if (o < 0) { o = at.length; at.push(k); slot[k] = o + 1; } best[k] = d;
+          const f = t / l, tx = T[i][0] * (1 - f) + T[i + 1][0] * f, tz = T[i][1] * (1 - f) + T[i + 1][1] * f, tl = Math.hypot(tx, tz) || 1; v[o] = ez * dx - ex * dz < 0 ? -d : d; s[o] = along + t; x[o] = -tz / tl; z[o] = tx / tl; e[o] = wd / 2 + 3 - d;
+        }
       }
-      s0 += l;
+      along += l;
     }
-    s0 += 500;
+    for (let o = 0; o < at.length; o++) {
+      const k = at[o]; slot[k] = 0; let m = 1;
+      if (own[k] >= 0) { if (inner[k] > -diag || e[o] < inner[k]) { M[k] = Math.min(M[k], Math.max(ramp(inner[k] / 2), 1 - ramp(e[o] / 4 + 1))); continue; } m = ramp((-inner[k] - 1.1 * diag) / 3); }
+      if (own[k] < 0) claimed.push(k); own[k] = q; V[k] = v[o]; S[k] = s[o]; X[k] = x[o]; Z[k] = z[o]; M[k] = m; inner[k] = e[o];
+    }
+  });
+  // Two corners of a cell belong together when each finds itself where the other says it is.
+  const bad = new Uint8Array(n), pair = (a, b, dx, dz) => own[a] !== own[b] || own[a] < 0 || X[a] * X[b] + Z[a] * Z[b] < 0.95 || Math.abs(V[b] - V[a] - ((X[a] + X[b]) * dx + (Z[a] + Z[b]) * dz) * cell / 2) > 0.15 || Math.abs(S[a] - S[b]) > cell * 3;
+  const seen = new Uint8Array(n); for (const k of claimed) for (const a of [k, k - 1, k - w, k - w - 1]) {
+    if (a < 0 || seen[a] || a % w === w - 1 || a >= n - w) continue; seen[a] = 1; const b = a + 1, c = a + w, d = c + 1; if (pair(a, b, 1, 0) || pair(a, c, 0, 1) || pair(b, d, 0, 1) || pair(c, d, 1, 0)) bad[a] = bad[b] = bad[c] = bad[d] = 1;
   }
-  return { data: out, w, h };
+  const out = new Uint32Array(n * 2); for (let k = 0; k < out.length; k += 2) { out[k] = 131072; out[k + 1] = 2048 | 4095 << 12; }
+  for (const k of claimed) { out[k * 2] = (Math.round(clamp(V[k], -65, 65) * 2000) + 131072 | Math.round(clamp(S[k], 0, 4095) * 4) << 18) >>> 0; out[k * 2 + 1] = (Math.round((X[k] + 1) * 2047.5) | Math.round((Z[k] + 1) * 2047.5) << 12 | (bad[k] ? 0 : Math.round(M[k] * 255)) << 24) >>> 0; }
+  return { data: out, w, h, cell };
 }
 
 /**

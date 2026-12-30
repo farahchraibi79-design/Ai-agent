@@ -53,6 +53,15 @@ test('LOD blocks tile the ground once and neighbours differ by one level at most
 
 for (const id of listMaps().slice(0, 1)) test(`kickers of ${id} lie on the physics surface`, async () => {
   const map = await loadHeadlessMap(id), group = buildKickers(map, (o) => new THREE.MeshBasicMaterial(o)); if (!group) return; assert.equal(group.children.length, map.features.length); const mesh = group.children[0], p = mesh.geometry.attributes.position, n = mesh.geometry.attributes.normal; let worst = 0, k = 0;
-  for (let i = 0; i < p.count; i++) if (n.getY(i) > 0.75) { const h = map.height(p.getX(i), p.getZ(i)), above = h - map.ground(p.getX(i), p.getZ(i)); if (above > 0.1) { worst = Math.max(worst, Math.abs(p.getY(i) - h)); k++; } }
+  // The last hand of the take-off is rounded: there the mesh may lie up to 5 cm under the edge that the physics knows.
+  let round = 0; const f = map.features[0]; for (let i = 0; i < p.count; i++) if (n.getY(i) > 0.75) { const x = p.getX(i), z = p.getZ(i), h = map.height(x, z), above = h - map.ground(x, z), d = Math.abs(p.getY(i) - h); if (above <= 0.1) continue; const lip = map.features.some((q) => { const u = (x - q.x) * q.sx + (z - q.z) * q.sz; return u > -0.0599 && u < 0.1 && Math.hypot(x - q.x, z - q.z) < q.width; }); if (lip) round = Math.max(round, d); else { worst = Math.max(worst, d); k++; } }
+  assert.ok(round < 0.05, `lip ${round}`); assert.ok(f.height > 0.5);
+  const c = mesh.geometry.attributes.cut; assert.equal(c.count, p.count); let walls = 0; for (let i = 0; i < c.count; i++) { assert.ok(c.getZ(i) > -0.01 && c.getZ(i) < 1.01 && c.getY(i) >= 0); if (n.getY(i) < 0.4) walls++; } assert.ok(walls > 500, `${walls}`);
   assert.ok(k > 100 && worst < 0.02, `${k} ${worst}`);
+});
+
+test('light of the shade: nine numbers give back a smooth sky', async () => {
+  const { fitShade, shadeTerms } = await game('world/terrain.js'), dirs = []; for (let k = 0; k < 27; k++) if (k !== 13) dirs.push(new THREE.Vector3((k % 3) - 1, (((k / 3) | 0) % 3) - 1, ((k / 9) | 0) - 1).normalize());
+  const sky = (d) => 0.3 + 0.12 * d.y + 0.05 * d.x + 0.08 * Math.exp(3 * (d.x * 0.6 + d.y * 0.4 - d.z * 0.69 - 1)), c = fitShade(dirs, dirs.map(sky)), v = new THREE.Vector3(); let worst = 0;
+  for (let i = 0; i < 400; i++) { const y = 0.1 + 0.9 * (i / 400), a = i * 2.4, r = Math.sqrt(1 - y * y); v.set(r * Math.cos(a), y, r * Math.sin(a)); worst = Math.max(worst, Math.abs(shadeTerms(v).reduce((s, t, k) => s + t * c[k], 0) / sky(v) - 1)); } assert.ok(worst < 0.04, `${worst}`);
 });

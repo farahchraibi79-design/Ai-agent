@@ -34,21 +34,30 @@ void main() {
   for ( int i = 0; i < 48; i ++ ) { float r = sqrt( ( float( i ) + 0.5 ) / 48.0 ) * 0.02; a += 2.3999632; vec2 p = vUv + vec2( cos( a ) / uAspect, sin( a ) ) * r; float c = coc( p ), k = c > c0 ? min( abs( c ), abs( c0 ) * 2.0 ) : abs( c ), w = smoothstep( r - 0.0012, r + 0.0006, k ); s += clamp( texture( t, p ).rgb, 0.0, 24.0 ) * w; W += w; }
   o = vec4( s / W, 1.0 ); }`;
 
-/** Exposure: level of the snow in the picture (quadratic mean, the sky and the far slopes at the top count half), as log2, blended over time into one pixel. */
-export const METER = /* glsl */`precision highp float; out vec4 o; uniform sampler2D t; uniform float k;
-void main() { float s = 0.0, W = 0.0; for ( int j = 0; j < 8; j ++ ) for ( int i = 0; i < 12; i ++ ) { vec2 p = vec2( ( float( i ) + 0.5 + 0.5 * float( j & 1 ) ) / 12.5, ( float( j ) + 0.5 ) / 8.0 );
-  float w = j > 5 ? 1.0 : 2.0, l = clamp( dot( textureLod( t, p, 0.0 ).rgb, vec3( 0.2126, 0.7152, 0.0722 ) ), 0.0, 1.5 ); s += w * l * l; W += w; } o = vec4( vec3( 0.5 * log2( max( s / W, 1e-5 ) ) ), k ); }`;
+/**
+ * Exposure and white balance, one pixel blended over time: log2 of the level the camera sees, then log2 of red and of blue against green. It meters the snow around the skier
+ * (uSpots: places on the snow within 25 m of him as they lie in the picture, x y weight, chosen by core/post.js) for about 70 %, the whole picture for the rest, sky and far slopes at
+ * the top counting half: a bright bowl behind a piste in the shade may burn, the piste may not go dark. Quadratic means: dark clothes, gates and trees weigh little.
+ */
+export const METER = /* glsl */`precision highp float; out vec4 o; uniform sampler2D t; uniform float k; uniform vec3 uSpots[ SPOTS ];
+const vec3 Y = vec3( 0.2126, 0.7152, 0.0722 ); vec3 at( vec2 p ) { return clamp( textureLod( t, p, 0.0 ).rgb, 0.0, 1.5 ); }
+void main() { vec4 g = vec4( 0.0 ), n = vec4( 0.0 ); float W = 0.0, V = 0.0;
+  for ( int j = 0; j < 8; j ++ ) for ( int i = 0; i < 12; i ++ ) { vec3 c = at( vec2( ( float( i ) + 0.5 + 0.5 * float( j & 1 ) ) / 12.5, ( float( j ) + 0.5 ) / 8.0 ) ); float w = j > 5 ? 1.0 : 2.0, l = dot( c, Y ); g += w * vec4( c * l, l * l ); W += w; }
+  for ( int i = 0; i < SPOTS; i ++ ) if ( uSpots[ i ].z > 0.0 ) { vec3 c = at( uSpots[ i ].xy ); float l = dot( c, Y ); n += uSpots[ i ].z * vec4( c * l, l * l ); V += uSpots[ i ].z; }
+  float all = 0.5 * log2( max( g.a / W, 1e-5 ) ), here = V > 0.0 ? 0.5 * log2( max( n.a / V, 1e-5 ) ) : all, share = smoothstep( 0.05, 0.18, V / float( SPOTS ) ) * mix( 0.7, 0.9, smoothstep( 0.0, 0.8, here - all ) );
+  vec3 h = max( mix( g.rgb / W, n.rgb / max( V, 1e-3 ), step( 0.01, share ) ), 1e-6 ); o = vec4( mix( all, here, share ), log2( h.r / h.g ), log2( h.b / h.g ), k ); }`;
 
 /** Final vertex stage: sun visibility is measured once per frame here, by reading the picture where the sun should be. */
-export const FINAL_VERT = /* glsl */`in vec3 position; out vec2 vUv; out vec3 vRay; flat out float vSun, vExposure;
-uniform sampler2D tScene, tMeter; uniform float uExposure; uniform vec3 uAdapt; uniform vec3 uSun; uniform vec2 uPx; uniform vec3 uRayX, uRayY, uRayZ;
-void main() { vUv = position.xy * 0.5 + 0.5; vRay = uRayZ + uRayX * position.x + uRayY * position.y; vSun = 0.0; float stops = uAdapt.x - texelFetch( tMeter, ivec2( 0 ), 0 ).r; vExposure = uExposure * clamp( exp2( stops * ( stops < 0.0 ? 0.65 : min( 0.38 + 0.09 * stops, 0.62 ) ) ), uAdapt.y, uAdapt.z );
+export const FINAL_VERT = /* glsl */`in vec3 position; out vec2 vUv; out vec3 vRay; flat out float vSun, vExposure; flat out vec3 vGain;
+uniform sampler2D tScene, tMeter; uniform float uExposure; uniform vec3 uAdapt, uBalance; uniform vec3 uSun; uniform vec2 uPx; uniform vec3 uRayX, uRayY, uRayZ;
+void main() { vUv = position.xy * 0.5 + 0.5; vRay = uRayZ + uRayX * position.x + uRayY * position.y; vSun = 0.0; vec3 m = texelFetch( tMeter, ivec2( 0 ), 0 ).rgb; float stops = uAdapt.x - m.r; vExposure = uExposure * clamp( exp2( stops * ( stops < 0.0 ? 0.65 : max( 0.62 - 0.07 * stops, 0.45 ) ) ), uAdapt.y, uAdapt.z );
+  vec2 hue = m.gb + uBalance.xy; float cool = uBalance.z * smoothstep( 0.0, 0.5, hue.y - hue.x ); vGain = vExposure * vec3( exp2( - cool * min( hue.x, 0.0 ) ), 1.0, exp2( - cool * max( hue.y, 0.0 ) ) );      // white balance follows the snow into the shade, half way: there a camera takes some of the blue out
   if ( uSun.z > 0.0 ) { const vec2 k[ 8 ] = vec2[ 8 ]( vec2( 0., 0. ), vec2( 1.5, .5 ), vec2( -1.5, -.5 ), vec2( .5, -1.5 ), vec2( -.5, 1.5 ), vec2( 2.2, -2. ), vec2( -2.2, 2. ), vec2( 2., 2.2 ) );
     for ( int i = 0; i < 8; i ++ ) { vec3 c = textureLod( tScene, clamp( uSun.xy + k[ i ] * uPx, vec2( 0.002 ), vec2( 0.998 ) ), 0.0 ).rgb; vSun += smoothstep( 6.0, 24.0, max( c.r, c.g ) ) * 0.125; } vSun *= uSun.z; }
   gl_Position = vec4( position.xy, 0.0, 1.0 ); }`;
 
 export const FINAL = /* glsl */`precision highp float; precision highp sampler3D;
-in vec2 vUv; in vec3 vRay; flat in float vSun, vExposure; out vec4 o;
+in vec2 vUv; in vec3 vRay; flat in float vSun, vExposure; flat in vec3 vGain; out vec4 o;
 uniform sampler2D tScene, tBloom, tShafts; uniform sampler3D tLut;
 uniform vec2 uPx; uniform vec3 uSun, uSunTint, uGrain; uniform float uBloom, uClarity, uSharp, uVignette, uFade, uImpact, uAspect, uStreak, uShaft;
 uniform vec4 uMotion, uSkier; uniform vec3 uFoe, uGround;
@@ -66,7 +75,9 @@ vec3 aa( vec2 uv ) {
   if ( sound( m ).a < 1.0 ) return mend( scene( uv + vec2( uPx.x, 0.0 ) ), scene( uv - vec2( uPx.x, 0.0 ) ), scene( uv + vec2( 0.0, uPx.y ) ), scene( uv - vec2( 0.0, uPx.y ) ) ); // a broken sample
   if ( hi - lo < max( 0.02, hi * 0.08 ) ) return m;
   vec2 g = vec2( ( C + D ) - ( A + B ), ( A + C ) - ( B + D ) ); g = clamp( g / ( min( abs( g.x ), abs( g.y ) ) + ( A + B + C + D ) * 0.03 + 0.004 ), -6.0, 6.0 ) * uPx;
-  vec3 p = 0.5 * ( scene( uv - g / 6.0 ) + scene( uv + g / 6.0 ) ), q = p * 0.5 + 0.25 * ( scene( uv - g * 0.5 ) + scene( uv + g * 0.5 ) ); float Q = sqrt( luma( q ) ); return Q < lo || Q > hi ? p : q;
+  vec3 p = 0.5 * ( scene( uv - g / 6.0 ) + scene( uv + g / 6.0 ) ), q = p * 0.5 + 0.25 * ( scene( uv - g * 0.5 ) + scene( uv + g * 0.5 ) ); float Q = sqrt( luma( q ) );
+  float crumb = clamp( ( ( min( min( A, B ), min( C, D ) ) - M ) / max( hi, 0.05 ) - 0.1 ) / 0.3, 0.0, 1.0 ); // a dark pixel all alone, at the edge of a crown or a net, melts into what surrounds it
+  return mix( Q < lo || Q > hi ? p : q, ( a + b + c + d ) * 0.25, 0.8 * crumb );
 }
 #endif
 void main() {
@@ -97,6 +108,7 @@ void main() {
   #ifdef BLOOM
   vec3 halo = texture( tBloom, uv ).rgb; // the blurred picture also serves as the local average: relief is drawn a little deeper than it is, like the local contrast of a phone camera
   c *= pow( clamp( luma( c ) / clamp( luma( halo ), 1e-3, 1.2 / vExposure ), 0.5, 1.8 ), uClarity );
+  c *= pow( max( luma( halo ) * vExposure * 1.1, 1.0 ), -0.5 );        // a slope in the sun behind a piste in the shade is held back like in the print of a photograph, so that it keeps its shape
   c = mix( c, halo, uBloom );
   if ( uShaft > 0.001 ) c += texture( tShafts, uv ).rgb * uShaft;
   #endif
@@ -109,7 +121,7 @@ void main() {
     f += uSunTint * ( vec3( 0.35, 0.8, 0.55 ) * g1 * 0.010 + vec3( 0.75, 0.45, 0.9 ) * g2 * 0.008 + vec3( 1.0, 0.7, 0.35 ) * g3 * 0.014 );
     c += f * vSun;
   }
-  c *= vExposure * ( 1.0 - uVignette * r2 * ( 1.35 - 0.4 * r2 ) ) * uFade;
+  c *= vGain * ( ( 1.0 - uVignette * r2 * ( 1.35 - 0.4 * r2 ) ) * uFade );
   c = tone( c );
   float n = hash( gl_FragCoord.xy + uGrain.yz ) + hash( gl_FragCoord.yx + uGrain.zy + 17.0 ) - 1.0, L = luma( c );
   c += n * ( uGrain.x * ( 0.35 + 0.65 * ( 1.0 - smoothstep( 0.3, 1.0, L ) ) ) + 0.5 / 255.0 );

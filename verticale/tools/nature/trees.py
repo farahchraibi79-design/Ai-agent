@@ -87,14 +87,35 @@ def curtain(M, b, cell, height, segs, side, flex, v0=.0, v1=.86, off=0., s0=.04,
     G = np.stack([T, B], 1); n = norm(rad * .75 + S * side * .55 + UP * .25); N = np.stack([n, norm(n - UP * .25)], 1); u = np.clip(u0 + s, 0, 1); uv = np.stack([cell_uv(cell, u, 0 * s + v0), cell_uv(cell, u, 0 * s + v1)], 1); M.grid(G, N, uv, np.stack([flex * s, flex * s + .25], 1), b.phase, CUR)
 
 
-def cushion(M, b, s0, s1, half, thick, r, rings=5, across=5, flex=.5, arch=0., k=1., off=0.):
-    """Snow lying along a bough: a low dome that follows the arch of the spray under it (see card(): arch, k = its half width), rim sunk into the needles, outline cut by the 'snow' cell."""
-    s = np.linspace(s0, s1, rings); P, D, S = b.at(s); t = np.linspace(-1, 1, rings); env = np.clip(1 - np.abs(t) ** 2.4, 0, 1) ** .5; w = half * (.55 + .45 * env) * r.uniform(.85, 1.15, rings); h = thick * env * r.uniform(.75, 1.25, rings)
+def lies(b, s):
+    """How well snow holds on a bough at s: 1 up to 24 degrees of slope, nothing beyond 47."""
+    P, D, S = b.at(np.asarray(s, float)); up = np.cross(S, D)[..., 1]; return np.clip((up - math.cos(math.radians(47))) / (math.cos(math.radians(24)) - math.cos(math.radians(47))), 0, 1)
+
+
+def cushion(M, b, s0, s1, half, thick, r, rings=5, across=5, flex=.5, arch=0., k=1., off=0., whole=False):
+    """Snow lying along a bough, only where the bough is flat enough to hold it: pads about twice as long as they are wide, one after the other, never one long tongue. whole: one piece, whatever its length (logs, stumps)."""
+    d = r.uniform(size=2 * rings + 2); r = np.random.default_rng(int(d[0] * 1e9))        # its own numbers: the snow can be changed without another tree growing under it (the impostors would no longer match)
+    if whole: return pad(M, b, s0, s1, half, thick, r, rings, across, flex, arch, k, off, plain=True)
+    q = np.linspace(max(0, s0), min(1, s1), 25); ok = np.flatnonzero(lies(b, q) > .12)
+    if not len(ok): return
+    s0, s1 = q[ok[0]], q[ok[-1]]; L = b.L * (s1 - s0)
+    if L < 1.1 * half: return
+    n = max(1, int(round(L / (4.0 * half)))); e = np.linspace(s0, s1, n + 1)
+    if n > 1: e[1:-1] += r.uniform(-.16, .16, n - 1) * (s1 - s0) / n
+    for j in range(n):
+        d = e[j + 1] - e[j]; a0, a1 = e[j] + d * r.uniform(-.04, .10), e[j + 1] - d * r.uniform(-.04, .14); h = float(lies(b, (a0 + a1) / 2)); 
+        if n > 1 and r.uniform() < .18: continue                                     # this one has fallen off
+        w = min(half * r.uniform(.80, 1.25), .62 * k) * (.50 + .50 * h); pad(M, b, max(0, a0), min(1, a1), w, thick * r.uniform(.8, 1.2) * (.45 + .55 * h), r, max(3, rings - min(2, n - 1)), across, flex, arch, k, off + r.uniform(-.18, .18) * w)
+
+
+def pad(M, b, s0, s1, half, thick, r, rings=5, across=5, flex=.5, arch=0., k=1., off=0., plain=False):
+    """One lump of snow: a low dome that follows the arch of the spray under it (see card(): arch, k = its half width), rim sunk into the needles, outline and needles that show through from the 'snow' cell, which runs from the trunk outwards. plain: snow only, from the middle of its first lump."""
+    s = np.linspace(s0, s1, rings); P, D, S = b.at(s); t = np.linspace(-1, 1, rings); env = np.clip(1 - np.abs(t) ** 2.4, 0, 1) ** .5; w = half * (.70 + .30 * env) * r.uniform(.88, 1.14, rings); h = thick * env * r.uniform(.75, 1.25, rings)
     a = np.linspace(-1, 1, across); N0 = norm(norm(np.cross(S, D)) + UP * .5); x = a[None] * w[:, None] + off; prof = np.clip(1 - np.abs(a) ** 2.2, 0, 1) ** .7
     G = P[:, None] + S[:, None] * x[..., None] - UP * (np.minimum(np.abs(x) / k, 1.3) ** 1.4 * arch * k)[..., None] + N0[:, None] * (prof[None] * h[:, None] + .012 - .035 * (1 - prof[None]))[..., None]
     N = grid_normals(G); N = np.where((N * N0[:, None]).sum(-1, keepdims=True) < 0, -N, N); u, v = (a + 1) / 2, np.linspace(.01, .99, rings)
     if r.uniform() < .5: u = u[::-1]
-    if r.uniform() < .5: v = v[::-1]
+    if plain: u, v = .30 + .36 * u, .10 + .15 * v
     M.grid(G, N, cell_uv('snow', *np.meshgrid(u, v)), flex * s[:, None] * np.ones((1, across)), b.phase, PIL)
 
 
@@ -118,11 +139,16 @@ def fringe(M, b, s0, s1, height, segs, side, flex, r, size=.75, off=0., lean=.22
     n = norm(rad * .75 + S * side * .55 + UP * .25); N = np.stack([n, norm(n - UP * .25)], 1); M.grid(np.stack([T, B], 1), N, np.stack([cell_uv('curtain', u, e - k / size), cell_uv('curtain', u, e)], 1), np.stack([flex * s, flex * s + .25], 1), b.phase, CUR)
 
 
+def lighter(cells, b, r):
+    """Picture for a spray: a steep one has shed most of its snow."""
+    c = cells[int(r.integers(len(cells)))]; h = lies(b, [.35, .7]).mean(); return 'light' if h < .22 else 'medium' if h < .5 and c == 'heavy' else c
+
+
 def rich(M, b, cells, snow, k, r, fine=True):
     """A bough for eyes a metre or two away: wood, axis spray, side shoots, hanging twigs, cushions of snow (so the sprays themselves are less white than on the other levels)."""
     if snow < .9: cells = ('light', 'light', 'medium') if snow < .5 else ('light', 'medium', 'medium')
-    L = b.L; flex = min(1, L / 2.6); arch = .42 + .22 * snow; pick = lambda: cells[int(r.integers(len(cells)))]; limb(M, b, .008 + .0085 * L, .82 if L > 1 else .6, 4 if fine else 3, 3 if L > 1.6 and fine else 2)
-    m0 = max(0., 1 - 2.3 / L) if L > 2.3 else .03; half = spray(M, b, pick(), m0, 1, 4 if L > 1.4 else 3, arch, flex, r, across=(-1, -.55, 0, .55, 1) if fine else (-1, 0, 1), flip=1 if r.uniform() < .5 else -1)
+    L = b.L; flex = min(1, L / 2.6); arch = .42 + .22 * snow; limb(M, b, .008 + .0085 * L, .82 if L > 1 else .6, 4 if fine else 3, 3 if L > 1.6 and fine else 2)
+    m0 = max(0., 1 - 2.3 / L) if L > 2.3 else .03; half = spray(M, b, lighter(cells, b, r), m0, 1, 4 if L > 1.4 else 3, arch, flex, r, across=(-1, -.55, 0, .55, 1) if fine else (-1, 0, 1), flip=1 if r.uniform() < .5 else -1)
     if L > 1.3: spray(M, b, 'light', max(.08, m0), .93, 3, .15, flex, r, size=.95, twist=r.choice([-1, 1]) * r.uniform(.5, .9))     # a second fan, tilted
     if k: 
         for sd in (-1, 1): fringe(M, b, .10, .97, min(.62, .16 + .26 * L) * k, max(2, int(L / .55)), sd, flex, r, off=.04 + .10 * half)
@@ -130,9 +156,9 @@ def rich(M, b, cells, snow, k, r, fine=True):
     n = int(np.clip((L - .55) / (.24 if fine else .32), 0, 11 if fine else 7)); side = 1 if r.uniform() < .5 else -1
     for q in range(n):
         s0 = .10 + .74 * (q + r.uniform(.2, .8)) / n; side = -side; l = L * (.46 * (1 - s0) + .13) * r.uniform(.8, 1.2); l = float(np.clip(l, .28, 1.35)); P, D, S = b.at(np.array([s0])); az = math.atan2(D[0][2], D[0][0]) + side * math.radians(r.uniform(44, 62)); e = math.degrees(math.asin(np.clip(D[0][1], -1, 1))) * .7 - r.uniform(2, 14)
-        c = Bough(P[0], az, l, e, 24 + 16 * snow, 16, r); c.phase = b.phase; f = flex * (.4 + .6 * s0); h2 = spray(M, c, pick(), 0, 1, 3 if l > .8 and fine else 2, arch, f, r, flip=side)
+        c = Bough(P[0], az, l, e, 24 + 16 * snow, 16, r); c.phase = b.phase; f = flex * (.4 + .6 * s0); h2 = spray(M, c, lighter(cells, c, r), 0, 1, 3 if l > .8 and fine else 2, arch, f, r, flip=side)
         if k and l > .45: fringe(M, c, .05, .95, min(.40, .12 + .24 * l) * k, 2 if l < .8 or not fine else 3, side, f, r, off=.03)
-        if snow > .3 and l > .4 and r.uniform() < .30 + .7 * snow: cushion(M, c, -.02, r.uniform(.72, .97), h2 * (.24 + .22 * snow), .02 + .045 * snow, r, 5 if l > .8 and fine else 4, 4 if l > .7 and fine else 3, f, arch, h2)
+        if snow > .3 and l > .4 and r.uniform() < .30 + .7 * snow: cushion(M, c, .04, r.uniform(.72, .97), h2 * (.34 + .24 * snow), .02 + .045 * snow, r, 5 if l > .8 and fine else 4, 4 if l > .7 and fine else 3, f, arch, h2)
 
 
 def trunk(M, H, r0, rng, sides, rings, y0=-1.4, cell='bark', lean=.012, r1=.02, top=.97, flare=.55, taper=.85):
@@ -211,7 +237,7 @@ def grow(name):
             for M_, sg in ((near, 3), (mid, 1 if name == 'larch' else 2)):
                 s = np.linspace(0, 1, sg + 1); P, D, S = v.at(s); hh = half * .85; G = np.stack([P + UP * hh - UP * .0, P - UP * hh], 1); N = np.stack([norm(P * [1, 0, 1] + UP * .8 + 1e-6)] * 2, 1)
                 if M_ is near or q % 2 == 0: M_.grid(G, N, np.stack([cell_uv(cell, s, 0 * s + .06), cell_uv(cell, s, 0 * s + .94)], 1), np.stack([flex * s] * 2, 1), b.phase, CUR)
-            if name == 'larch' and L > 1.2: cushion(near, b, .03, .5, .035, .03, r, 4, 3, flex)
+            if name == 'larch' and L > 1.2: cushion(near, b, .03, .5, .035, .03, r, 4, 3, flex, whole=True)
             if name == 'pine': (close.take(near, j0, c0) if y > REACH else rich_pine(close, b, sn, q0, y < 5))
             card(mid, b, cell, half * 1.3, 2, .1, flex, flip=fl, v0=.03, v1=.97, across=(-1, 0, 1) if name == 'pine' else (-1, 1))
     j0, c0 = len(near.p), near.c
@@ -235,7 +261,7 @@ def small(name):
         for q in range(6): a = q / 6 * 3.1416 + r.uniform(-.2, .2); o = np.array([r.normal(0, .12), -.06, r.normal(0, .12)]); topshoot(M, lambda y: o + UP * 0, -.06, r.uniform(1.0, 1.45), r, 1, 'shrub'); G = M.p[-1] - o; G = np.stack([G[:, 0] * math.cos(a) - G[:, 2] * math.sin(a), G[:, 1], G[:, 0] * math.sin(a) + G[:, 2] * math.cos(a)], -1); M.p[-1] = G + o
         info = dict(H=1.35, R=.6, trunk=.05)
     if name in ('stump', 'log'):
-        if name == 'stump': trunk(M, .75, .19, r, 11, 3, y0=-.6, top=.95, r1=.07, lean=0, flare=.5); y1 = .66
+        if name == 'stump': trunk(M, .75, .17, r, 11, 3, y0=-.6, top=.95, r1=.04, lean=0, flare=.5, taper=.10); y1 = .69
         else:
             trunk(M, 5.2, .17, r, 9, 5, y0=.0, top=1, r1=.07, lean=.006, flare=.25)
             for q in range(7): b = Bough(np.array([0, 1 + q * .6, 0]), q * 2.4, r.uniform(.3, .8), r.uniform(-10, 40), 0, 0, r); card(M, b, 'dead', b.L * .5, 1, 0, .3, across=(-1, 1))
@@ -243,9 +269,9 @@ def small(name):
                 for i, v in enumerate(A): A[i] = np.stack([v[:, 1] - (2.6 if A is M.p else 0), v[:, 0] + (.11 if A is M.p else 0), -v[:, 2]], -1)
             y1 = .27
         if name == 'stump':
-            b = Bough(np.array([-.27, y1, 0]), 0, .54, 0, 0, 0, r); cushion(M, b, 0, 1, .31, .23, r, 7, 7, 0)
+            b = Bough(np.array([-.235, y1, 0]), 0, .47, 0, 0, 0, r); cushion(M, b, 0, 1, .235, .15, r, 7, 7, 0, .45, .235, whole=True)
         else:
-            for x0, x1 in ((-2.55, -.9), (-.8, .9), (1.0, 2.3)): b = Bough(np.array([x0, y1, 0]), 0, x1 - x0, 0, 0, 0, r); cushion(M, b, 0, 1, .17, .13, r, 7, 5, 0)
+            for x0, x1 in ((-2.55, -.9), (-.8, .9), (1.0, 2.3)): b = Bough(np.array([x0, y1, 0]), 0, x1 - x0, 0, 0, 0, r); cushion(M, b, 0, 1, .17, .13, r, 7, 5, 0, whole=True)
         info = dict(H=1.0 if name == 'stump' else .7, R=.35 if name == 'stump' else 2.6, trunk=.27)
     for d in M.d:
         if name in ('stump', 'log'): d[:, 2] = 0

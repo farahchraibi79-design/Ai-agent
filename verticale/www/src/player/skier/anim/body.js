@@ -13,11 +13,14 @@ const TRUNK = 0.610, THIGH = 0.0878, SHANK = 0.0408, BOOT = (1 - TRUNK) / 2 - TH
 const PELVIS = 0.125, CHEST = 0.312, HEAD = 0.079, UPPER = 0.0246, FORE = 0.0140, HAND = 0.0088, ALL = PELVIS + CHEST + HEAD + 2 * (UPPER + FORE + HAND);
 const KNEES = 17 * DEG, ANKLES = 30 * DEG, FOLD = 108 * DEG, SOLE = 0.166, SLACK = 0.018;        // edge that knees and hips add to the lean, tilt of the snow a boot follows, hip flexion, ankle above the snow, what the shin may lack or have too much
 const limit = (x, m) => m * Math.tanh(x / m);
+/** Where a ski is laid on the snow: metres behind the boot centre (a ski of 1.77 m), how deep each point may push into soft snow, and the part of z² that is neither height nor slope. */
+const AT = [-0.80, -0.52, -0.24, 0.02, 0.27, 0.49, 0.71], GIVE = [0.020, 0.008, 0, 0, 0, 0.005, 0.014], K = AT.length, ZM = AT.reduce((a, z) => a + z, 0) / K, ZZ = AT.reduce((a, z) => a + (z - ZM) ** 2, 0), Z2 = AT.reduce((a, z) => a + z * z, 0) / K, ZB = AT.reduce((a, z) => a + (z - ZM) * z * z, 0) / ZZ;
+const ARC = AT.map((z) => z * z - Z2 - ZB * (z - ZM)), AA = ARC.reduce((a, g) => a + g * g, 0), DEEP = new Float64Array(K), BOW = 0.13;
 
 export class Body {
   constructor(rig, bank, fall) {
     this.rig = rig; this.x = bank.x; this.fall = fall; /** What the skis are drawn with, and the boots stand on. */ this.skiPos = two(V); this.skiQuat = two(Qn); this.lastPos = two(V); this.lastQuat = two(Qn); this.rawPos = two(V); this.rawQuat = two(Qn);
-    this.meltP = two(() => new Melt()); this.meltQ = two(() => new Melt()); this.tilt = two(() => new Spring()); this.reach = [new Spring(), new Spring(), new Spring()]; this.fold = new Spring(); this.pel = V(); this.free = V(); this.qPel = Qn(); /** Pelvis before its flexion was limited. */ this.qHips = Qn(); this.qChest = Qn(); /** Frame of the arms: turns half as much as the chest (hands stay on their own side), does not nod with it. */ this.qArm = Qn(); /** Centre of mass above the hips, from the hips, body frame. */ this.upper = V(); this.mode = 0; /** Share of the fall in the pose. */ this.w = 0;
+    this.meltP = two(() => new Melt()); this.meltQ = two(() => new Melt()); this.tilt = two(() => new Spring()); this.reach = [new Spring(), new Spring(), new Spring()]; this.fold = new Spring(); this.pel = V(); this.free = V(); this.qPel = Qn(); /** Curvature of each ski, 1/m, + = tips up: skier.js bends the model with it. */ this.bow = new Float64Array(2); this.hollow = new Float64Array(2); this.nod = [new Spring(), new Spring()]; this.lift = [new Spring(), new Spring()]; /** Pelvis before its flexion was limited. */ this.qHips = Qn(); this.qChest = Qn(); /** Frame of the arms: turns half as much as the chest (hands stay on their own side), does not nod with it. */ this.qArm = Qn(); /** Centre of mass above the hips, from the hips, body frame. */ this.upper = V(); this.mode = 0; /** Share of the fall in the pose. */ this.w = 0;
   }
 
   skis(dt, S, s) {
@@ -33,8 +36,25 @@ export class Body {
       const out = x[a + SX], up = x[a + SY], back = x[a + SZ]; if (Math.abs(out) + Math.abs(up) + Math.abs(back) > 1e-4) { const y = height && ground ? p.y - height(p.x, p.z) : 0; p.addScaledVector(S.R, m * out).addScaledVector(S.F, -back); if (height && ground) p.y = height(p.x, p.z) + y; p.addScaledVector(S.U, up); }
       if (Math.abs(x[a + SP]) + Math.abs(x[a + SW]) + Math.abs(x[a + SR]) > 1e-4) q.multiply(Q.setFromEuler(E.set(x[a + SP], -m * x[a + SW], -m * x[a + SR], 'YXZ')));
       if (S.cut) { mp.clear(); mq.clear(); } else if (fresh) { mp.clear(); mq.clear(); mp.p.copy(this.lastPos[i]).addScaledVector(s.vel, dt).sub(p); log(Q.copy(q).invert().premultiply(this.lastQuat[i]), mq.p); }
-      p.add(mp.step(24, dt)); if (mq.p.lengthSq() + mq.v.lengthSq() > 1e-10) q.premultiply(exp(mq.step(24, dt), Q)); this.#keep(i);
+      p.add(mp.step(24, dt)); if (mq.p.lengthSq() + mq.v.lengthSq() > 1e-10) q.premultiply(exp(mq.step(24, dt), Q)); this.#keep(i); this.#lay(i, dt, S, s, ground);
     }
+  }
+  /**
+   * The physics only knows the middle of a ski. Here the whole of it is laid on the real snow: an edged ski bends until its lower edge touches all along (tangent of the edge over
+   * the sidecut radius, plus the hollow it lies in), nods with the bump under it, and rises by whatever would be buried, less the bite of the edge. Off the snow it only keeps out of it.
+   */
+  #lay(i, dt, S, s, ground) {
+    const h = S.height, p = this.skiPos[i], q = this.skiQuat[i], ski = this.rig.skier.lod ? null : s.ski, R = ski?.radius ?? 17, w0 = (ski?.waist ?? 82) / 2000, l = (ski?.length ?? 1.77) / 1.77, nod = this.nod[i], lift = this.lift[i], follow = 1 - Math.exp(-26 * dt); if (!h) return;
+    const bumps = s.surface?.mogul ?? 0, soft = 1 + 3 * bumps, near = ground || p.y - h(p.x, p.z) < 1.4; let sn = 0, side = 1; A.set(1, 0, 0).applyQuaternion(q); B.set(0, 1, 0).applyQuaternion(q); C.set(0, 0, 1).applyQuaternion(q);
+    if (near) { const r = h(p.x + A.x * w0, p.z + A.z * w0) - h(p.x - A.x * w0, p.z - A.z * w0) - 2 * w0 * A.y; side = r > 0 ? 1 : -1; sn = Math.min(0.94, (Math.abs(r) * S.U.y) / (2 * w0)); } const cs = Math.sqrt(1 - sn * sn);
+    const want = ground ? Math.max(-0.06, Math.min(BOW, sn / cs / R) + this.hollow[i]) : S.mode === 1 ? -0.010 : 0, bow = (this.bow[i] += (want - this.bow[i]) * (S.cut ? 1 : follow)); let top = -9, mean = 0, tilt = 0, arc = 0;
+    if (near) {
+      for (let k = 0; k < K; k++) { const z = AT[k] * l, w = side * (w0 + (z * z) / (2 * R)), y = 0.5 * bow * z * z; DEEP[k] = h(p.x + A.x * w + B.x * y + C.x * z, p.z + A.z * w + B.z * y + C.z * z) - p.y - A.y * w - B.y * y - C.y * z; mean += DEEP[k] / K; tilt += (DEEP[k] * (AT[k] - ZM)) / ZZ; }
+      if (ground) { for (let k = 0; k < K; k++) arc += ((DEEP[k] - mean - tilt * (AT[k] - ZM)) * ARC[k]) / AA; const g = Math.max(-0.08, Math.min(0.20, this.hollow[i] + (2 * arc) / (l * l * Math.max(0.35, cs)))); this.hollow[i] += (g - this.hollow[i]) * (S.cut ? 1 : follow); } else this.hollow[i] = 0;
+    }
+    const a = ground ? -limit(tilt / l, 0.34) : 0, turn = S.cut ? nod.set(a) : nod.to(a, 46 - 18 * bumps, dt); if (Math.abs(turn) > 1e-4) q.premultiply(exp(W.set(-C.x, -C.y, -C.z).cross(S.U).normalize().multiplyScalar(turn), Q));
+    if (near) for (let k = 0; k < K; k++) top = Math.max(top, DEEP[k] + AT[k] * l * turn - (ground ? GIVE[k] * soft : 0));
+    const edge = smoothstep(0.05, 0.28, sn), up = ground ? limit(top - (edge * 0.009 - 0.005) - 0.008 * (s.surface?.powder ?? 0), 0.16 - 0.06 * bumps) : Math.min(0.08, Math.max(0, top + 0.004)); p.y += S.cut ? lift.set(up) : Math.max(lift.to(up, 60 - 25 * bumps, dt), up - 0.005 - 0.045 * bumps);
   }
   #keep(i) { this.lastPos[i].copy(this.skiPos[i]); this.lastQuat[i].copy(this.skiQuat[i]); }
 

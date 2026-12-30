@@ -52,6 +52,13 @@ def arm_coords(B, p):
     low = u2 > 0; m = np.where(low, L1 + u2, np.minimum(u1, L1)); c = np.where(low[:, None], e + (u2 / L2)[:, None] * d2, a + (np.clip(u1, -.1, L1) / L1)[:, None] * d1); r = q - c; ax = np.where(low[:, None], d2 / L2, d1 / L1); f = norm(np.cross(ax, [0, 1., 0])); up = np.cross(f, ax); return s, m / (L1 + L2), m, np.arctan2((r * f).sum(1), (r * up).sum(1))   # 0 = top of the arm, + = front
 
 
+def sleeve_folds(m, ang, size, seed, elbow=.273, wrist=.542):
+    """Folds of a sleeve, about -1..1: they run across the arm, crowd in the crook of the elbow and where the cuff pushes the cloth up, and are pulled flat over the point of the elbow.
+    m: metres from the shoulder, ang: round the arm, 0 on top, + in front."""
+    crook = np.exp(-((m - elbow) / .065) ** 2) * (.62 + .38 * np.cos(ang - 1.5)); cuff = np.exp(-((m - wrist + .035) / .045) ** 2); q = np.stack([m + .006 * np.sin(2 * ang + 40 * m), .016 * np.cos(ang), .016 * np.sin(ang)], 1)
+    return crumple(q, size, seed) * (.34 + .95 * crook + .55 * cuff) + .45 * crumple(q * [1, 2, 2], size * .45, seed + 20) * (.25 + .6 * crook + .4 * cuff)
+
+
 def zip_line(d, h, trim, width=.0045):
     """Waterproof zip: a flat tape slightly sunk in, with the coil line in the middle."""
     tape = 1 - smoothstep(width * .75, width, d); return h * (1 - tape) - .0009 * tape - .0007 * np.exp(-(d / .0008) ** 2), np.maximum(trim, tape)
@@ -81,7 +88,7 @@ def jacket_details(B, p, front, sleeve):
     tab = np.where(arm, smoothstep(.012, .013, c) * (1 - smoothstep(.043, .044, c)) * (1 - smoothstep(.95, 1.0, np.abs(ang - .5))), 0); h += .0022 * tab; trim = np.maximum(trim, 1 - smoothstep(.0045, .0055, c)); h += seam(np.abs(c - .052))
     top = np.interp(z, [-.14, .02], [1.560, 1.600]) + .026; e = np.where(tor, top - y, 9); h += seam(np.abs(e - .004), .7) * (e < .04); cb = np.where(tor, y - np.interp(z, [-.12, .02], [1.505, 1.555]), -9); h += seam(np.abs(cb)) * (np.abs(cb) < .02)
     # cloth surface: faint membrane mottling and the taped seams' puckering
-    h += .00012 * noise(p, .011, 3, 2) + .00060 * crumple(p, .075, 40) + .00026 * crumple(p, .030, 60)
+    h += .00012 * noise(p, .011, 3, 2) + .00060 * crumple(p, .075, 40) + .00026 * crumple(p, .030, 60) + np.where(arm, .0038 * (1 - .7 * tab) * sleeve_folds(m, ang, .040, 70), 0)
     A = np.maximum(A * 1., tab * 0); return h, np.maximum(A, trim), np.maximum(Bm * (1 - A), trim)
 
 
@@ -117,7 +124,7 @@ def race_details(B, p, front, side):
     band = np.where(leg, np.where(out > 0, sweep + .016, 9), np.where(arm, sweep - .013, sweep - .014)); Bm = 1 - smoothstep(.0045, .0055, np.abs(band)); Bm = np.where(A > .5, 0, Bm); cuff = np.where(arm, 1 - t, np.where(leg, (y - .075) * 2, 9)); A = np.maximum(A, 1 - smoothstep(.03, .032, cuff))
     # bib: sleeveless tabard, elastic at the sides
     neck = np.hypot(x, (y - 1.53) * np.where(front, .72, .95)) - np.where(front, .078, .074); d = np.maximum.reduce([y - 1.462 - .12 * ax, 1.075 - y, ax - (.150 - .035 * smoothstep(1.25, 1.42, y)), -neck, np.where(arm, 1., -1.)]); bib = 1 - smoothstep(-.0008, .0008, d); h += .0011 * (1 - smoothstep(-.0010, .0010, d)) + .5 * seam(np.abs(d + .006)) * (np.abs(d) < .02) + bib * .00030 * noise(p * [1, 1.8, 1], .05, 14, 2)
-    h += .00006 * np.sin(y * 2600) * (1 - bib) * 0 + .00010 * noise(p, .010, 12, 2) + .00022 * noise(p * [1, .6, 1], .035, 13, 2); return h, np.maximum(A * (1 - bib), bib), np.maximum(Bm * (1 - bib), bib)
+    h += np.where(arm, .0024 * sleeve_folds(m, ang, .032, 90), 0); h += .00010 * noise(p, .010, 12, 2) + .00022 * noise(p * [1, .6, 1], .035, 13, 2); return h, np.maximum(A * (1 - bib), bib), np.maximum(Bm * (1 - bib), bib)
 
 
 def garment_low(name, target):
@@ -151,7 +158,7 @@ def bake_cloth(res=2048, file='cloth', names=(('jacket', 8800), ('trousers', 540
         ao = np.einsum('nk,nk->n', hb, ao[m['hf'][k]]); log('occlusion')
         f = DETAILS[m['name']](B, r, m['front'][t], m['sleeve'][t]); H[s] = f[0]; msk[s] = np.stack([ao, f[1], f[2]], 1); nrm[s] = n
     V = np.concatenate([m['v'] for m in parts]); N = np.concatenate([m['n'] for m in parts]); Tn, Bn, Nn = tx.frame(T, V, N, uv); him = tx.image(H, None)[..., 0]; g_ = 1 / (2 * mpu / res); gx = (np.roll(him, -1, 1) - np.roll(him, 1, 1)) * g_; gy = (np.roll(him, -1, 0) - np.roll(him, 1, 0)) * g_
-    lim = lambda a: np.clip(a[tx.y, tx.x], -.9, .9); enc = encode(Tn, Bn, Nn, nrm, lim(gx), lim(gy)); im_n, im_m = tx.image(enc, None), tx.image(msk, None)
+    lim = lambda a: np.clip(a[tx.y, tx.x], -.9, .9); low = him - ndimage.gaussian_filter(him, .007 / mpu * res); msk[:, 0] *= 1 - .45 * np.clip(-low[tx.y, tx.x] / .0016, 0, 1); enc = encode(Tn, Bn, Nn, nrm, lim(gx), lim(gy)); im_n, im_m = tx.image(enc, None), tx.image(msk, None)
     k = 20; free = ndimage.maximum_filter((tx.tri >= 0).astype(np.uint8), size=k, origin=-(k // 2), mode='constant', cval=1); y, x = np.argwhere(free == 0)[0]; im_n[y:y + k, x:x + k] = [.5, .5, 1]; im_m[y:y + k, x:x + k] = [.35, 1, 1 if file == 'cloth' else 0]; lining = np.array([x + k / 2, y + k / 2]) / res   # plain dark patch for the linings
     save_image(f'{file}_n.jpg', im_n, 88); save_image(f'{file}_m.jpg', im_m, 84)
     np.savez(f'{BUILD}/low_{file}.npz', **{f"{m['name']}_{k}": m[k] for m in parts for k in ('v', 't', 'n', 'w', 'rest')}, **{f"{m['name']}_uv": uv[of[i]:of[i + 1]] for i, m in enumerate(parts)}, mpu=mpu, lining=lining)
@@ -175,8 +182,8 @@ def smoother_t(t, n):
 
 
 def gear_parts(B):
-    glove = g.Glove(*B.grip('R')); bf = tris(B.base.f[B.base.faces('body')]); head = (B.v - g.HEAD, bf[B.v[bf].mean(1)[:, 1] > 1.55]); lens = g.lens(); lens = (lens[0], tris(lens[1]))
-    return [('boot_shell', g.boot_shell, .0012, 1900, 1.0, []), ('boot_cuff', g.boot_cuff, .0014, 1000, .75, []), ('helmet', g.helmet, .0013, 3000, 1.05, [head]), ('goggles', g.goggles, .0012, 2100, 1.15, [head, lens]), ('glove', glove, .0012, 1900, 1.0, []), ('binding', E.binding, .0012, 1300, .8, []), ('backpack', g.backpack, .0022, 2300, .62, [])]
+    bf = tris(B.base.f[B.base.faces('body')]); head = (B.v - g.HEAD, bf[B.v[bf].mean(1)[:, 1] > 1.55]); lens = g.lens(); lens = (lens[0], tris(lens[1]))
+    return [('boot_shell', g.boot_shell, .0012, 1900, 1.0, []), ('boot_cuff', g.boot_cuff, .0014, 1000, .75, []), ('helmet', g.helmet, .0013, 3000, 1.05, [head]), ('goggles', g.goggles, .0012, 2100, 1.15, [head, lens]), ('glove', g.glove, .0011, 2800, 1.0, []), ('binding', E.binding, .0012, 1300, .8, []), ('backpack', g.backpack, .0022, 2300, .62, [])]
 
 
 def bake_gear(res=2048):

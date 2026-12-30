@@ -10,7 +10,7 @@ import { Spring, log, exp } from './springs.js';
 const V = () => new THREE.Vector3(), Qn = () => new THREE.Quaternion(), two = (f) => [f(), f()], pair = () => new Float64Array(2);
 const A = V(), B = V(), X = V(), Y = V(), Z = V(), H = V(), K = V(), Q = Qn(), P = Qn(), M = new THREE.Matrix4(), E = new THREE.Euler();
 export const GRIP = [new THREE.Vector3(0.030, -0.078, -0.004), new THREE.Vector3(-0.030, -0.078, -0.004)], POLE = 1.128;                      // palm in the hand frame, palm to tip
-const TILT = 24 * DEG, SHAFT = new THREE.Vector3(0, Math.sin(TILT), Math.cos(TILT)), REST = Math.PI / 2 - TILT, SLIP = 58 * DEG, TWIST = 15;               // direction of the shaft in the fist, its angle to the forearm; rad/s: how fast a leg may roll about itself
+const TILT = 24 * DEG, SHAFT = new THREE.Vector3(0, Math.sin(TILT), Math.cos(TILT)), REST = Math.PI / 2 - TILT, SLIP = 11 * DEG, PLANTED = 9 * DEG, TWIST = 15;               // direction of the shaft in the fist, its angle to the forearm, how far it may lean in the closed fingers, and more while the tip is held by the snow; rad/s: how fast a leg may roll about itself
 const SPINE = { x0: -22 * DEG, x1: 8 * DEG, y: 14 * DEG, z: 12 * DEG }, NECK = { x0: -20 * DEG, x1: 35 * DEG, y: 35 * DEG, z: 20 * DEG };
 
 /** Clamp with a soft shoulder of width m. */
@@ -46,11 +46,12 @@ export class Rig {
     K.crossVectors(B, u); Y.subVectors(S, el).normalize(); basis(K, Y, this.qUa[i]); Y.subVectors(el, W).normalize(); basis(K, Y, this.qFa[i]);
   }
   /** Turns the hand (forearm roll, then wrist) so that the shaft points along d; the rest slips in the fist. d is corrected when it is out of reach. loose 0..1: the pole hangs from its strap. */
-  grasp(i, d, loose = 0) {
+  grasp(i, d, loose = 0, held = 0, height = null) {
     const q = this.qFa[i]; X.set(1, 0, 0).applyQuaternion(q); Y.set(0, 1, 0).applyQuaternion(q); Z.set(0, 0, 1).applyQuaternion(q); const x = d.dot(X), y = d.dot(Y), z = d.dot(Z);
-    const T = this.tau[i], S = this.dev[i], t = soft(Math.atan2(x, z + 0.28), -78 * DEG, 78 * DEG, 0.3) * (z < -0.4 ? Math.max(0, 1 + (z + 0.4) * 2.5) : 1), a = soft(Math.acos(clamp(y, -1, 1)) - REST, -40 * DEG, 48 * DEG, 0.2); if (this.cut) { T.set(t); S.set(a); } else { T.to(t, 26, this.dt); S.to(a, 32, this.dt); }
-    const h = this.qHa[i].copy(q).multiply(Q.setFromEuler(E.set(0, T.x, 0))).multiply(Q.setFromEuler(E.set(S.x, 0, 0))); B.copy(SHAFT).applyQuaternion(h); const s = Math.acos(clamp(B.dot(d), -1, 1)); const slip = SLIP + loose * 2; if (s > slip) { d.lerp(B, 1 - slip / s).normalize(); }
-    Q.setFromUnitVectors(B, d); this.qPole[i].copy(h).multiply(this.skier.grip[i]).premultiply(Q); this.palm[i].copy(GRIP[i]).applyQuaternion(h).add(this.wrist[i]); this.shaft[i].copy(d); this.tip[i].copy(this.palm[i]).addScaledVector(d, POLE);
+    const T = this.tau[i], S = this.dev[i], t = soft(Math.atan2(x, z + 0.28 * (1 - Math.min(1, x * x + Math.max(0, z) ** 2))), -78 * DEG, 78 * DEG, 0.2) * (z < -0.4 ? Math.max(0, 1 + (z + 0.4) * 2.5) : 1), a = soft(Math.acos(clamp(y, -1, 1)) - REST, -48 * DEG, 48 * DEG, 0.2); if (this.cut) { T.set(t); S.set(a); } else { T.to(t, 26, this.dt); S.to(a, 32, this.dt); }
+    const h = this.qHa[i].copy(q).multiply(Q.setFromEuler(E.set(0, T.x, 0))).multiply(Q.setFromEuler(E.set(S.x, 0, 0))); B.copy(SHAFT).applyQuaternion(h); const s = Math.acos(clamp(B.dot(d), -1, 1)); const slip = SLIP + PLANTED * held + loose * 2; this.palm[i].copy(GRIP[i]).applyQuaternion(h).add(this.wrist[i]);
+    if (s > slip) { const p = this.palm[i]; Y.copy(d).lerp(B, 1 - slip / s).normalize(); if (height && Y.y < d.y) { const low = height(p.x + Y.x * POLE, p.z + Y.z * POLE) - p.y - Y.y * POLE; if (low > 0) Y.lerp(d, Math.min(1, low / ((d.y - Y.y) * POLE + 0.01))).normalize(); } d.copy(Y); }      // the tip stays out of the snow, whatever the fingers say
+    Q.setFromUnitVectors(B, d); this.qPole[i].copy(h).multiply(this.skier.grip[i]).premultiply(Q); this.shaft[i].copy(d); this.tip[i].copy(this.palm[i]).addScaledVector(d, POLE);
   }
   /** Knee of a leg whose boot stands on a ski: the shin stays in the plane of the ski. Returns the distance missing at the hip (+ = too far). */
   bend(i, ski, quat) {

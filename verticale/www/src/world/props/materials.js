@@ -29,9 +29,9 @@ export function solidMaterial(ctx, tex, glow, opt = {}) {
       #ifdef USE_BATCHING_COLOR
         if ( aMat.x > 63.0 ) vTint.rgb *= getBatchingColor( getIndirectIndex( gl_DrawID ) ).rgb;
       #endif`)),
-    fragmentPars: FPARS,
+    fragmentPars: FPARS + (opt.fragmentPars ?? ''),
     fragment: (s) => s.replace('#include <map_fragment>', `vec4 pTint = max( vTint, 0.0 );   // samples outside the triangle extrapolate
-      vec3 pUv = vec3( vTuv, floor( vSurf.x ) ); vec3 pTex = texture( uAlbedo, pUv ).rgb; vec3 pSurf = texture( uSurface, pUv ).rgb; diffuseColor.rgb = pTex * pTint.rgb * ( vSurf.w > 0.5 && vSurf.w < 1.5 ? 0.3 : 1.0 );`)
+      vec3 pUv = vec3( vTuv, floor( vSurf.x ) ); vec3 pTex = texture( uAlbedo, pUv ).rgb; vec3 pSurf = texture( uSurface, pUv ).rgb; diffuseColor.rgb = pTex * pTint.rgb * ( vSurf.w > 0.5 && vSurf.w < 1.5 ? 0.3 : 1.0 );\n${opt.colour ?? ''}`)
       .replace('#include <color_fragment>', '')
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp( vSurf.y * pSurf.b, 0.045, 1.0 );')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vSurf.z;')
@@ -55,12 +55,19 @@ export function glowLevels(time) { return new THREE.Vector4(...({ night: [2.4, 9
 export const CHEER = { value: 0.35 };
 const lin = (h) => { const c = new THREE.Color(h); return `vec3(${c.r.toFixed(4)},${c.g.toFixed(4)},${c.b.toFixed(4)})`; };
 const arr = (name, list) => `const vec3 ${name}[${list.length}] = vec3[${list.length}](${list.map(lin).join(',')});\n`;
-const PEOPLE = arr('JACKET', ['#a81c26', '#17355f', '#22252b', '#c9862a', '#2c6a62', '#d8d6d0', '#5a2a4a', '#3c6f9e', '#7d8a2e', '#b5482b', '#1f4b3a', '#8f9aa3']) + arr('PANTS', ['#15171b', '#1d2634', '#3a3d42', '#24303a', '#5b5348', '#101822'])
+const PEOPLE = arr('JACKET', ['#15171b', '#1b2a47', '#8f1d24', '#2b2f36', '#d2cfc8', '#234a6b', '#1d2024', '#b06f24', '#26352f', '#3a4048', '#5a2436', '#2f6d92', '#20242c', '#58603a', '#a63a22', '#1f4f4a']) + arr('PANTS', ['#15171b', '#1d2634', '#3a3d42', '#24303a', '#5b5348', '#101822'])
   + arr('HAT', ['#c1272d', '#e7e3da', '#1c2a44', '#2a2c30', '#d9a62e', '#5f7f8f', '#7a2f3a', '#f0efe9']) + arr('SKIN', ['#d39c7c', '#b97e5e', '#7d4e36', '#dcab8d']) + arr('FLAG', ['#12337a', '#f4f4f2', '#c8172c', '#117a45', '#f4f4f2', '#c8172c', '#cc1626', '#f4f4f2', '#cc1626']);
+/** A jacket is cut from pieces: a yoke in another colour, or the seams of a down jacket, and a zip. vBody = place on the body (m), vCloth = 0 not a jacket, else a number per person + 1; vSecond = the other colour. */
+const CUT = /* glsl */`
+      float py = fwidth( vBody.y ), ps = fwidth( vBody.x );
+      if ( vCloth > 0.5 ) { float style = fract( vCloth * 0.38196601 ), near = 1.0 - smoothstep( 0.012, 0.035, py );
+        if ( style < 0.36 ) diffuseColor.rgb = mix( diffuseColor.rgb, pTex * vSecond, smoothstep( - py, py + 1e-4, vBody.y - 1.27 + 0.3 * abs( vBody.x ) ) );
+        else if ( style < 0.80 ) { float q = abs( fract( vBody.y / 0.078 + 0.10 * sin( vBody.x * 16.0 ) ) - 0.5 ) * 2.0; diffuseColor.rgb *= 1.0 + near * ( 0.10 - 0.55 * smoothstep( 0.62, 1.0, q ) ); }
+        if ( vBody.z < 0.0 ) diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.012 ), 0.8 * ( 1.0 - smoothstep( 0.007, 0.010 + ps, abs( vBody.x ) ) ) * min( 1.0, 0.014 / max( ps, 1e-4 ) ) * step( vBody.y, 1.50 ) ); }`;
 export function peopleMaterial(ctx, tex, glow, home) {
   return solidMaterial(ctx, tex, glow, {
-    key: '-people', uniforms: { uCheer: CHEER, uHome: { value: home } },
-    vertexPars: `attribute vec3 aPose; uniform float uCheer, uHome, uTime; float gReg, gPid, gK;\n${PEOPLE}
+    key: '-people', uniforms: { uCheer: CHEER, uHome: { value: home } }, colour: CUT, fragmentPars: 'varying vec3 vBody; flat varying vec3 vSecond; flat varying float vCloth;',
+    vertexPars: `attribute vec3 aPose; uniform float uCheer, uHome, uTime; float gReg, gPid, gK; varying vec3 vBody; flat varying vec3 vSecond; flat varying float vCloth;\n${PEOPLE}
       float hash1( float n ) { return fract( sin( n * 12.9898 + 4.1 ) * 43758.5453 ); }`,
     vertex: (s) => s.replace('#include <batching_vertex>', `
       gReg = floor( aMat.w / 8.0 + 0.5 ); vec4 pCol = vec4( -1.0, -1.0, -1.0, 2.0 );
@@ -71,8 +78,9 @@ export function peopleMaterial(ctx, tex, glow, home) {
         #endif
       #endif
       #include <batching_vertex>
-      if ( gReg > 7.5 ) { float a = hash1( gPid ), b = hash1( gPid + 71.3 ), c = hash1( gPid + 133.7 ); vec3 k = vec3( 1.0 );
-        if ( gReg < 8.5 ) k = pCol.r >= 0.0 ? pCol.rgb : JACKET[ int( a * 11.99 ) ]; else if ( gReg < 9.5 ) k = PANTS[ int( b * 5.99 ) ]; else if ( gReg < 10.5 ) k = HAT[ int( c * 7.99 ) ];
+      vBody = position; vCloth = 0.0; vSecond = vec3( 0.0 );
+      if ( gReg > 7.5 ) { float a = fract( gPid * 0.61803399 + 0.31 ), b = fract( gPid * 0.75487767 + 0.17 ), c = fract( gPid * 0.56984029 + 0.71 ); vec3 k = vec3( 1.0 );      // steps of irrational length: neighbours never wear the same
+        if ( gReg < 8.5 ) { k = pCol.r >= 0.0 ? pCol.rgb : JACKET[ int( a * 15.99 ) ]; vCloth = pCol.r >= 0.0 ? 2.0 : gPid + 1.0; vSecond = JACKET[ int( mod( a * 15.99 + 7.0, 15.99 ) ) ] * vTint.rgb; } else if ( gReg < 9.5 ) k = PANTS[ int( b * 5.99 ) ]; else if ( gReg < 10.5 ) k = HAT[ int( c * 7.99 ) ];
         else if ( gReg < 11.5 ) k = SKIN[ int( fract( a * 7.0 ) * 3.99 ) ]; else if ( gReg > 14.5 && gReg < 15.5 ) k = HAT[ int( fract( b * 13.0 ) * 7.99 ) ];
         else if ( gReg > 15.5 ) { float n = b < 0.62 ? uHome : floor( c * 2.99 ); k = FLAG[ int( n * 3.0 + gReg - 16.0 ) ]; }
         vTint.rgb *= k; }

@@ -14,12 +14,14 @@ export function curve(x, { P = 1.02, a = 1.03, m = 0.18, l = 0.6, c = 1.28, b = 
 }
 const encode = (v) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
 
-/** grade: { wb [rgb gain], mix (cross-talk), curve, contrast, saturation, deep (share of it lost in the darkest tones), shadows [rgb gain], highlights [rgb gain], lift [rgb] } -> display-encoded rgb of a linear rgb. */
+/** grade: { wb [rgb gain], mix (cross-talk), curve, contrast, saturation, deep (share of it lost in the darkest tones), cool (share of it lost by weak blues), shadows [rgb gain], highlights [rgb gain], lift [rgb] } -> display-encoded rgb of a linear rgb. */
 export function gradePixel(rgb, g) {
   const wb = g.wb; if (wb) rgb = rgb.map((v, i) => v * wb[i]); const k = g.mix ?? 0.05, sum = rgb[0] + rgb[1] + rgb[2]; let c = rgb.map((v) => v * (1 - 3 * k) + sum * k);
   c = c.map((v) => curve(Math.max(0, v), g.curve)); const un = 0.8; // undo part of the cross-talk after the curve: keeps mid-tone saturation
   let s2 = c[0] + c[1] + c[2]; c = c.map((v) => (v - s2 * k * un) / (1 - 3 * k * un));
-  let Y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; const sat = (g.saturation ?? 1) * (1 - 0.25 * ss(0.75, 1, Y)) * (1 - (g.deep ?? 0.22) * (1 - ss(0.01, 0.16, Y))); // dark forests under a blue sky are not navy c = c.map((v) => Y + (v - Y) * sat);
+  let Y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; const sat = (g.saturation ?? 1) * (1 - 0.25 * ss(0.75, 1, Y)) * (1 - (g.deep ?? 0.22) * (1 - ss(0.01, 0.16, Y)));      // dark forests under a blue sky are not navy
+  const top = Math.max(...c), blue = top > 1e-6 && c[2] > c[0] ? 1 - Math.min(...c) / top : 0, cool = 1 - (g.cool ?? 0.38) * clamp01(blue * 5) * (1 - ss(0.45, 0.82, blue)); // snow in the shade is a little blue, not slate: weak blues lose a third of their colour, those of the sky and of cloth none
+  c = c.map((v) => Y + (v - Y) * sat * cool);
   const hi = ss(0.12, 0.75, Y), sh = g.shadows ?? [1, 1, 1], hl = g.highlights ?? [1, 1, 1], lift = g.lift ?? [0, 0, 0];
   c = c.map((v, i) => clamp01(v * (sh[i] * (1 - hi) + hl[i] * hi) + lift[i] * (1 - v)));
   c = c.map(encode); const ct = g.contrast ?? 1; return c.map((v) => { const p = 0.5; const d = v < p ? p * (v / p) ** ct : 1 - (1 - p) * ((1 - v) / (1 - p)) ** ct; return clamp01(d); });

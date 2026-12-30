@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { DEG, clamp, headingOf, rng } from '../../core/math.js';
 import { Gates } from './gates.js';
 import { PrintBuilder, setGlyphs } from './prints.js';
-import { DyeBuilder, NetBuilder, curvature, resample, rightOf, runs, smooth } from './ribbons.js';
+import { DyeBuilder, NetBuilder, curvature, resample, rightOf, brows, runOut, runs, smooth, strokes } from './ribbons.js';
 import { centreLine, matrixAt } from './resort.js';
 import { CHEER } from './materials.js';
 import { Settled } from '../nature/settle.js';
@@ -27,12 +27,13 @@ export class Course {
   #put(name, x, y, z, h, opt) { const p = this.yard.put(name, x, y, z, h, opt); if (p.it) this.solid.push(p.it); return p; }
   #person(name, x, z, h, opt) { const p = this.yard.person(name, x, this.yard.ground(x, z) - 0.03, z, h, opt); if (p) this.folk.push(p); return p; }
 
-  /** Blue edges of the race line and a mark at the foot of every pole. */
+  /** What the course crew sprays: both edges of the race line, marks across it before the rolls and jumps, which the racers read the ground by, and the foot of every pole. */
   #paint(dye) {
     const { course, line } = this, sl = course.discipline === 'sl', soft = smooth(line, sl ? 7 : 11), room = soft.map(() => (sl ? 3.6 : 4.6)), out = sl ? 1.6 : 3.2;
     for (const g of course.gates) { let k = 0, d = 1e9; soft.forEach((p, i) => { const e = (p[0] - g.x) ** 2 + (p[1] - g.z) ** 2; if (e < d) { d = e; k = i; } }); const need = Math.sqrt(d) + g.width / 2 + out; for (let i = Math.max(0, k - 9); i < Math.min(room.length, k + 10); i++) room[i] = Math.max(room[i], need - Math.abs(i - k) * 0.12); }
     const end = this.race ? (course.finishWidth ?? 14) / 2 : 6; for (let i = 0; i < 16; i++) { const k = room.length - 1 - i; if (k > 0) room[k] = end + (room[k] - end) * Math.max(0, (i - 6) / 10); }
-    const wide = smooth(room.map((r) => [r, 0]), 4); for (const s of [-1, 1]) { const pts = soft.map((p, i) => { const [nx, nz] = rightOf(soft, i), r = wide[i][0]; return [p[0] + nx * s * r, p[1] + nz * s * r]; }).slice(4, -1); dye.line(smooth(pts, 2), sl ? 0.26 : 0.42, '#1f62c8', sl ? null : (u) => u % 31 < 29.4, sl); }
+    const wide = smooth(room.map((r) => [r, 0]), 4); for (const s of [-1, 1]) { const pts = soft.map((p, i) => { const [nx, nz] = rightOf(soft, i), r = wide[i][0]; return [p[0] + nx * s * r, p[1] + nz * s * r]; }).slice(4, -1); dye.line(smooth(pts, 2), sl ? 0.12 : 0.17, 'blue', strokes(course.gates.length * 7 + s, ...(sl ? [1.4, 3.8, 2.5, 6] : [9, 38, 0.9, 3.4]))); }
+    if (!sl) for (const m of brows(this.yard.map, soft, course.discipline)) if (this.gates.poles.every((p) => (p.x - m.x) ** 2 + (p.z - m.z) ** 2 > 20)) dye.bar(m.x, m.z, m.heading, Math.min(m.half, wide[m.i][0] - 0.8), 0.15);
     for (const p of this.gates.poles) for (const o of sl ? [0] : [-0.375, 0.375]) this.settled.add(p.x + p.c * o, p.y, p.z + p.s * o, { r: 0.30, core: 0.03, heap: 0.035 });
     for (const p of this.gates.poles) { dye.spot(p.x, p.z, sl ? 0.3 : 0.34); if (!sl) dye.spot(p.x + p.c * 0.37, p.z + p.s * 0.37, 0.3); }
   }
@@ -68,13 +69,13 @@ export class Course {
     if (this.race) {
       const p = this.#put('finish', x, Math.max(y, G(L(-8, 0)) - 0.4, G(L(8, 0)) - 0.4), z, h + Math.PI, { near: 80, far: 1500 }); const lit = { emit: yard.night ? 0.5 : 0.1 }; yard.prints.anchor(p.matrix, p.anchors.banner[0], 'finish', lit); yard.prints.anchor(p.matrix, p.anchors.banner[1], 'finishBack', { emit: yard.night ? 0.2 : 0.06 }); for (const a of p.anchors.pad) yard.prints.anchor(p.matrix, a, 'pad');
       for (const s of [-1, 1]) { const q = L(s * 8, 0); this.obs.push(yard.post(...q, 0.62, 6)); const c = L(s * (W + 0.35), 0); this.#put('cell', c[0], G(c), c[1], h + (s > 0 ? -1 : 1) * Math.PI / 2, { near: 25, far: 130 }); }
-      dye.line([L(-W, 0), L(W, 0)], 1.0, '#d0142c'); dye.line([L(-W, 1.5), L(W, 1.5)], 0.3, '#1f62c8'); dye.line([L(-W, -1.5), L(W, -1.5)], 0.3, '#1f62c8');
+      for (const o of [-0.13, 0.13]) dye.line([L(-W, o), L(W, o)], 0.34, 'red'); for (const o of [-1.5, 1.5]) dye.line([L(-W, o), L(W, o)], 0.16, 'blue');
       const bx = L(-20.5, 27), b = this.#put('board', bx[0], G(bx), bx[1], h + Math.PI + 0.55, { near: 60, far: 700 }); yard.prints.anchor(b.matrix, b.anchors.title[0], 'title', { back: 'c:navy' }); this.boardAt = this.#display(b.matrix, b.anchors.screen[0], 8); this.boardPos = bx; this.obs.push(yard.post(...bx, 1.6, 4));
       const tx = L(13.5, -9), t = this.#put('tower', tx[0], G(tx), tx[1], h + Math.PI + 0.35, { near: 45, far: 600 }); t.anchors.side.forEach((a, i) => yard.prints.anchor(t.matrix, a, `ad${i}`, { both: true })); const c = t.at('stand')[0], f = yard.person('p_photo', c[0], c[1], c[2], c[3], { color: '#22252b', speed: 0.5 }); this.folk.push(f); this.obs.push(yard.post(...tx, 1.4, 3.4));
       for (const [r, f2, i] of [[-24, 9, 0], [-24, 15.5, 1], [24, 12, 2]]) { const q = L(r, f2); if (yard.trees(...q, 3) || Math.abs(G(q) - y) > 9) continue; const e = this.#put('tent', q[0], Math.min(G(q), G(L(r - 2, f2)), G(L(r + 2, f2))) + 0.1, q[1], h + (r < 0 ? 1 : -1) * Math.PI / 2, { near: 40, far: 700, color: new THREE.Color(['#ffffff', '#d23446', '#ffffff'][i]) }); this.obs.push(...yard.block(...q, h, 5, 5, 'building', 3)); yard.prints.anchor(e.matrix, e.anchors.sign[0], 'title'); for (const a of e.at('stand')) this.#person('p_stand', a[0], a[2], a[3], { speed: 0.6 }); }
     }
     // Run-out: a corral of advertising boards with a rounded end, soft to hit.
-    const side = (s) => [[s * 9.6, -15], [s * 9.6, 1], [s * 12.6, 10], [s * 15, 24], [s * 15.4, len - 16], [s * 12.5, len - 6], [s * 7, len]], loop = resample([...side(-1), ...side(1).reverse()].map(([r, f]) => L(r, f)), 2.4); this.fence = loop; this.turnOut = -1; // the loop runs with the corral on its right-hand side, outside is on the left
+    const loop = resample(runOut(len).map(([r, f]) => L(r, f)), 2.4); this.fence = loop; this.turnOut = -1; // the loop runs with the corral on its right-hand side, outside is on the left
     loop.forEach((p, i) => {
       const q = loop[i + 1], yy = G(p); this.pegs.push([p[0], yy, p[1]]); if (!q) return; const y2 = G(q), id = `ad${Math.floor(i / 2) % 4}`, half = i % 2, span = half ? [0.5, 1] : [0, 0.5], in0 = [p[0], yy + 0.06, p[1]], in1 = [q[0], y2 + 0.06, q[1]], t0 = [p[0], yy + 1.02, p[1]], t1 = [q[0], y2 + 1.02, q[1]];
       yard.prints.quad([in0, in1, t1, t0], id, null, 0, span); { const l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, ox = -(q[1] - p[1]) / l * 0.03 * this.turnOut, oz = (q[0] - p[0]) / l * 0.03 * this.turnOut, o = (v) => [v[0] + ox, v[1], v[2] + oz]; yard.prints.quad([o(in1), o(in0), o(t0), o(t1)], id, null, 0, [1 - span[1], 1 - span[0]]); } for (const t of [0, 0.5]) this.obs.push(this.ctx.obstacles.add({ x: p[0] + (q[0] - p[0]) * t, z: p[1] + (q[1] - p[1]) * t, r: 0.4, top: 1.05, kind: 'net' }));
@@ -88,7 +89,7 @@ export class Course {
     const { yard, course, line } = this, { map } = yard, seed = rng(course.id.length * 31 + Math.round(course.finish[0])), [x, z, deg] = course.finish, h = deg * DEG, L = (r, f) => yard.local(x, z, h, r, -f);
     // Finish: two or three packed rows behind the boards
     const n = Math.round((this.race ? 150 : 70) * this.fan), F = this.fence, N = F.length; let put = 0; for (let k = 0; put < n && k < n * 9; k++) {
-      const i = Math.floor(3 + seed() * (N - 7)), bias = Math.min(i, N - i) / N; if (seed() < bias * 1.9) continue; const p = F[i], q = F[i + 1], t = seed(), dx = q[0] - p[0], dz = q[1] - p[1], l = Math.hypot(dx, dz) || 1, ox = dz / l, oz = -dx / l, d = 0.75 + Math.floor(seed() * 2.7) * 0.8 + seed() * 0.25, X = p[0] + dx * t + ox * -d * this.#out(F, i, ox, oz), Z = p[1] + dz * t + oz * -d * this.#out(F, i, ox, oz);
+      const i = Math.floor(3 + seed() * (N - 7)), bias = Math.min(i, N - i) / N; if (seed() < bias * 1.9) continue; const p = F[i], q = F[i + 1], t = seed(), dx = q[0] - p[0], dz = q[1] - p[1], l = Math.hypot(dx, dz) || 1, ox = dz / l, oz = -dx / l, d = 0.75 + Math.floor(seed() * 2.7) * 0.8 + seed() * 0.25, X = p[0] + dx * t + ox * d, Z = p[1] + dz * t + oz * d;
       if (yard.trees(X, Z, 0.5) || (this.boardPos && Math.hypot(X - this.boardPos[0], Z - this.boardPos[1]) < 3.4) || this.folk.some((f) => (f.x - X) ** 2 + (f.z - Z) ** 2 < 0.36)) continue; const c = L(0, 6 + seed() * 14); this.#person(FANS[Math.floor(seed() * FANS.length)], X, Z, headingOf(c[0] - X, c[1] - Z) + (seed() - 0.5) * 0.5, { speed: 2 + seed() * 3, far: 330 }); put++;
     }
     // Along the course: crew with rakes near the gates, small groups of supporters behind the nets
@@ -99,8 +100,6 @@ export class Course {
     }
   }
   #near(x, z) { let d = 1e9; for (const p of this.line) d = Math.min(d, (p[0] - x) ** 2 + (p[1] - z) ** 2); return Math.sqrt(d); }
-  /** -1 / +1 so that a fence normal points away from the middle of the corral. */
-  #out(F, i, ox, oz) { const a = F[i], b = F[F.length - 1 - i], c = F[Math.floor(F.length / 2)], mx = (a[0] + b[0]) / 2 * 0.8 + c[0] * 0.2, mz = (a[1] + b[1]) / 2 * 0.8 + c[1] * 0.2; return (a[0] - mx) * ox + (a[1] - mz) * oz > 0 ? -1 : 1; }
   /** Row of glyph quads on an anchor; returns the first vertex. */
   #display(matrix, a, n) { const [x, y, z, w, h, ry] = a, gw = w / n, gh = Math.min(h * 0.9, gw * 1.64), r = ry * DEG; let first = -1; for (let i = 0; i < n; i++) { const off = (i - (n - 1) / 2) * (w / n); const k = this.prints.P.length / 3; this.prints.anchor(matrix, [x - off * Math.cos(r), y, z + off * Math.sin(r), gw, gh, ry], 'g: ', { emit: 1 }); if (first < 0) first = k; } return { first, n }; }
   #wandMatrix() { return M.copy(this.wandAt).multiply(new THREE.Matrix4().makeRotationY(this.wandAngle).setPosition(0.43, 0, -0.42)); }

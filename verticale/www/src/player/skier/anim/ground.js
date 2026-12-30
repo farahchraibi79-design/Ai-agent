@@ -15,7 +15,7 @@ export const STANCE = {
   geant: pose({ ...BASE, pelvis: 29, chest: 51, arm: [0.42, 0.17, 0.17], elbow: [0.78, 0.62, 0.12], shrug: [2, 12], pole: [66, 12] }),
   descente: pose({ ...BASE, pelvis: 33, chest: 58, arm: [0.40, 0.16, 0.20], elbow: [0.82, 0.58, 0.12], shrug: [2, 12], pole: [76, 14] }),
 };
-const TUCK = pose({ pelvis: 46, chest: 79, arm: [0.45, 0.02, -0.125], elbow: [0.30, 0.95, 0.02], shrug: [4, 21], pole: [86, 8], com: [0, 0, 0.01] });
+const TUCK = pose({ pelvis: 46, chest: 79, arm: [0.49, 0.11, -0.125], elbow: [0.40, 0.90, 0], shrug: [4, 21], pole: [98, 8], com: [0, 0, 0.01] });
 const EASY = pose({ pelvis: 11, chest: 21, arm: [0.29, 0.31, 0.13], elbow: [0.6, 0.75, 0.35], pole: [40, 11] });               // gliding slowly
 const STAND = pose({ pelvis: 3, chest: 9, arm: [0.26, 0.29, 0.10], elbow: [0.62, 0.72, 0.42], shrug: [0, 2], pole: [2, 9], com: [0, 0.10, -0.01] });   // waiting, hands on the poles
 const PLOUGH = pose({ pelvis: 17, chest: 30, arm: [0.36, 0.23, 0.24], elbow: [0.7, 0.65, 0.25], pole: [44, 22], com: [0, 0, 0.01] });

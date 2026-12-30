@@ -9,8 +9,8 @@ import { Poles } from './poles.js';
 const V = () => new THREE.Vector3(), two = (f) => [f(), f()], A = V(), B = V(), G = V(), W = V(), OFF = V(), HINT = V(), SEG = V(), HIT = V(), UP = new THREE.Vector3(0, 1, 0), Q = new THREE.Quaternion(), E = new THREE.Euler();
 /** Reasons to have the tip in the snow, and where the hole is: ahead of the boots, to the side (m). */
 const HUT = 1, PUSH = 2, TURN = 3, STAND = 4, AHEAD = [0, 0.80, 0.20, 0.62, 0.22], ASIDE = [0, 0.31, 0.40, 0.55, 0.44], TOUCH = 0.55;            // s: length of the pole gesture in the physics
-/** Where the wrists may be in the picture of the goggles, 0 centre .. 1 edge. */
-const VIEW = { x0: 0.34, x1: 0.78, y0: -0.62, y1: -0.36 };
+/** Where the wrists may be in the picture of the goggles, 0 centre .. 1 edge, how far from the lens (m), and how far from the shoulder: elbows stay bent. */
+const VIEW = { x0: 0.34, x1: 0.76, y0: -0.80, y1: -0.52, z0: 0.34, z1: 0.52, reach: 0.475 };
 
 export class Hands {
   constructor(rig, bank, body, fall, lite) {
@@ -31,16 +31,17 @@ export class Hands {
     if (this.lens.w > 0 && !S.mode) { this.lens.tuck = S.fast > 6 ? s.tuck ?? 0 : 0; this.#inView(i, w, this.lens.w * (1 - busy.grabW) * (1 - (i ? busy.goggles : 0))); } this.#plant(i, dt, S, s, w, busy); if (height) { const low = height(w.x, w.z) + 0.10 - w.y; if (low > 0) w.y += low; } rig.arm(i, w, HINT, fw > 0.9 ? Math.min(1, fall.hint[i].length() / 0.1) : -1);
 
     // ---- the pole
-    const palm = this.palm[i], see = this.lens.w * (1 - this.contact[i]) * (S.mode ? 0 : 1), back = x[a + PB] * (1 - 0.34 * see), out = x[a + PO] + 0.24 * see, tip = this.contact[i]; if (S.cut) palm.copy(rig.wrist[i]); else palm.subVectors(rig.wrist[i], this.last[i]).add(rig.palm[i]); this.last[i].copy(rig.wrist[i]);
+    const palm = this.palm[i], see = this.lens.w * (1 - this.contact[i]) * (S.mode ? 0 : 1), back = x[a + PB] * (1 - 0.34 * see), out = x[a + PO] + 0.62 * see, tip = this.contact[i]; if (S.cut) palm.copy(rig.wrist[i]); else palm.subVectors(rig.wrist[i], this.last[i]).add(rig.palm[i]); this.last[i].copy(rig.wrist[i]);
     G.set(m * Math.sin(out) * Math.sin(back), -Math.cos(back), Math.cos(out) * Math.sin(back)).applyQuaternion(Q.setFromEuler(E.set(0, -x[TY] * 0.6, 0)).premultiply(S.q)); if (fw > 0) G.lerp(A.copy(poles.dir[i]).multiplyScalar(0.7).addScaledVector(UP, -0.5), fw); G.normalize();
-    if (S.cut) poles.cut(i, G, palm); else poles.swing(i, G, 12.5 * this.bank.k[a + PB] * (1 - 0.6 * fw), palm, dt); poles.hold[i] = tip; poles.plant(i, palm, dt, S.cut); poles.avoid(i, palm, height, S.mode ? UP : S.U, S.R, !this.lite && tip < 0.5); rig.grasp(i, poles.dir[i], fw);
+    if (S.cut) poles.cut(i, G, palm); else poles.swing(i, G, 12.5 * this.bank.k[a + PB] * (1 - 0.6 * fw), palm, dt); poles.hold[i] = tip; poles.plant(i, palm, dt, S.cut); poles.avoid(i, palm, height, S.mode ? UP : S.U, S.R, !this.lite && tip < 0.5); rig.grasp(i, poles.dir[i], fw, tip, height);
   }
 
   /** He sees his own hands: a wrist that would leave the lower corners of the picture, or hang in front of the line, is led back there, one on each side of his skis. Its own movement stays, compressed. */
   #inView(i, w, k) {
     const L = this.lens, m = i ? 1 : -1, tuck = L.tuck; if (k <= 0) return; Q.copy(L.q).invert(); let on = 0; for (let j = 0; j < 2; j++) { A.set(0, 0.05, -0.92).applyQuaternion(this.body.skiQuat[j]).add(this.body.skiPos[j]).sub(L.pos).applyQuaternion(Q); on += (0.5 * m * A.x) / (Math.max(0.3, -A.z) * L.x); }
-    const x0 = lerp(Math.max(VIEW.x0, Math.min(on + 0.30, 0.56)), VIEW.x0 * 0.5, tuck); A.subVectors(w, L.pos).applyQuaternion(Q); const far = Math.max(0.25, -A.z), z = soft(-A.z, 0.50, 0.92, 0.10), x = soft((m * A.x) / (far * L.x), x0, VIEW.x1, 0.12), y = soft(A.y / (far * L.y), VIEW.y0, VIEW.y1, 0.12);
-    w.lerp(A.set(m * x * z * L.x, y * z * L.y, -z).applyQuaternion(L.q).add(L.pos), k); HINT.lerp(A.set(m * 0.62, -0.95, 0.10).applyQuaternion(this.body.qArm), 0.7 * k);      // elbows low: he does not look into his own sleeves
+    const x0 = lerp(Math.max(VIEW.x0, Math.min(on + 0.30, 0.56)), VIEW.x0 * 0.5, tuck); A.subVectors(w, L.pos).applyQuaternion(Q); const far = Math.max(0.25, -A.z), z = soft(-A.z, VIEW.z0, VIEW.z1, 0.06), x = soft((m * A.x) / (far * L.x), x0, VIEW.x1, 0.12), y = soft(A.y / (far * L.y), VIEW.y0, VIEW.y1, 0.12);
+    A.set(m * x * z * L.x, y * z * L.y, -z).applyQuaternion(L.q).add(L.pos).sub(this.rig.shoulder[i]); const l = A.length(); A.multiplyScalar(soft(l, 0.24, VIEW.reach, 0.05) / Math.max(l, 1e-4)).add(this.rig.shoulder[i]); w.lerp(A, k);
+    HINT.lerp(A.set(m * 0.22, -1, 0.12).applyQuaternion(L.q), 0.92 * k);      // elbows low: the sleeve comes up from below the picture instead of lying across it
   }
   /** Weight of the arm on a loose spring: sinks in a compression, swings back when he accelerates, recoils from a gate. */
   #sway(i, dt, S, gate) {

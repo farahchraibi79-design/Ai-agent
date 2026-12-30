@@ -66,7 +66,8 @@ export class Hud {
     const m = h.message; if (m) { const k = m.text + m.kind; if (k !== this.msgKey) { this.msgKey = k; text(this.msg, m.text); this.msg.dataset.kind = m.kind ?? 'info'; this.pop(this.msg); this.live.textContent = m.text; } } flag(this.msg, 'on', Boolean(m) && (!this.ui.coach?.active || m.kind === 'bad') && !(L && L.done)); if (!m) this.msgKey = null;
     const c = h.countdown, show = c != null && c !== false && c > 0; if (show && c !== this.countKey) { this.countKey = c; text(this.countN, String(Math.ceil(c))); flag(this.count, 'go', false); this.pop(this.countN); } if (this.goT > 0) this.goT = h.time > 1.2 ? 0 : this.goT - dt; flag(this.count, 'on', show || this.goT > 0); if (!show) this.countKey = null;
     // avalanche front
-    const dg = clamp01(h.danger ?? 0); this.dangerV = damp(this.dangerV, dg, 6, dt); const o = Math.round(this.dangerV * 50) / 50; if (o !== this.dangerO) { this.dangerO = o; this.danger.style.opacity = o; }
+    const dg = clamp01(((h.danger ?? 0) - 0.25) / 0.65);      // the cloud reaches the lens before it reaches him
+    this.dangerV = damp(this.dangerV, dg, 6, dt); const o = Math.round(this.dangerV * 50) / 50; if (o !== this.dangerO) { this.dangerO = o; this.danger.style.opacity = o; }
     const gap = h.gap ?? null; flag(this.gap, 'on', gap != null); if (gap != null) { const v = Math.round(gap); if (v !== this.gapV) { this.gapV = v; text(this.gap, `Front à ${fmt.metres(v)}`); flag(this.gap, 'near', v < 40); } }
   }
   plate(n, label, value, data, name) {

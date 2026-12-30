@@ -17,7 +17,7 @@ def cached(name, make):
 
 def colliders(B, M, under):
     bf = B.base.f[B.base.faces('body')]; bs = B.pose_from_a(B.v, B.w, M); n = normals(bs, bf); V, T = [bs + n * under], [tris(bf)]; o = len(bs)
-    parts = [(cached('boot_shell_lo', lambda: g.boot_shell(h=.004)), G.place_boot), (cached('boot_cuff_lo', lambda: g.boot_cuff(h=.004)), G.place_boot), (cached('glove_lo', lambda: g.Glove(*B.grip('R'))(h=.004)), G.place_hand)]
+    parts = [(cached('boot_shell_lo', lambda: g.boot_shell(h=.004)), G.place_boot), (cached('boot_cuff_lo', lambda: g.boot_cuff(h=.004)), G.place_boot), (cached('glove_lo', lambda: g.glove(h=.004)), G.place_hand)]
     for (v, f), put in parts:
         v = v + normals(v, f) * (.005 if put is G.place_boot else .002)
         for s in 'LR': V.append(put(M, s, v)); T.append(tris(f if s == 'R' else f[:, ::-1]) + o); o += len(v)

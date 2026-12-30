@@ -32,9 +32,10 @@ export class CameraRig {
 
   update(dt, s) {
     this.asked = false; if (this.mode === 'free') return; const gone = Math.hypot(s.com.x - this.last.x, s.com.z - this.last.z); if (gone > 5 + s.speed * dt * 3) { this.snap = true; this.crane = false; } this.last.copy(s.com); // a teleport nobody announced
-    const fpv = this.mode === 'fpv'; if (fpv) this.#firstPerson(true); this.ctx.motionBlur = !fpv;     // an action camera in full sun has a very short shutter: gloves, skis and snow are sharp
+    const fpv = this.mode === 'fpv'; if (fpv) this.#firstPerson(true); 
     const V = this.view, op = this[OPERATORS[this.mode]]; V.near = NEAR;
     if (this.snap) { const from = this.crane && this.pos.distanceTo(s.com) < 14 ? V : null; this.snap = this.crane = false; if (from) op.cut(s, V, from); else { this.cuts++; op.cut(s, V); } } else { const n = this.tv.cuts; op.update(dt, s, V); if (this.tv.cuts !== n) this.cuts++; }
+    this.ctx.motionBlur = this.mode === 'tv' ? !this.tv.sharp : !fpv && this.mode !== 'orbit';     // an action camera, a long lens and a crane film the sun with a very short shutter: gloves, skis and snow are sharp
     // the mountain trembles under an avalanche (fx.impact); a light, smooth rumble that he feels more than he sees
     const quake = this.mode === 'tv' || this.mode === 'orbit' || op.calm ? 0 : Math.min(1, this.ctx.game?.fx?.impact ?? 0) * 0.0045; this.time += dt; const T = this.time, yaw = V.yaw + quake * Math.sin(T * 41) * Math.sin(T * 5.3), pitch = V.pitch + quake * Math.sin(T * 53 + 1) * Math.cos(T * 6.1);
     const cam = this.ctx.camera; cam.position.copy(V.pos); cam.quaternion.setFromEuler(E.set(pitch, -yaw, -V.roll, 'YXZ')); if (cam.fov !== V.fov || cam.near !== V.near) { cam.fov = V.fov; cam.near = V.near; cam.updateProjectionMatrix(); }

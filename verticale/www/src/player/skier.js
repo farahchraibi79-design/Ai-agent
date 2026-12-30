@@ -87,7 +87,7 @@ export class Skier {
   /** Materials of the detailed meshes for the outfit o. */
   #wardrobe(o, M) {
     const set = {}; if (o.suit === 'race') set.racesuit = M.race(o.cloth, this.bib, o.bibColors[0]); else { set.jacket = M.cloth('jacket', o.cloth); set.hood = M.cloth('hood', o.cloth); set.pants = M.cloth('pants', o.pants); }
-    Object.assign(set, { skin: M.skin(), helmet: M.gear('helmet', o.helmet, { coat: 1, rough: 0.34 }), goggles_frame: M.gear('goggles_frame', o.frame, { rough: 0.42 }), goggles_lens: M.lens(o.lens), gloves: M.gear('gloves', o.gloves, { rough: 0.66, dark: 0.03 }), boots: M.gear('boots', o.boots, { coat: 0.75, rough: 0.38 }) }); if (o.pack) set.backpack = M.gear('backpack', o.pack, { rough: 0.72 }); return set;
+    Object.assign(set, { skin: M.skin(), helmet: M.gear('helmet', o.helmet, { coat: 1, rough: 0.34 }), goggles_frame: M.gear('goggles_frame', o.frame, { rough: 0.42 }), goggles_lens: M.lens(o.lens), gloves: M.gear('gloves', o.gloves, { rough: 0.6, dark: 0.045, soft: '#454a52' }), boots: M.gear('boots', o.boots, { coat: 0.75, rough: 0.38 }) }); if (o.pack) set.backpack = M.gear('backpack', o.pack, { rough: 0.72 }); return set;
   }
 
   // ---- somebody else, a few metres from the lens
@@ -109,7 +109,7 @@ export class Skier {
   update(dt, s) {
     if (!this.pose || !this.root.visible) return; if (s.ski?.id && s.ski.id !== this.physSki) { this.physSki = s.ski.id; this.setSkis(s.ski.id); }
     this.pose.update(dt, s); if (this.lod) this.#approach(); else if (this.inside && this.#falling !== this.tumbling) this.#head();
-    for (let i = 0; i < 2; i++) { const k = s.skis[i], e = Math.abs(k.edge ?? s.edge ?? 0), want = s.airborne ? -0.010 : clamp((k.load ?? 0.5) * 0.09 * Math.sin(e), 0, 0.10); this.bend[i].value = damp(this.bend[i].value, want, 18, dt); } // loaded skis arc into reverse camber
+    for (let i = 0; i < 2; i++) this.bend[i].value = this.pose.body.bow[i]; // loaded skis arc into reverse camber: body.js lays them on the snow
     if (this.mats) { const p = s.surface?.powder ?? 0, want = s.crashed ? 0.9 : clamp(p * 0.8 + 0.12, 0, 0.85); this.mats.snow.value = damp(this.mats.snow.value, want, 0.35, dt); this.mats.flutter.value = 0.0021 * clamp(((s.speed ?? 0) - 5) / 26, 0, 1.2); if (this.pose.sway) this.mats.sway.value.copy(this.pose.sway); }
   }
   setVisible(v) { this.hidden = !v; this.root.visible = v; if (!v) this.#farAway(); }

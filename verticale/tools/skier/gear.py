@@ -197,25 +197,64 @@ def ribbon(pts, nrm, width, thick, n=None):
 # ---- glove, right hand, in the hand bone frame (origin at the wrist, fingers along -Y, back of the hand +X, thumb -Z) -------
 GRIP = np.array([-.030, -.078, -.004]); TILT = 24 * DEG   # where the pole crosses the palm; the shaft leans back towards the wrist
 POLE_AXIS = np.array([0, np.sin(TILT), np.cos(TILT)])      # direction of the shaft (downwards) in the hand frame
+REACH = np.array([0, -np.cos(TILT), np.sin(TILT)])         # where stretched fingers would point, square to the pole
+FINGERS = [(-.0375, .0114, .96), (-.0122, .0118, 1.04), (.0128, .0114, 1.), (.0362, .0104, .84)]   # index to little finger: place along the pole, half thickness, length
 
 
-class Glove:
-    def __init__(self, v, f):
-        import cloth
-        self.v, self.t = v, np.array([[q[0], q[i], q[i + 1]] for q in f for i in range(1, len(q) - 1)], np.int32); self.near = lambda p: cloth.nearest(p, self.v, self.t, .03)[2]
+def around(phi, r, t):
+    """Point of the hand at r from the axis of the pole, t along it, phi degrees round it: 0 = back of the hand, 90 = fingertips of an open hand, 180 = in front of the palm."""
+    a = phi * DEG; return GRIP + [r * np.cos(a), 0, 0] + r * np.sin(a) * REACH + t * POLE_AXIS
 
-    def __call__(self, h=.0015):
-        p = Part((-.098, -.160, -.098), (.055, .060, .075), h); x, y, z = p.f.local(); X, Y, Z = np.broadcast_arrays(x, y, z); d = np.minimum(self.near(np.stack([X.ravel(), Y.ravel(), Z.ravel()], 1).astype(float)), .03).reshape(X.shape).astype(np.float32)
-        p.add(d - .0050, MAIN)
-        # cuff sliding into the sleeve, pull strap on the back of the wrist
-        e = np.sqrt((x / .036) ** 2 + ((z + .002) / .041) ** 2); c = (e - 1) * .036; p.add(smax(c, np.maximum(y - .050, -.030 - y), .006), MAIN, .016)
-        p.add(smax(smax(c - .0035, np.abs(y - .002) - .0125, .002), -(c - .0005), .001), SOFT, .001); p.add(smax(smax(c - .0060, np.abs(y - .002) - .0105, .002), np.maximum(np.abs(z) - .022, -x), .002), DARK, .0006)
-        # padded knuckle plate and back-of-hand panel
-        k = np.maximum(smax(d - .0082, box((x - .02, y + .083, z + .004), (.05, .0135, .038), .006), .004), .004 - x); p.add(k, SECOND, .002)
-        for a in (-.022, -.004, .014) if Part.at is not None else (): p.cut(np.maximum(np.sqrt((z - a) ** 2 + (d - .0088) ** 2) - .0014, np.abs(y + .083) - .012), .001)
-        b = np.maximum(smax(d - .0062, box((x - .02, y + .045, z + .002), (.05, .020, .026), .010), .004), .004 - x); p.add(b, SECOND, .003)
-        palm = (x < -.012) & (y < -.02); p.paint(palm & (p.zone == MAIN), DARK)
-        return p.done()
+
+def fist(part=None):
+    """Bones of a closed fist: per finger the four joints wrapped round the grip; the thumb lies over the index finger."""
+    out = []
+    for t, r, l in FINGERS:
+        phi = 12.; j = [around(phi, .0310, t)]
+        for span, rad in ((86, .0300), (57, .0290), (47, .0275)): phi += span * l ** .8; j.append(around(phi, rad, t * (1 - .03 * len(j))))
+        out.append((j, r))
+    return out, [np.array([-.012, -.024, -.030]), around(264, .0400, -.046), around(207, .0465, -.0465), around(158, .0465, -.033)]
+
+
+def glove(h=.0015):
+    """Racing glove closed on the grip: padded back, knuckle guard, leather fingers with their seams, velcro cuff, strap of the pole round the wrist."""
+    p = Part((-.105, -.150, -.090), (.055, .060, .075), h); x, y, z = np.broadcast_arrays(*p.f.local()); q = (x, y, z); fine = Part.at is not None; hand, thumb = fist()
+    u, v, t = x - GRIP[0], (y - GRIP[1]) * REACH[1] + (z - GRIP[2]) * REACH[2], (y - GRIP[1]) * POLE_AXIS[1] + (z - GRIP[2]) * POLE_AXIS[2]; grip = np.sqrt(u * u + v * v)
+    crease = folds(x, y, z, .016, 21) * .00020 + folds(x, y, z, .007, 22) * .00014 if fine else 0.
+    # the back and the ball of the hand
+    d = capsule(q, (.001, -.012, -.014), (.000, -.045, -.018), .0170, .0165); d = smin(d, capsule(q, (.001, -.012, .014), (.000, -.040, .016), .0165, .0160), .012)
+    for (j, r), a in zip(hand, (-.016, -.005, .006, .016)): d = smin(d, capsule(q, (.004, -.018, a), j[0] + [-.0005, 0, 0], .0125, .0142), .009)
+    d = smin(d, capsule(q, (-.010, -.018, .020), (-.014, -.046, .030), .0150, .0145), .010); ball = capsule(q, thumb[0], thumb[1], .0185, .0150); d = smin(d, ball, .012); d = smin(d, capsule(q, around(324, .0290, -.030), around(318, .0290, .034), .0125, .0130), .012)
+    d = smax(d, .0154 - grip, .002); palm = d
+    # cuff that slides into the sleeve
+    e = np.sqrt((x / .036) ** 2 + ((z + .002) / .041) ** 2); c = (e - 1) * .036 + .11 * np.maximum(y - .014, 0); d = smin(d, smax(c, np.maximum(y - .050, -.020 - y), .006), .016); palm = d; p.add(d + crease, MAIN)
+    # fingers: three bones each, bent leather over the joints
+    for i, (j, r) in enumerate(hand):
+        f = capsule(q, j[0], j[1], r + .0012, r); f = smin(f, capsule(q, j[1], j[2], r, r * .97), .003); f = smin(f, capsule(q, j[2], j[3], r * .97, r * .90), .003); f = smax(f, .0154 - grip, .001)
+        if fine:
+            f = f + crease; phi = np.degrees(np.arctan2(v, u)); out = grip > .027
+            for a, w in ((98, 5.), (104, 5.), (92, 5.), (158, 5.), (153, 5.)): f = np.where(out, f + .0007 * np.exp(-((phi - a) * DEG * .040 / .0010) ** 2), f)     # folds over the joints
+            for k in (-1, 1): f = f + .0008 * np.exp(-((t - FINGERS[i][0] - k * r * .74) / .0007) ** 2) * out                      # seams along the sides
+        p.add(f, MAIN, .0022 if i else .003)
+    pad = np.maximum(np.maximum(np.abs(np.degrees(np.arctan2(v, u)) - 56) - 24, 0) * DEG * .034, 0)
+    for i, (j, r) in enumerate(hand): g = np.maximum(smax(capsule(q, j[0], j[1], r + .0026), np.abs(t - FINGERS[i][0]) - r * .62, .003), pad - .0002); p.add(np.maximum(g, .030 - grip), MAIN, .0012)
+    f = capsule(q, thumb[1], thumb[2], .0138, .0125); f = smin(f, capsule(q, thumb[2], thumb[3], .0125, .0112), .003); f = smin(f, smax(ball, x + .012, .010), .008)
+    if fine:
+        m = np.array(thumb[2]); a = norm(thumb[3] - thumb[1]); s = (x - m[0]) * a[0] + (y - m[1]) * a[1] + (z - m[2]) * a[2]; f = f + crease
+        for k in (-.004, .0, .004): f = f + .0006 * np.exp(-((s - k) / .0009) ** 2)
+    p.add(smax(f, .0154 - grip, .001), MAIN, .0016)
+    # knuckle guard with a groove between two fingers, padded panel behind it
+    k = np.maximum(smax(palm - .0040, box((u - .03, v - .014, t + .001), (.05, .0135, .0445), .007), .003), .024 - u); p.add(k, SECOND, .0015)
+    if fine:
+        for a in (-.0250, .0003, .0245): p.cut(np.maximum(np.abs(t - a) - .0011, -(palm - .0008)) + np.where(u > .012, 0, 1), .0008)
+    b = np.maximum(smax(palm - .0026, box((u - .03, v + .015, t - .002), (.05, .0095, .030), .006), .002), .024 - u); p.add(b, SECOND, .002)
+    # velcro strap of the cuff
+    p.add(smax(smax(c - .0032, np.abs(y - .012) - .0125, .002), -(c - .0005), .001), SOFT, .001); p.add(smax(smax(c - .0054, np.abs(y - .012) - .0105, .002), np.maximum(np.abs(z) - .022, -x), .002), DARK, .0006)
+    # strap of the pole: from between thumb and index over the back of the hand, round the wrist, under the ball of the hand
+    n = norm(np.array([0, -.861, .508])); s = (y + .067) * n[1] + (z + .055) * n[2] - .10 * x * (x > 0); w = smax(palm - .0026, np.abs(s) - .0088, .0008); w = np.maximum(w, -(palm + .003)); p.add(np.maximum(w, .020 - grip), SOFT, .0004)
+    if fine: p.cut(np.maximum(np.abs(np.abs(s) - .0068) - .0004, -(palm - .0020)) + np.where(np.abs(s) < .0088, 0, 1), .0004)
+    p.paint((x < -.014) & (y < -.012) & (p.zone == MAIN) & (grip < .030) & (np.abs(t) < .055), DARK)
+    return p.done()
 
 
 # ---- backpack, in the chest frame of the A-pose axes (absolute A-pose coordinates) ------------------------------------------

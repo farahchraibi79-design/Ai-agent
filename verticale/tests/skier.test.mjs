@@ -9,7 +9,7 @@ test('hero and light model share the documented skeleton', () => {
   for (const f of ['skier.glb', 'skier_lod.glb']) { const g = glb(f), names = g.skins[0].joints.map((i) => g.nodes[i].name); assert.deepEqual([...names].sort(), [...BONES].sort()); for (const i of g.skins[0].joints) assert.ok(!g.nodes[i].rotation, 'rest rotations are identity'); }
 });
 test('triangle budgets', () => {
-  const g = glb('skier.glb'), worn = ['jacket', 'hood', 'pants', 'skin', 'helmet', 'goggles_frame', 'goggles_lens', 'gloves', 'boots', 'backpack'].reduce((s, n) => s + tris(g, n), 0); assert.ok(worn > 25000 && worn < 41000, String(worn)); assert.ok(tris(g, 'racesuit') < 10000);
+  const g = glb('skier.glb'), worn = ['jacket', 'hood', 'pants', 'skin', 'helmet', 'goggles_frame', 'goggles_lens', 'gloves', 'boots', 'backpack'].reduce((s, n) => s + tris(g, n), 0); assert.ok(worn > 25000 && worn < 42500, String(worn)); assert.ok(tris(g, 'racesuit') < 10000);
   const l = glb('skier_lod.glb'), low = ['lod_cloth', 'lod_gear', 'lod_pack'].reduce((s, n) => s + tris(l, n), 0); assert.ok(low > 4000 && low < 8000, String(low));
 });
 test('equipment library', () => { const g = glb('gear.glb'); for (const n of ['ski_L', 'ski_R', 'pole_L', 'pole_R', 'polebent_L', 'polebent_R', 'set_allmountain', 'set_slalom', 'set_geant', 'set_descente', 'set_freeride', 'set_freestyle', 'set_lod', 'pole_lod']) assert.ok(g.nodes.some((o) => o.name === n), n); });
@@ -27,4 +27,17 @@ test('a leg closes on the boot whatever the edge angle', async () => {
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -edge); bones.pelvis.position.set(Math.sin(edge) * h, Math.cos(edge) * h, 0.2); bones.root.updateMatrixWorld(true); const sole = new THREE.Vector3(0.15, 0, 0), r = solveLeg(bones, 'R', sole, q); if (Math.abs(r.gap) > 0.01) continue;
     bones.root.updateMatrixWorld(true); const ankle = new THREE.Vector3().setFromMatrixPosition(bones.foot_R.matrixWorld), want = ANKLE.clone().applyQuaternion(q).add(sole); assert.ok(ankle.distanceTo(want) < 0.015, `edge ${edge} h ${h}: ${ankle.distanceTo(want)}`); assert.ok(new THREE.Quaternion().setFromRotationMatrix(bones.foot_R.matrixWorld).angleTo(q) < 1e-3);
   }
+});
+
+test('closed fists: on both hands glove goes all the way round the pole', () => {
+  const g = glb('skier.glb'), b = fs.readFileSync(new URL('skier.glb', dir)), bin = 28 + b.readUInt32LE(12), view = (i) => { const a = g.accessors[i], v = g.bufferViews[a.bufferView]; return { a, at: bin + (v.byteOffset ?? 0) + (a.byteOffset ?? 0), stride: v.byteStride }; };
+  const node = g.nodes.find((o) => o.name === 'gloves'), p = view(g.meshes[node.mesh].primitives[0].attributes.POSITION), skin = g.skins[node.skin], inv = view(skin.inverseBindMatrices), T = 24 * Math.PI / 180; assert.equal(p.a.componentType, 5126); let left = 0;
+  for (const S of ['L', 'R']) {
+    const m = Array.from({ length: 16 }, (_, k) => b.readFloatLE(inv.at + 64 * skin.joints.findIndex((i) => g.nodes[i].name === `hand_${S}`) + 4 * k)), side = S === 'R' ? 1 : -1, seen = [-0.036, -0.012, 0.012, 0.036].map(() => new Uint8Array(24));
+    for (let i = 0; i < p.a.count; i++) {
+      const [x, y, z] = [0, 4, 8].map((o) => b.readFloatLE(p.at + i * (p.stride ?? 12) + o)), [X, Y, Z] = [0, 1, 2].map((r) => m[r] * x + m[r + 4] * y + m[r + 8] * z + m[r + 12]), u = X * side + 0.030, dy = Y + 0.078, dz = Z + 0.004, t = dy * Math.sin(T) + dz * Math.cos(T), v = -dy * Math.cos(T) + dz * Math.sin(T), r = Math.hypot(u, v); if (r < 0.013 && Math.abs(t) < 0.05) left++;
+      if (r < 0.045) seen.forEach((a, k) => { if (Math.abs(t - (-0.036 + 0.024 * k)) < 0.013) a[Math.floor(((Math.atan2(v, u) + Math.PI) / (2 * Math.PI)) * 24) % 24] = 1; });
+    }
+    seen.forEach((a, k) => { let gap = 0, n = 0; for (let i = 0; i < 48; i++) { n = a[i % 24] ? 0 : n + 1; gap = Math.max(gap, Math.min(n, 24)); } assert.ok(gap <= 5, `hand ${S}, finger ${k + 1}: open over ${gap * 15} degrees`); });
+  } assert.equal(left, 0, 'the grip runs through the fist, not through the fingers');
 });

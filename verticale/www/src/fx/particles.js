@@ -19,7 +19,7 @@ import { WEATHER } from '../world/sky/presets.js';
 import { PLUME_VERTEX, PLUME_FRAGMENT, FLAKE_VERTEX, FLAKE_FRAGMENT, DRIFT_VERTEX, DRIFT_FRAGMENT, PROBE_FRAGMENT } from './shaders.js';
 
 const STRIDE = 16, PATCH = 128, FAR = 3600;
-const PLUME = 0, SOLID = 2, SHADOW = 3;                          // iD.w (1 = clings to the ground)
+const PLUME = 0, CLINGS = 1, SOLID = 2, SHADOW = 3, THIN = 4;   // iD.w; what clings to the ground is never torn and has the light of that ground, a thin plume has it in part
 const BUCKETS = 1024, GRID = 64, CELL = 0.24;                    // depth sort; sunlight map of the plumes: cells across the light, m
 const rand = rng(20260), sym = () => rand() * 2 - 1, bell = () => (rand() + rand() + rand()) * 0.6667 - 1;
 const F = new THREE.Vector3(), R = new THREE.Vector3(), N = new THREE.Vector3(), P = new THREE.Vector3(), V = new THREE.Vector3(), Q = new THREE.Vector3(), C = new THREE.Color();
@@ -28,7 +28,7 @@ const J = Float32Array.from({ length: 256 }, () => rand()), jet = (x) => { const
 
 /** Emission memory of one skier. */
 class Emitter {
-  constructor(state) { this.state = state; this.skis = [0, 1].map(() => ({ last: new THREE.Vector3(), on: false, core: 0, grain: 0, wisp: 0, dust: 0, lump: 0, tail: 0, wave: 0, flow: 0 })); this.breath = 0; this.puff = 0; this.gust = rand() * 100; }
+  constructor(state) { this.state = state; this.skis = [0, 1].map(() => ({ last: new THREE.Vector3(), on: false, core: 0, grain: 0, wisp: 0, dust: 0, lump: 0, tail: 0, wave: 0, skim: 0, flow: 0, full: 0 })); this.breath = 0; this.puff = 0; this.gust = rand() * 100; }
 }
 
 export class Particles {
@@ -97,7 +97,7 @@ export class Particles {
       const depth = -(e[2] * x + e[6] * y + e[10] * z + e[14]), t = age / life, kind = d[j + 15], s1 = d[j + 9], size = d[j + 8] + (s1 - d[j + 8]) * Math.min(1, t * 2); if (depth < -size) continue;
       const c = alive[n] = i, X = x - o.x, Y = y - o.y, Z = z - o.z, q = n * 4; W[q] = (X * ax + Z * az) / CELL; W[q + 1] = (X * bx + Y * by + Z * bz) / CELL; W[q + 2] = X * L.x + Y * L.y + Z * L.z;
       key[n] = kind === SHADOW ? 0 : 1 + (((BUCKETS - 2) * 14) / (Math.max(0, depth) + 14)) | 0; count[key[n]]++;
-      if (kind !== SHADOW && kind !== SOLID) { // snow that this puff puts in the way of the light, shared between the four nearest cells
+      if (kind === PLUME || kind === THIN) { // snow that this puff puts in the way of the light, shared between the four nearest cells
         const tile = d[c * STRIDE + 12] | 0, thick = d[j + 13] * (1 - t) * (tile < 4 ? 0.55 : tile < 8 || tile > 11 ? 0.26 : 0.3), r = Math.min(4, (size * size) / (CELL * CELL) * 0.45), mass = thick * r, u = W[q], v = W[q + 1], iu = Math.floor(u), iv = Math.floor(v), fu = u - iu, fv = v - iv, w = W[q + 2];
         for (let p = 0; p < 4; p++) { const g = (((iu + (p & 1)) & (GRID - 1)) + ((iv + (p >> 1)) & (GRID - 1)) * GRID) * 3, m1 = mass * (p & 1 ? fu : 1 - fu) * (p >> 1 ? fv : 1 - fv); M[g] += m1; M[g + 1] += m1 * w; M[g + 2] += m1 * w * w; }
       }
@@ -192,9 +192,9 @@ export class Particles {
   #light() {
     const { env, u } = this.ctx, sun = this.u.uSnowSun.value, top = this.u.uSnowAmb.value, low = this.u.uSnowLow.value, c = this.shade;
     sun.copy(u.uSunColor.value).divideScalar(Math.PI); const Y = 0.2126 * sun.x + 0.7152 * sun.y + 0.0722 * sun.z; sun.lerp(V.set(Y, Y, Y), 0.3);                    // colour washes out after many bounces between grains
-    if (c) { // the ground here, tilted as it is, white as fresh snow, with the same bias towards the sun as world/terrain/snow.glsl.js; slightly brighter, because a cloud is lit from all around
-      const p = this.ctx.focus, L = env.keyDir ?? env.sunDir, h = Math.hypot(L.x, L.z) || 1, n = this.ctx.map.normal(p.x, p.z, N, 4), across = (n.x * L.x + n.z * L.z) / h, k = 1.12 * (0.84 + 0.46 * (across * h + n.y * 0.3) / Math.hypot(h, 0.3));
-      top.copy(c[0]).add(c[3]).multiplyScalar(0.5).addScaledVector(V.copy(c[0]).sub(c[3]), 0.5 * n.y).addScaledVector(V.copy(c[1]).sub(c[2]), 0.52 * across); top.x *= 0.915 * k; top.y *= 0.935 * k; top.z *= 0.955 * k; low.copy(c[1]).add(c[2]).multiplyScalar(0.14).addScaledVector(top, 0.62);
+    if (c) { // the ground here, tilted as it is, white as fresh snow, with the same light from the slopes opposite as world/terrain/snow.glsl.js; slightly brighter, because a cloud is lit from all around
+      const p = this.ctx.focus, L = env.keyDir ?? env.sunDir, h = Math.hypot(L.x, L.z) || 1, n = this.ctx.map.normal(p.x, p.z, N, 4), across = (n.x * L.x + n.z * L.z) / h, k = 1.12 * (0.84 + 0.60 * (n.y * 0.3 - across * h) / Math.hypot(h, 0.3)), white = env.weather !== 'clear' && !env.night;      // white: day without a sun, light from everywhere, no side of a cloud is dark
+      top.copy(c[0]).add(c[3]).multiplyScalar(0.5).addScaledVector(V.copy(c[0]).sub(c[3]), 0.5 * n.y).addScaledVector(V.copy(c[1]).sub(c[2]), 0.52 * across); top.x *= 0.915 * k; top.y *= 0.935 * k; top.z *= 0.955 * k; low.copy(c[1]).add(c[2]).multiplyScalar(0.14).addScaledVector(top, white ? 0.78 : 0.62);
     } else { top.copy(u.uSkyColor.value); low.copy(top).multiplyScalar(0.9); }
     this.u.uSnowBounce.value.copy(sun).multiplyScalar(0.24 * clamp01((env.keyDir ?? env.sunDir).y * 1.6));
   }
@@ -210,57 +210,70 @@ export class Particles {
     for (let i = 0; i < 2; i++) {
       const ski = s.skis[i], m = e.skis[i], down = ski.contact && !s.airborne && !(s.crashed && v < 0.5);
       const jump = m.last.distanceToSquared(ski.pos) > (v * dt * 3 + 1.5) ** 2; if (!m.on || jump) m.last.copy(ski.pos); m.on = down;
-      if (!down || v < 0.6) { m.last.copy(ski.pos); m.flow = 0; continue; }
+      if (!down || v < 0.6) { m.last.copy(ski.pos); m.flow = m.full = 0; continue; }
       F.set(0, 0, -1).applyQuaternion(ski.quat); R.set(1, 0, 0).applyQuaternion(s.quat); N.copy(s.normal); F.addScaledVector(N, -F.dot(N)).normalize(); R.addScaledVector(N, -R.dot(N)).normalize();
       const side = s.spraySide || 1, along = s.vel.dot(F), lat = s.vel.dot(R) * side, edge = Math.abs(ski.edge), w = clamp((ski.load ?? 0.5) / total, 0, 1) * 2;
       const slip = Math.max(0, lat), attack = slip + 0.19 * Math.abs(along) * Math.sin(Math.min(1.3, edge)) * Math.min(1.6, 0.4 + 0.6 * g);      // speed at which the ski ploughs the snow
       m.flow = damp(m.flow, clamp(Math.max(s.spray * (0.35 + 0.65 * Math.min(1, slip / 4 + edge)), smoothstep(1.2, 9, attack)) * w, 0, 1.6), 22, dt);
-      const flow = m.flow * flick * (1 - 0.5 * rock), throwV = 0.9 + attack * lerp(0.92, 0.7, pow), lift = Math.min(6.0, 0.60 + attack * (0.34 + 0.34 * Math.sin(Math.min(1.2, edge))) + pow * 0.8), fast = Math.min(1, 0.35 + v / 14), body = Math.min(1, 0.25 + flow), any = () => (rand() * 4) | 0;
+      // Puffs need snow by the shovelful. Below about a quarter of the full flow, and for a flow that lasts less than a few tenths of a second, there is only dust (0): a puff alone behind the ski looks like cotton wool.
+      // Between the two (`full` 0..1) they are as many as they will ever need to touch each other, but small and thin; they stop later than they start, so that a plume thins out up to the ski instead of breaking off.
+      const start = smoothstep(0.16, 0.50, m.flow), stop = smoothstep(0.03, 0.34, m.flow); m.full = start > m.full ? damp(m.full, start, 5.5 + 12 * smoothstep(0.5, 1, m.flow), dt) : stop < m.full ? damp(m.full, stop, 5, dt) : m.full; const full = m.full, puffs = full > 0.03, even = lerp(1, flick, smoothstep(0.3, 0.8, full)), least = main ? 0.26 : 0.42;
+      const flow = m.flow * even * (1 - 0.5 * rock), thick = Math.max(flow, least), show = full * (2 - full), wide = 0.42 + 0.58 * full, throwV = 0.9 + attack * lerp(0.92, 0.7, pow), lift = Math.min(6.0, 0.60 + attack * (0.34 + 0.34 * Math.sin(Math.min(1.2, edge))) + pow * 0.8), fast = Math.min(1, 0.35 + v / 14), body = Math.min(1, 0.25 + flow), any = () => (rand() * 4) | 0, kind = () => (rand() < full ? PLUME : THIN);
       /** Snow thrown off the edge at a point of the ski (`at` m ahead of the boot): `h` 0..1 = low and heavy .. high and light. Neighbours leave in the same jet. */
       const thrown = (a, at, h, carry, f) => {
-        const time = now - (1 - a) * dt, jt = 0.62 + 0.76 * jet(time * 21 + at * 2.6 + i * 57) * (0.7 + 0.6 * jet(time * 6.3 + 90 + i * 31));
-        P.copy(m.last).lerp(ski.pos, a).addScaledVector(F, at).addScaledVector(R, side * 0.05).addScaledVector(N, 0.03 + 0.05 * h);
+        const time = now - (1 - a) * dt, jt = lerp(0.95, 0.62 + 0.76 * jet(time * 21 + at * 2.6 + i * 57) * (0.7 + 0.6 * jet(time * 6.3 + 90 + i * 31)), full);
+        P.copy(m.last).lerp(ski.pos, a).addScaledVector(F, at).addScaledVector(R, side * 0.05).addScaledVector(N, 0.03 + 0.05 * h); h *= 0.45 + 0.55 * full;
         V.copy(F).multiplyScalar(along * carry).addScaledVector(R, side * throwV * f * jt).addScaledVector(N, lift * (0.14 + 1.0 * h) * jt + 0.25 * rand()); V.x += bell() * 0.45; V.z += bell() * 0.45; V.y += bell() * 0.3;
       };
 
+      // 0. What a ski lifts when it merely runs: a low, unbroken band of dust along the edge and the tail with single crystals in it, laid down evenly along the way at any frame rate, in the light of the snow it lies on.
+      if (v > 1.5) {
+        const way = m.last.distanceTo(ski.pos) * (main ? 7 : 4), press = smoothstep(0, 0.34, m.flow * (1 - 0.5 * rock)), dust = (0.05 * smoothstep(5, 18, v) + 0.30 * press) * Math.min(1, 0.4 + 0.6 * w), up = 0.12 + 0.75 * press; m.skim += way;
+        while (m.skim >= 1) {
+          m.skim--; const a = clamp01(1 - m.skim / way), grain = rand() < 0.45, h = rand(); P.copy(m.last).lerp(ski.pos, a).addScaledVector(F, 0.25 - 1.05 * rand()).addScaledVector(R, side * (0.04 + 0.05 * rand())).addScaledVector(N, 0.02);
+          V.copy(F).multiplyScalar(along * (0.12 + 0.12 * rand())).addScaledVector(R, side * (0.15 + 0.42 * attack * (0.35 + 0.65 * rand())) * (0.4 + 0.6 * press) + sym() * 0.18).addScaledVector(N, up * (0.35 + 1.1 * h));
+          this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, (0.26 + 0.24 * rand()) * (1 + 0.7 * press), 0.10 + 0.04 * press, (0.24 + 0.16 * rand()) * (1 + 0.9 * press) * (main ? 1 : 1.35), 3.4 + 2.4 * rand(), 0, grain ? 8 + ((rand() * 2) | 0) : 14, dust * (grain ? 1.5 : 1), 0, CLINGS);
+          if (rand() < 0.15 + 0.75 * press) this.emit(P.x, P.y, P.z, V.x * 1.15 + sym() * 0.3, V.y * 1.5 + 0.3 * rand(), V.z * 1.15 + sym() * 0.3, (1 - a) * dt, 0.7, 0.006 + 0.010 * rand(), 0.1, 0.6 + rand(), 0, 12 + ((rand() * 2) | 0), 0.35 + 0.5 * press, sym() * 9, SOLID);
+        }
+      }
       // 1. The heart: snow still packed together as it leaves the edge, opaque, in its own shade.
-      m.core += dt * 290 * scale * flow * fast * (1 + 0.5 * pow); let n = Math.min(m.core | 0, 24); m.core -= n;
+      m.core += puffs ? dt * 290 * scale * thick * fast * (1 + 0.5 * pow) : 0; let n = Math.min(m.core | 0, 24); m.core -= n;
       while (n-- > 0) {
         const a = rand(), h = rand() * rand(); thrown(a, 0.45 - 1.25 * rand(), h, 0.10 + 0.16 * rand(), 0.35 + 0.55 * rand());
-        this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.34 + 0.42 * rand(), 0.12 + 0.08 * rand(), (0.34 + 0.40 * rand()) * (0.8 + 0.05 * attack) * (0.5 + 0.5 * body), 2.6 + 2.2 * rand(), 0.25, any(), (0.62 + 0.36 * rand()) * (1 - 0.35 * pow) * body, sym() * 1.4, PLUME);
+        this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.34 + 0.42 * rand(), 0.12 + 0.08 * rand(), (0.34 + 0.40 * rand()) * (0.8 + 0.05 * attack) * (0.5 + 0.5 * body) * wide, 2.6 + 2.2 * rand(), 0.25, any(), (0.62 + 0.36 * rand()) * (1 - 0.35 * pow) * body * show, sym() * 1.4, kind());
       }
       // 2. The fan: grains and crumbs peeled off along the edge, drawn out into streaks.
-      m.grain += dt * 520 * scale * flow * fast * (1 - 0.6 * pow); n = Math.min(m.grain | 0, 40); m.grain -= n;
+      m.grain += puffs ? dt * 520 * scale * thick * fast * (1 - 0.6 * pow) : 0; n = Math.min(m.grain | 0, 40); m.grain -= n;
       while (n-- > 0) {
         const a = rand(), u = rand(), h = u * u; thrown(a, 0.55 - 1.35 * Math.pow(rand(), 0.8), h, (0.10 + 0.16 * rand()) * (0.5 + 0.5 * hard), 0.55 + 0.55 * h + 0.2 * bell());
-        this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.42 + 0.5 * rand(), 0.18 + 0.10 * rand(), 0.42 + 0.50 * rand() + 0.05 * attack, 1.1 + 1.9 * rand(), 0.9, 8 + any(), (0.75 + 0.25 * rand()) * (1 - 0.35 * pow) * body, 0, PLUME);
+        this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.46 + 0.36 * rand(), 0.18 + 0.10 * rand(), (0.42 + 0.50 * rand() + 0.05 * attack) * wide, 1.1 + 1.9 * rand(), 0.9 * full * full, rand() < full ? 8 + any() : 8 + 2 * ((rand() * 2) | 0), (0.75 + 0.25 * rand()) * (1 - 0.35 * pow) * body * show, 0, kind());
       }
       // 3. Fine snow carried along, torn into veils.
-      m.wisp += dt * (130 + 30 * pow) * scale * flow; n = Math.min(m.wisp | 0, 10); m.wisp -= n;
+      m.wisp += puffs ? dt * (130 + 30 * pow) * scale * thick : 0; n = Math.min(m.wisp | 0, 10); m.wisp -= n;
       while (n-- > 0) {
         const a = rand(), h = Math.pow(rand(), 1.5); thrown(a, 0.4 - 1.2 * rand(), h, 0.12 + 0.18 * rand(), 0.45 + 0.55 * h);
-        this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.6 + 0.9 * rand(), 0.22, (0.8 + 0.9 * rand()) * (1 + 0.3 * pow + 0.05 * attack), 2.4 + 2.6 * rand(), 0.7, 4 + any(), 0.24 + 0.26 * rand(), sym() * 0.7, PLUME);
+        this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.6 + 0.9 * rand(), 0.22, (0.8 + 0.9 * rand()) * (1 + 0.3 * pow + 0.05 * attack) * wide, 2.4 + 2.6 * rand(), 0.7, 4 + any(), (0.24 + 0.26 * rand()) * show, sym() * 0.7, kind());
       }
       // 4. Dust that stays behind, and the shadow of the plume on the snow.
-      m.dust += dt * 30 * scale * flow * Math.min(1, v / 8); n = Math.min(m.dust | 0, 4); m.dust -= n;
+      m.dust += puffs ? dt * 30 * scale * thick * Math.min(1, v / 8) : 0; n = Math.min(m.dust | 0, 4); m.dust -= n;
       while (n-- > 0) {
         const a = rand(); thrown(a, -0.5 * rand(), 0.25 + 0.5 * rand(), 0.2, 0.8 * rand());
-        this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 1.2 + 1.3 * rand(), 0.35, 1.3 + 1.1 * rand() + 0.6 * pow, 6 + 7 * rand(), 0, rand() < 0.4 ? 14 : 4 + any(), 0.13 + 0.12 * rand(), sym() * 0.5, PLUME);
-        this.emit(P.x, P.y, P.z, V.x * 1.1, V.y, V.z * 1.1, (1 - a) * dt, 0.55 + 0.4 * rand(), 0.5, 1.5 + 0.8 * rand() + 0.08 * attack, 2.6, 0, rand() < 0.4 ? any() : 4 + any(), 0.52 * Math.min(1, flow), 0, SHADOW);
+        this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 1.2 + 1.3 * rand(), 0.35, 1.3 + 1.1 * rand() + 0.6 * pow, 6 + 7 * rand(), 0, rand() < 0.4 ? 14 : 4 + any(), (0.13 + 0.12 * rand()) * full, sym() * 0.5, kind());
+        this.emit(P.x, P.y, P.z, V.x * 1.1, V.y, V.z * 1.1, (1 - a) * dt, 0.55 + 0.4 * rand(), 0.5, 1.5 + 0.8 * rand() + 0.08 * attack, 2.6, 0, rand() < 0.4 ? any() : 4 + any(), 0.52 * Math.min(1, flow) * show, 0, SHADOW);
       }
       // 5. Lumps and single grains on their own flight, seen one by one.
-      m.lump += dt * scale * Math.max(0, flow - 0.12) * (150 + 14 * Math.min(8, slip * 2)) * (1 - 0.6 * pow); n = Math.min(m.lump | 0, 14); m.lump -= n;
+      m.lump += dt * scale * full * Math.max(0, flow - 0.12) * (150 + 14 * Math.min(8, slip * 2)) * (1 - 0.6 * pow); n = Math.min(m.lump | 0, 14); m.lump -= n;
       while (n-- > 0) {
         const a = rand(), h = Math.pow(rand(), 1.3), big = rand(); thrown(a, 0.5 * sym() - 0.2, h, 0.15 + 0.22 * rand(), 0.6 + 0.65 * rand());
-        this.emit(P.x, P.y, P.z, V.x, V.y * 1.1, V.z, (1 - a) * dt, 0.9, 0.016 + 0.030 * rand() + 0.085 * big ** 9, 0.1, 0.35 + 0.5 * rand(), 0, 12 + ((rand() * 2) | 0), 0.95, sym() * 9, SOLID);
+        this.emit(P.x, P.y, P.z, V.x, V.y * 1.1, V.z, (1 - a) * dt, 0.9, 0.010 + (0.030 * rand() + 0.040 * big ** 9) * full, 0.1, 0.35 + 0.5 * rand(), 0, 12 + ((rand() * 2) | 0), 0.95, sym() * 9, SOLID);
       }
       // 6. Powder: bow wave on both sides of the ski, thrown high at the bottom of a turn.
       if (pow > 0.04 && v > 2) {
-        const press = pow * smoothstep(2, 13, v) * (0.45 + 0.4 * g) * w * 0.8; m.wave += dt * 640 * scale * press; n = Math.min(m.wave | 0, 30); m.wave -= n;
+        const press = pow * smoothstep(2, 13, v) * (0.45 + 0.4 * g) * w * 0.8; const thin = smoothstep(0.01, 0.22, press); m.wave += dt * 640 * scale * Math.max(press, 0.10) * smoothstep(0, 0.02, press); n = Math.min(m.wave | 0, 30); m.wave -= n;
         while (n-- > 0) {
           const a = rand(), lr = rand() < 0.5 + 0.4 * flow * side ? 1 : -1, h = Math.pow(rand(), 1.4), rise = (1.1 + 0.15 * v) * (0.7 + 0.4 * g) * (0.6 + 0.8 * jet((now - (1 - a) * dt) * 13 + i * 40));
           P.copy(m.last).lerp(ski.pos, a).addScaledVector(F, 0.75 - 0.6 * rand()).addScaledVector(R, lr * 0.1).addScaledVector(N, 0.10);
-          V.copy(F).multiplyScalar(along * (0.26 + 0.32 * rand())).addScaledVector(R, lr * (0.5 + 0.10 * v) * (0.4 + 1.1 * rand())).addScaledVector(N, rise * (0.3 + h)); const fine = rand(), op = Math.min(1.2, press + 0.45);
+          V.copy(F).multiplyScalar(along * (0.26 + 0.32 * rand())).addScaledVector(R, lr * (0.5 + 0.10 * v) * (0.4 + 1.1 * rand())).addScaledVector(N, rise * (0.3 + h)); const fine = rand(), op = Math.min(1.2, press + 0.45) * thin;
           if (fine < 0.16) this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.5 + 0.6 * rand(), 0.18, 0.5 + 0.5 * rand(), 1.8 + 2 * rand(), 0.7, 8 + any(), (0.40 + 0.35 * rand()) * Math.min(1, op), 0, PLUME);
           else if (fine < 0.62) this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.6 + 0.9 * rand(), 0.24, (0.75 + 0.95 * rand()) * (0.75 + 0.35 * g), 2.6 + 2.4 * rand(), 0.15, any(), (0.24 + 0.34 * rand()) * op, sym() * 1.2, PLUME);
           else this.emit(P.x, P.y, P.z, V.x, V.y, V.z, (1 - a) * dt, 0.8 + 1.2 * rand(), 0.35, (1.1 + 1.2 * rand()) * (0.8 + 0.3 * g), 3 + 3 * rand(), 0.3, 4 + any(), (0.20 + 0.20 * rand()) * op, sym(), PLUME);
@@ -268,7 +281,7 @@ export class Particles {
         }
       }
       // 7. Contrail lifted from the surface by the tails.
-      m.tail += dt * scale * (v > 5 ? Math.min(70, v * 2.8) * (0.35 + 0.9 * pow + 0.25 * flow) : 0); n = Math.min(m.tail | 0, 5); m.tail -= n;
+      m.tail += dt * scale * (v > 5 ? Math.min(70, v * 2.8) * (0.9 * pow + 0.5 * flow * full) : 0); n = Math.min(m.tail | 0, 5); m.tail -= n;
       while (n-- > 0) {
         const a = rand(); P.copy(m.last).lerp(ski.pos, a).addScaledVector(F, -0.85).addScaledVector(R, sym() * 0.08).addScaledVector(N, 0.04);
         V.copy(F).multiplyScalar(along * (0.18 + 0.2 * rand())).addScaledVector(R, sym() * 0.6).addScaledVector(N, 0.3 + rand() * (0.5 + 2.2 * pow));
@@ -282,11 +295,11 @@ export class Particles {
   }
 
   #breath(e, dt, s, g) {
-    if (s.speed > 15 || s.crashed) return; const effort = clamp01(s.speed / 14 + (g - 1) * 0.6); e.breath += dt / lerp(3.4, 1.7, effort); if (e.breath >= 1) e.breath -= 1;
+    if (s.speed > 8 || s.crashed) return;      // faster than that the wind takes it at once const effort = clamp01(s.speed / 14 + (g - 1) * 0.6); e.breath += dt / lerp(3.4, 1.7, effort); if (e.breath >= 1) e.breath -= 1;
     if (e.breath > 0.34 || rand() > dt * 34) return;                                // exhaling
     F.set(0, 0, -1).applyQuaternion(s.quat); R.set(1, 0, 0).applyQuaternion(s.quat); const high = 1.63 - 0.5 * s.tuck - 0.22 * s.flex;
     P.copy(s.pos).addScaledVector(s.normal, high).addScaledVector(F, 0.16 + 0.38 * s.tuck).addScaledVector(R, Math.sin(s.lean) * high * 0.9);
-    V.copy(s.vel).multiplyScalar(0.96).addScaledVector(F, 1.3); this.emit(P.x, P.y, P.z, V.x + sym() * 0.12, V.y - 0.25, V.z + sym() * 0.12, 0, 0.5 + 0.6 * rand(), 0.06, 0.34 + 0.24 * rand(), 11, 0, rand() < 0.5 ? 14 : 4 + ((rand() * 4) | 0), 0.17 * (1 - s.speed / 16), sym() * 1.2, PLUME);
+    V.copy(s.vel).multiplyScalar(0.96).addScaledVector(F, 1.3); this.emit(P.x, P.y, P.z, V.x + sym() * 0.12, V.y - 0.25, V.z + sym() * 0.12, 0, 0.5 + 0.6 * rand(), 0.06, 0.34 + 0.24 * rand(), 11, 0, rand() < 0.5 ? 14 : 4 + ((rand() * 4) | 0), 0.17 * (1 - s.speed / 8), sym() * 1.2, PLUME);
   }
 
   // ---------------------------------------------------------------- bursts
@@ -313,7 +326,10 @@ export class Particles {
       case 'crash': many(230, 0.8, 1.25, 0.55, 0.25); break;
       case 'hockey': many(190, 0.8, 1.1, 0.8, 0.2); break;
       case 'powder': many(160, 0.9, 1.2, 0.45, 0.04); break;
-      case 'pole': many(12, 0.05, 0.42, 0.05, 0.4); break;
+      case 'pole': // the tip breaks a hole two fingers wide: crumbs, and in fresh snow a breath of powder
+        for (let i = Math.round(9 * q * st); i > 0; i--) this.emit(pos.x + sym() * 0.03, pos.y + 0.02, pos.z + sym() * 0.03, Q.x * 0.10 + sym() * 0.55, Q.y * 0.10 + 0.4 + 1.1 * rand(), Q.z * 0.10 + sym() * 0.55, 0, 0.6, 0.007 + 0.013 * rand(), 0.1, 0.5 + rand(), 0, 12 + ((rand() * 2) | 0), 0.9, sym() * 9, SOLID);
+        for (let i = Math.round(4 + 6 * Math.max(0, st - 0.8)); i > 0; i--) this.emit(pos.x + sym() * 0.05, pos.y + 0.03, pos.z + sym() * 0.05, Q.x * 0.08 + sym() * 0.3, 0.2 + 0.4 * rand(), Q.z * 0.08 + sym() * 0.3, 0, 0.3 + 0.3 * rand(), 0.06, 0.20 + 0.10 * st * rand(), 4, 0, rand() < 0.5 ? 8 : 14, 0.22 * st, 0, CLINGS);
+        break;
       case 'gate': for (let i = Math.round(24 * q); i > 0; i--) this.emit(pos.x + sym() * 0.06, pos.y + rand() * 1.5, pos.z + sym() * 0.06, Q.x * 0.4 + sym() * 1.4, Q.y * 0.3 + rand() * 0.8, Q.z * 0.4 + sym() * 1.4, 0, 0.4 + 0.4 * rand(), 0.08, 0.34, 3, 0.5, (rand() < 0.6 ? 8 : 4) + ((rand() * 4) | 0), 0.6, sym(), PLUME); break;
       case 'tree': for (let i = Math.round(110 * q); i > 0; i--) { const h = rand(); this.emit(pos.x + sym() * (1.5 - h), pos.y + 1 + h * 4, pos.z + sym() * (1.5 - h), sym() * 0.5, -0.4 * rand(), sym() * 0.5, 0, 1.1 + 1.5 * rand(), 0.35, 0.8 + 0.9 * rand(), 4 + 4 * rand(), 0, (rand() < 0.4 ? 8 : rand() < 0.4 ? 0 : 4) + ((rand() * 4) | 0), 0.45, sym() * 0.6, PLUME); } break;
       case 'cloud': case 'avalanche': {                                              // one lobe of a large powder front; call it repeatedly along the front

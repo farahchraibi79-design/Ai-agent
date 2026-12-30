@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { DEG, clamp } from '../core/math.js';
 import { run } from '../core/pool.js';
-import { TIMES, WEATHER, sunAt } from './sky/presets.js';
+import { TIMES, sunAt, weatherAt } from './sky/presets.js';
 import { Dome, loadClouds } from './sky/dome.js';
 import { Shadows } from './sky/shadows.js';
 import { CloudSea } from './sky/cloudsea.js';
@@ -38,7 +38,7 @@ export const skyFiles = (time, weather) => { const T = TIMES[time] ?? TIMES.noon
 export class Sky {
   constructor(ctx) { this.ctx = ctx; }
   async init() {
-    const { scene, env, u, quality, materials, post, renderer, load } = this.ctx, T = TIMES[env.time] ?? TIMES.noon, w = WEATHER[env.weather] ?? WEATHER.clear, clear = env.weather === 'clear', night = !!T.night;
+    const { scene, env, u, quality, materials, post, renderer, load } = this.ctx, T = TIMES[env.time] ?? TIMES.noon, w = weatherAt(env.weather, TIMES[env.time]?.night), clear = env.weather === 'clear', night = !!T.night;
     this.T = T; this.W = w; this.night = night; this.group = new THREE.Group(); scene.add(this.group);
     // Everything the programs of the other systems depend on, before the first of them compiles: number of lights, defines, fog, layout of the environment map.
     this.sun = new THREE.DirectionalLight(); this.sun.intensity = 1; this.group.add(this.sun, this.sun.target); if (night) { this.moon = new THREE.DirectionalLight(); this.group.add(this.moon, this.moon.target); }
@@ -82,8 +82,8 @@ export class Sky {
   update(dt) {
     const { focus, env, u } = this.ctx; this.time += dt; const s = this.sun; s.target.position.copy(focus); s.position.copy(focus).addScaledVector(this.keyDir, 200);
     if (this.moon) { this.moon.target.position.copy(focus); this.moon.position.copy(focus).addScaledVector(env.sunDir, 200); }
-    if (env.weather === 'fog' && !this.night) { // the sun comes and goes behind the banks
-      const t = this.time * 0.11 + focus.x * 0.004, k = clamp(0.75 + 0.45 * Math.sin(t) * Math.sin(t * 1.7 + 1) + 0.2 * Math.sin(t * 3.1), 0.35, 1.3); s.intensity = k; u.uSunColor.value.fromArray(this.keyColor).multiplyScalar(k);
+    if (env.weather === 'fog' && !this.night) { // the banks above him are now thicker, now thinner
+      const t = this.time * 0.11 + focus.x * 0.004, k = clamp(0.95 + 0.25 * Math.sin(t) * Math.sin(t * 1.7 + 1) + 0.1 * Math.sin(t * 3.1), 0.7, 1.25); s.intensity = k; u.uSunColor.value.fromArray(this.keyColor).multiplyScalar(k);
     }
   }
   dispose() {

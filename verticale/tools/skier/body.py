@@ -106,30 +106,6 @@ class Body:
             R, t = M[p]; M[n] = (R @ r, t + R @ o)
         return M
 
-    def grip(self, s='R', axis=None, centre=None, radius=.0195):
-        """Hand mesh (vertices, faces) in the hand bone frame with the fingers closed around the pole."""
-        import gear; axis = gear.POLE_AXIS if axis is None else axis; centre = gear.GRIP if centre is None else centre; b = self.base; R, o = self.arot[f'hand_{s}'], self.apos[f'hand_{s}']; L = lambda p: (p - o) @ R; v = L(self.v)
-        f = b.f[b.faces('body')]; f = f[(self.w[f, INDEX[f'hand_{s}']] + self.w[f, INDEX[f'forearm_twist_{s}']]).mean(1) > .6]; f = f[v[f].mean(1)[:, 1] < .06]; H = {k: L(p) for k, p in self.mh_head.items()}; T = {k: L(p) for k, p in self.mh_tail.items()}; M = {}
-        def rot(ax, a): ax = norm(ax); K = np.array([[0, -ax[2], ax[1]], [ax[2], 0, -ax[0]], [-ax[1], ax[0], 0]]); return np.eye(3) + np.sin(a) * K + (1 - np.cos(a)) * K @ K
-        far = lambda p: np.linalg.norm(np.cross(p - centre, axis))
-        for i in range(1, 6):
-            ch = [f'finger{i}-{j}.{s}' for j in (1, 2, 3)]; A = (np.eye(3), np.zeros(3)); ax0 = -axis if i > 1 else axis
-            if i == 1:   # thumb: swing towards the palm side, then wrap the other way over the index finger
-                M_ = rot(np.array([0, 1., 0]), 34 * DEG); p = H[ch[0]]; A = (M_, p - M_ @ p)
-            else: q = rot(np.array([1., 0, 0]), [0, 0, 7, 2, -3, -9][i] * DEG); p = H[ch[0]]; A = (q, p - q @ p)       # close the fan of the fingers
-            for j, c in enumerate(ch):
-                p, e = A[0] @ H[c] + A[1], A[0] @ T[c] + A[1]; lim = ([48, 100, 75] if i > 1 else [18, 42, 50])[j]; best = 0; want = radius + [.0085, .0080, .0072][j] + (.013 if i == 1 else 0)
-                for a in np.arange(0, lim, 1.5):
-                    r = rot(ax0, a * DEG); m = p + r @ (e - p)
-                    if min(far(m), far(p + r @ (e - p) * .5)) < want and a > (18 if i > 1 else 0): break
-                    best = a
-                r = rot(ax0, best * DEG); A = (r @ A[0], r @ (A[1] - p) + p); M[c] = A
-        out = np.zeros_like(v); acc = np.zeros(len(v))
-        for k, (i, w) in self.mh_w.items():
-            if not k.endswith(s) or k not in M: continue
-            Q, t = M[k]; out[i] += w[:, None] * (v[i] @ Q.T + t); acc[i] += w
-        out += (1 - np.minimum(acc, 1))[:, None] * v; from topo import compact; pv, pf, _ = compact(out, f); return pv, pf
-
     def stance(self):
         """Athletic stance used as the bind pose; the soles rest on y = 0."""
         p = {'pelvis': rx(-22 * DEG), 'spine1': rx(-6 * DEG), 'spine2': rx(-6 * DEG), 'chest': rx(-6 * DEG), 'neck': rx(6 * DEG), 'head': rx(24 * DEG)}

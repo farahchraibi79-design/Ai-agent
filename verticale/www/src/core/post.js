@@ -7,9 +7,12 @@ import * as THREE from 'three';
 import { buildLut } from './post/grade.js';
 import { discardSamples, dropDepth, overwrite } from './targets.js';
 import { DOF, DOWN, FINAL, FINAL_VERT, METER, SHAFTS, UP, VERT } from './post/shaders.js';
+import { smoothstep } from './math.js';
 
-/** exposure of a picture whose snow has the radiance `key`; the camera makes up for part of the difference in stops (40 % of a small one, 60 % in deep shade), within `adapt`. */
-const LOOK = { exposure: 1.1, key: 0.76, adapt: [0.88, 2.9], clarity: 0.3, bloom: 0.05, vignette: 0.35, grain: 0.012, streak: 0.4, shafts: 0, grade: {} };
+/** exposure of a picture whose snow has the radiance `key`; the camera makes up for part of the difference in stops (60 % of a small one, 45 % in deep shade), within `adapt`. balance: share of the blue of the shade that its white balance takes out. */
+const LOOK = { exposure: 1.1, key: 0.76, adapt: [0.88, 2.9], balance: 0.45, clarity: 0.45, bloom: 0.05, vignette: 0.35, grain: 0.012, streak: 0.4, shafts: 0, grade: {} };
+/** Places on the snow around the skier that the exposure is measured at. */
+const SPOTS = 48, REACH = 25, WHITE = [1, 1, 1];
 
 export class Post {
   constructor(ctx) {
@@ -21,9 +24,9 @@ export class Post {
     this.karis = mat(DOWN, { t: null, px: new THREE.Vector2() }, { defines: { KARIS: 1 } }); this.down = mat(DOWN, { t: null, px: new THREE.Vector2() });
     this.up = mat(UP, { t: null, px: new THREE.Vector2(), k: 1 }, { transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
     this.shafts = mat(SHAFTS, { t: null, uSun: new THREE.Vector2() });
-    this.u = U({ tScene: null, tBloom: null, tShafts: null, tMeter: null, uAdapt: new THREE.Vector3(), tLut: null, uPx: new THREE.Vector2(), uSun: new THREE.Vector3(), uSunTint: new THREE.Vector3(1, 1, 1), uGrain: new THREE.Vector3(), uExposure: 1, uBloom: 0.05, uClarity: 0.3, uSharp: 0.16, uVignette: 0.3, uFade: 1,
+    this.u = U({ tScene: null, tBloom: null, tShafts: null, tMeter: null, uAdapt: new THREE.Vector3(), uBalance: new THREE.Vector3(), tLut: null, uPx: new THREE.Vector2(), uSun: new THREE.Vector3(), uSunTint: new THREE.Vector3(1, 1, 1), uGrain: new THREE.Vector3(), uExposure: 1, uBloom: 0.05, uClarity: 0.3, uSharp: 0.16, uVignette: 0.3, uFade: 1,
       uImpact: 0, uAspect: 1, uStreak: 0.4, uShaft: 0, uMotion: new THREE.Vector4(), uSkier: new THREE.Vector4(0.5, 0.5, 0.1, 0.1), uFoe: new THREE.Vector3(), uGround: new THREE.Vector3(0, 1, 0), uRayX: new THREE.Vector3(), uRayY: new THREE.Vector3(), uRayZ: new THREE.Vector3() });
-    this.meter = mat(METER, { t: null, k: 1 }, { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor }); this.meterRt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }); this.snap = true; this.eye = new THREE.Vector3(); this.last = new THREE.Vector3();
+    this.meter = mat(METER, { t: null, k: 1, uSpots: Array.from({ length: SPOTS }, () => new THREE.Vector3()) }, { defines: { SPOTS }, transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor }); this.meterRt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }); this.snap = true; this.eye = new THREE.Vector3(); this.last = new THREE.Vector3();
     this.dof = mat(DOF, { t: null, tDepth: null, uLens: new THREE.Vector4(), uAspect: 1 }); this.finals = new Map(); this.look = null; this.v = new THREE.Vector3(); this.a = new THREE.Vector3(); this.b = new THREE.Vector3(); this.c = new THREE.Vector3(); this.n = 0; this.look = LOOK;
   }
   /** Called by the sky when the time or the weather changes; lut: its grading table, computed in a worker. */
@@ -64,7 +67,8 @@ export class Post {
     this.#view(camera, env, fx, dt); r.autoClear = false;
     const eye = this.eye.setFromMatrixPosition(camera.matrixWorld); if (eye.distanceTo(this.last) > 12) this.snap = true; this.last.copy(eye);
     // Exposure drifts toward the brightness of the picture, like a television camera; at once after a cut.
-    this.meter.uniforms.t.value = src.texture; this.meter.uniforms.k.value = this.snap ? 1 : 1 - Math.exp(-dt / 0.9); this.snap = false; this.#pass(this.meter, this.meterRt, true); u.tMeter.value = this.meterRt.texture; u.uAdapt.value.set(Math.log2(look.key), look.adapt[0], look.adapt[1]);
+    this.meter.uniforms.t.value = src.texture; this.meter.uniforms.k.value = this.snap ? 1 : 1 - Math.exp(-dt / 0.7); this.snap = false; this.#spots(camera); this.#pass(this.meter, this.meterRt, true); u.tMeter.value = this.meterRt.texture; u.uAdapt.value.set(Math.log2(look.key), look.adapt[0], look.adapt[1]);
+    const wb = look.grade.wb ?? WHITE; u.uBalance.value.set(Math.log2(wb[0] / wb[1]), Math.log2(wb[2] / wb[1]), look.balance);
     const bloom = this.mips.length > 2;
     if (bloom) {
       const M = this.mips; for (let i = 0; i < M.length; i++) { const m = i ? this.down : this.karis; m.uniforms.t.value = src.texture; m.uniforms.px.value.set(1 / src.width, 1 / src.height); this.#pass(m, M[i]); src = M[i]; }
@@ -73,6 +77,14 @@ export class Post {
       u.tBloom.value = M[0].texture; u.tShafts.value = this.shaftRt.texture;
     }
     this.#pass(this.final, null); r.autoClear = auto;
+  }
+  /** Where the snow around the skier lies in this picture: x, y 0..1 and a weight that vanishes at the edges of the frame and when he is far away (panorama of the menu). */
+  #spots(camera) {
+    const S = this.meter.uniforms.uSpots.value, s = this.ctx.player, map = this.ctx.map, p = this.c, far = s && map ? 1 - smoothstep(150, 320, this.eye.distanceTo(s.pos)) : 0;
+    for (let i = 0; i < SPOTS; i++) {
+      S[i].z = 0; if (!(far > 0)) continue; const a = i * 2.3999632, r = 2.5 + (REACH - 2.5) * ((i + 0.5) / SPOTS) ** 0.8, x = s.pos.x + Math.cos(a) * r, z = s.pos.z + Math.sin(a) * r;
+      p.set(x, map.height(x, z), z).applyMatrix4(camera.matrixWorldInverse); if (p.z > -0.5) continue; p.applyMatrix4(camera.projectionMatrix); S[i].set(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5, far * (1 - smoothstep(0.84, 0.99, Math.max(Math.abs(p.x), Math.abs(p.y)))));
+    }
   }
   #view(camera, env, fx, dt) {
     const u = this.u, look = this.look, v = this.v, e = camera.matrixWorld.elements, P = camera.projectionMatrix.elements, s = this.ctx.player, x = 1 / P[0], y = 1 / P[5];

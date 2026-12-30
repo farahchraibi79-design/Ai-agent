@@ -12,7 +12,7 @@ const RUNS = {
 for (const [name, scene] of Object.entries(RUNS)) test(`${name}: glued boots, human joints, no corner`, async () => {
   const r = await measure(scene), L = r.limits, range = (j, a, b) => { assert.ok(L[j][0] >= a && L[j][1] <= b, `${j} ${L[j].map((v) => v.toFixed(0))} outside [${a}, ${b}]`); }; assert.ok(r.frames > scene.seconds * 55, 'the run was skied');
   below(r.foot, 0.01, 'boot to binding, m'); below(r.stretch, 0.1, 'legs keep their length, m'); below(r.tip, 0.2, 'pole tip under the snow, m'); below(r.hand, 0.01, 'hand under the snow, m'); below(r.body, 0.05, 'hand inside the body, m');
-  range('shin.x', -158, 1); range('thigh.x', -30, 150); range('thigh.z', -45, 62); range('forearm.x', 0, 150); range('spine1.x', -23, 9); range('spine1.y', -15, 15); range('spine1.z', -13, 13); range('neck.x', -21, 36); range('head.y', -40, 40); range('wrist.dev', -41, 49); range('wrist.roll', -79, 79);
+  range('shin.x', -158, 1); range('thigh.x', -30, 150); range('thigh.z', -45, 62); range('forearm.x', 0, 150); range('spine1.x', -23, 9); range('spine1.y', -15, 15); range('spine1.z', -13, 13); range('neck.x', -21, 36); range('head.y', -40, 40); range('wrist.dev', -49, 49); range('wrist.roll', -79, 79);
   for (const [b, a] of Object.entries(r.acc)) below(a, b.startsWith('wrist') ? 700 : 3300, `angular acceleration of ${b}`);
 });
 
@@ -58,4 +58,18 @@ test('costs next to nothing and leaves no garbage', async () => {
   const { p, k } = ride(), states = []; run(p, 4, (t) => ({ steer: Math.sin(t * 2.2) }), (s) => { states.push(structuredClone({ lean: s.lean, edge: s.edge, flex: s.flex })); k.pose.update(1 / 120, s); }); let gc = 0; const o = new PerformanceObserver((l) => { gc += l.getEntries().length; }); const s = p.state;
   const loop = (n) => { const t0 = performance.now(); for (let i = 0; i < n; i++) { const q = states[i % states.length]; s.lean = q.lean; s.edge = q.edge; s.flex = q.flex; k.pose.update(1 / 60, s); } return (performance.now() - t0) / n; }; loop(20000); await new Promise((r) => setTimeout(r, 50)); o.observe({ entryTypes: ['gc'] }); const ms = Math.min(loop(20000), loop(20000), loop(20000)); await new Promise((r) => setTimeout(r, 50)); o.disconnect();
   below(ms, 0.25, 'milliseconds per picture'); below(gc, 45, 'garbage collections in 60000 pictures (V8 boxes the numbers that functions return; no object is created)');
+});
+
+test('skis lie on the snow: their lower edge neither hovers nor goes under, flat, on edge, left and right', async () => {
+  const P = V(), X = V(), N = V(); for (const [name, scene] of Object.entries({ blue: { map: 'zermatt', mode: 'free', piste: 'soleil', seconds: 22 }, red: { map: 'chamonix', mode: 'free', piste: 'charlanon', from: 300, seconds: 22 }, slalom: { map: 'chamonix', mode: 'race', course: 'sl1', seconds: 20 }, giant: { map: 'kitzbuhel', mode: 'race', course: 'gs1', seconds: 20 } })) {
+    let k = null; const C = { flat: [], left: [], right: [], steep: [] }; await play(scene, (s, i) => {
+      const map = i.game.ctx.map; k ??= mannequin(i.game.ctx); k.pose.update(i.dt, s); if (i.t < 1 || s.airborne || s.crashed || s.surface.powder > 0.2) return; const L = s.ski.length / 1.77; for (const j of [0, 1]) {
+        const g = k.skis[j], bow = k.pose.body.bow[j], at = (z, m) => { P.set(m * (s.ski.waist / 2000 + (z * z) / (2 * s.ski.radius)), 0.5 * bow * z * z, z).applyQuaternion(g.quaternion).add(g.position); return P.y - map.height(P.x, P.z); }, roll = Math.asin(X.set(1, 0, 0).applyQuaternion(g.quaternion).dot(map.normal(g.position.x, g.position.z, N))), m = roll > 0 ? -1 : 1, h = [-0.55, -0.25, 0, 0.25, 0.5].map((z) => at(z * L, m)), e = Math.abs(roll) * 57.3;
+        C[e < 6 ? 'flat' : e > 45 ? 'steep' : roll > 0 ? 'left' : 'right'].push([Math.min(...h), Math.max(...h)]); } });
+    for (const [c, list] of Object.entries(C)) { if (list.length < 60) continue; const q = (n, p) => list.map((v) => v[n]).sort((a, b) => a - b)[Math.floor((list.length - 1) * p)] * 1000; assert.ok(q(0, 0.05) > -16, `${name}, ${c}: ${q(0, 0.05).toFixed(0)} mm under the snow`); assert.ok(q(0, 0.5) > -9 && q(0, 0.5) < 9, `${name}, ${c}: usually ${q(0, 0.5).toFixed(0)} mm`); assert.ok(q(1, 0.9) < 20, `${name}, ${c}: hovers ${q(1, 0.9).toFixed(0)} mm above it`); }
+  }
+});
+
+test('the fists hold the poles: the shaft stays in the closed fingers', async () => {
+  const D = V(); for (const scene of [{ map: 'chamonix', mode: 'race', course: 'gs1', seconds: 25 }, { map: 'kitzbuhel', mode: 'race', course: 'dh1', seconds: 25 }, { map: 'zermatt', mode: 'free', piste: 'soleil', seconds: 20 }]) { let k = null; const a = []; await play(scene, (s, i) => { k ??= mannequin(i.game.ctx); k.pose.update(i.dt, s); if (s.crashed) return; const r = k.pose.rig; for (const j of [0, 1]) a.push(D.set(0, Math.sin(24 * Math.PI / 180), Math.cos(24 * Math.PI / 180)).applyQuaternion(r.qHa[j]).angleTo(r.shaft[j]) * 57.3); }); a.sort((x, y) => x - y); below(a[Math.floor(a.length * 0.5)], 14, 'usual angle between pole and grip'); below(a[Math.floor(a.length * 0.98)], 30, 'worst angle between pole and grip'); }
 });

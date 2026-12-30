@@ -13,6 +13,8 @@ import { FLOATS, oldTracks } from './terrain/oldtracks.js';
 import { STAMP_FRAGMENT, STAMP_VERTEX } from './terrain/track.glsl.js';
 
 const FIXED = OLD_TRACKS, CAP = 1 << 15, CELL = 8, BATCH = 3000;
+/** Share of the earlier skiers who have been here by now: the machines have just gone in the morning and before the night, fresh snow fills the tracks. */
+const CROWD = { morning: 0.45, noon: 0.8, night: 0.4 }, crowd = (env) => Math.min(CROWD[env?.time] ?? 1, env?.weather === 'snow' ? 0.4 : 1);
 // Pens of a skier: left ski, right ski, both together in a skid.
 const F = new THREE.Vector3(), pens = () => Object.assign([0, 1, 2].map(() => ({ on: false, x: 0, z: 0, nx: 0, nz: 0, w: 0, d: 0, side: 1, skid: 0, powder: 0, seen: 0, off: 0 })), { odo: 0, first: 0, last: null }), key = (i, j) => (i + 8192) * 16384 + (j + 8192);
 
@@ -74,20 +76,22 @@ export class Tracks {
   follow(P, s, reach = 0.02) {
     const moved = P.last ? Math.hypot(s.pos.x - P.last.x, s.pos.z - P.last.z) : 1e9; (P.last ??= new THREE.Vector3()).copy(s.pos); if (moved > 8) for (const p of P) p.on = false;
     const v = Math.hypot(s.vel.x, s.vel.z), W = clamp01(Math.max(s.surface?.powder ?? 0, 0.85 * this.#powder(s.pos.x, s.pos.z))), ux = s.vel.x / Math.max(v, 0.1), uz = s.vel.z / Math.max(v, 0.1), nx = -uz, nz = ux;
-    // The ski that is ahead draws first, so that where the two marks overlap the same one always ends on top.
-    const [k0, k1] = s.skis, lead = (k1.pos.x - k0.pos.x) * ux + (k1.pos.z - k0.pos.z) * uz; P.first = lead > 0.09 ? 1 : lead < -0.09 ? 0 : P.first;
-    // Sideways on both skis, their marks melt into one scraped band with the snow pushed out on one side.
-    const both = k0.contact && k1.contact && !s.airborne && !s.crashed && v > 0.25, one = both ? smoothstep(0.32, 0.62, Math.abs(Math.sin(s.skid || 0))) * (1 - smoothstep(0.05, 0.14, s.wedge ?? 0)) : 0;
-    P.odo += moved < 8 ? moved : 0; const go = P.odo >= clamp(v * reach, 0.1, 0.5); if (go) P.odo = 0; const turn = clamp((s.edge || 0) * 6 + (s.skid || 0) * 3, -1, 1), made = [];
-    for (let q = 0; q < 2; q++) {
-      const i = q ^ P.first, k = s.skis[i], pen = P[i]; if (!k.contact || s.airborne || s.crashed || v < 0.25) { pen.off += moved < 8 ? moved : 1; if (pen.off > 0.7 || s.crashed || v < 0.25) this.#lift(pen); continue; } pen.off = 0;      // a ski that chatters does not lift its pen
-      if (pen.on && !go) continue;                                                                        // both skis advance together, or their overlap would alternate
-      // The mark is left by the tail half of the ski, so untouched snow stays in front of the boots.
-      F.set(0, 0, 1).applyQuaternion(k.quat); const lag = 0.55 * (1 - Math.min(1, Math.abs(s.skid))), x = k.pos.x + F.x * lag, z = k.pos.z + F.z * lag, sin = Math.abs(F.x * uz - F.z * ux), edge = Math.abs(k.edge ?? s.edge), load = clamp(k.load * 2 || 1, 0.25, 2.2), skid = smoothstep(0.05, 0.3, sin);
-      const w = (0.032 + 0.028 * Math.cos(edge) + 0.80 * sin) * (1 - W) + (0.085 + 0.75 * sin) * W, d = ((0.005 + 0.020 * Math.min(1, edge)) * (1 - skid) + (0.008 + 0.014 * (s.brake ?? 0)) * skid) * Math.sqrt(load) * (1 - W) + (0.11 + 0.07 * Math.min(1.5, load)) * W;
-      made.push({ pen, x, z, w, d, side: W > 0.5 ? mix(i ? 1 : -1, -turn, Math.min(1, Math.abs(s.edge) * 6)) : -turn || (i ? 1 : -1), skid: skid * (1 - W) });
+    P.odo += moved < 8 ? moved : 0; P.step = P.odo; const go = P.odo >= clamp(v * reach, 0.1, 0.5); if (go) P.odo = 0; const turn = clamp((s.edge || 0) * 6 + (s.skid || 0) * 3, -1, 1), both = s.skis[0].contact && s.skis[1].contact && !s.airborne && !s.crashed && v > 0.25;
+    // The mark is left by the tail half of the ski, so untouched snow stays in front of the boots. sin: how much the ski stands across its own way, whatever the state says of both.
+    const [a, b] = s.skis.map((k, i) => {
+      F.set(0, 0, 1).applyQuaternion(k.quat); const lag = 0.55 * (1 - Math.min(1, Math.abs(s.skid || 0))), sin = Math.abs(F.x * uz - F.z * ux), edge = Math.abs(k.edge ?? s.edge), load = clamp(k.load * 2 || 1, 0.25, 2.2), skid = smoothstep(0.05, 0.3, sin);
+      return { pen: P[i], on: k.contact, x: k.pos.x + F.x * lag, z: k.pos.z + F.z * lag, w: (0.032 + 0.028 * Math.cos(edge) + 0.80 * sin) * (1 - W) + (0.085 + 0.75 * sin) * W, d: ((0.005 + 0.020 * Math.min(1, edge)) * (1 - skid) + (0.008 + 0.014 * (s.brake ?? 0)) * skid) * Math.sqrt(load) * (1 - W) + (0.11 + 0.07 * Math.min(1.5, load)) * W,
+        side: W > 0.5 ? mix(i ? 1 : -1, -turn, Math.min(1, Math.abs(s.edge) * 6)) : -turn || (i ? 1 : -1), skid: skid * (1 - W) };
+    });
+    // As soon as the two marks would touch they melt into one scraped band with the snow pushed out on one side; a snowplough keeps two. No mark ever reaches into that of the other ski:
+    // each piece would cover a piece of its neighbour, and their edges would lie across the band like the bars of a ladder. For the same reason the mark that is ahead is always drawn first, and the band, which lies under both, is ahead of them.
+    const dx = b.x - a.x, dz = b.z - a.z, gap = Math.abs(dx * nx + dz * nz), ahead = dx * ux + dz * uz, melt = both ? smoothstep(-0.05, 0.08, a.w + b.w + 0.05 * (a.skid + b.skid) - gap) * (1 - smoothstep(0.05, 0.14, s.wedge ?? 0)) : 0, one = both ? clamp(melt, P[2].seen - 0.7 * P.step, P[2].seen + 0.7 * P.step) : 0; P.first = ahead > 0.02 ? 1 : ahead < -0.02 ? 0 : P.first;
+    const wide = (a.w + b.w + gap) / 2, front = Math.abs(ahead) / 2 + 0.02; if (both) for (const m of [a, b]) m.w = Math.min(m.w, Math.max(0.045, gap / 2 - 0.012 - 0.03 * m.skid));
+    const made = []; for (const m of P.first ? [b, a] : [a, b]) {
+      const pen = m.pen; if (!m.on || s.airborne || s.crashed || v < 0.25) { pen.off += moved < 8 ? moved : 1; if (pen.off > 0.7 || s.crashed || v < 0.25) this.#lift(pen); continue; } pen.off = 0;      // a ski that chatters does not lift its pen
+      if (!pen.on || go) made.push(m);                                                                    // both skis advance together, or their overlap would alternate
     }
-    if (made.length === 2 && (one > 0 || P[2].seen > 0)) { const [a, b] = made, out = Math.abs((b.x - a.x) * nx + (b.z - a.z) * nz) / 2; this.#draw(P[2], (a.x + b.x) / 2, (a.z + b.z) / 2, nx, nz, (a.w + b.w) / 2 + out, (a.d + b.d) / 2, -Math.sign(turn) || 1, 1 - W, W, one); } else if (!both) this.#lift(P[2]);
+    if (made.length === 2 && (one > 0 || P[2].seen > 0)) this.#draw(P[2], (a.x + b.x) / 2 + ux * front, (a.z + b.z) / 2 + uz * front, nx, nz, wide, (a.d + b.d) / 2, -Math.sign(turn) || 1, Math.max(a.skid, b.skid), W, one); else if (!both) this.#lift(P[2]);
     for (const m of made) this.#draw(m.pen, m.x, m.z, nx, nz, m.w, m.d, m.side, m.skid, W, 1 - one);
   }
   /** Moves a pen: one more piece of its mark, which begins with nothing and deepens over its first piece. seen 0..1: how much of what lies under it the mark replaces. */
@@ -137,7 +141,8 @@ export class Tracks {
 
   /** Called just before the scene is drawn. */
   flush(renderer) {
-    const { focus } = this.ctx; this.tick = (this.tick ?? 0) + 1; for (const m of this.maps) {
+    const { focus, env } = this.ctx, share = crowd(env); this.tick = (this.tick ?? 0) + 1; if (share !== this.share) { this.share = share; for (const m of this.maps) { m.cx = null; m.pending.length = 0; } }
+    for (const m of this.maps) {
       const c = m.chunk, cx = Math.round(focus.x / c) * c, cz = Math.round(focus.z / c) * c, h = m.span / 2, jobs = [], all = [cx - h, cz - h, cx + h, cz + h];
       if (m.cx === null || Math.abs(cx - m.cx) >= m.span / 2 || Math.abs(cz - m.cz) >= m.span / 2) { m.pending.length = 0; jobs.push(all); }
       else if (cx !== m.cx || cz !== m.cz) {
@@ -153,7 +158,7 @@ export class Tracks {
   /** Everything that touches a rectangle, oldest first. */
   #within([x0, z0, x1, z1]) {
     const R = 4.5, out = [], live = this.count - this.fixed, head = live > CAP ? live % CAP : 0, age = (n) => (n < this.fixed ? n : this.fixed + ((n - this.fixed - head + CAP) % CAP));
-    for (let j = Math.floor((z0 - R) / CELL); j <= Math.floor((z1 + R) / CELL); j++) for (let i = Math.floor((x0 - R) / CELL); i <= Math.floor((x1 + R) / CELL); i++) { const a = this.grid.get(key(i, j)); if (a) for (const n of a) if (!this.closed?.[n]) out.push(n); }
+    for (let j = Math.floor((z0 - R) / CELL); j <= Math.floor((z1 + R) / CELL); j++) for (let i = Math.floor((x0 - R) / CELL); i <= Math.floor((x1 + R) / CELL); i++) { const a = this.grid.get(key(i, j)); if (a) for (const n of a) if (!this.closed?.[n] && !(n < this.fixed && this.data[n * FLOATS + 19] > this.share)) out.push(n); }
     return out.sort((a, b) => age(a) - age(b));
   }
   /** Paints the marks `ids` inside `clip` (x0, z0, x1, z1), wiped first if asked. */

@@ -99,9 +99,9 @@ struct Leaf { vec3 n; float snow; float thin; float ao; vec3 v; } leaf;
 void RE_Direct_Tree( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
   vec3 L = normalize( ( vec4( directLight.direction, 0.0 ) * viewMatrix ).xyz ); float nl = dot( leaf.n, L ), toward = max( dot( leaf.v, L ), 0.0 );
   // snow: wrapped by scattering in the first centimetres; needles: rough, partly see-through
-  vec3 wrap = mix( vec3( 0.10 ), vec3( 0.16, 0.20, 0.27 ), leaf.snow ); vec3 front = max( ( nl + wrap ) / ( 1.0 + wrap ), 0.0 ); front *= mix( 0.92, 1.06, leaf.snow );
+  vec3 wrap = mix( vec3( 0.10 ), vec3( 0.16, 0.20, 0.27 ), leaf.snow ); vec3 front = max( ( nl + wrap ) / ( 1.0 + wrap ), 0.0 ); front *= mix( 0.92, mix( 0.96, 1.06, smoothstep( 15.0, 60.0, length( vAerial ) ) ), leaf.snow ); // near boughs: no whiter than the snow on the ground
   float through = leaf.thin * ( max( - nl, 0.0 ) * 0.55 + toward * toward * toward * toward * 1.5 );
-  vec3 glow = mix( vec3( 1.15, 1.2, 0.72 ) , vec3( 0.60, 0.66, 0.74 ), leaf.snow );
+  vec3 glow = mix( vec3( 1.15, 1.2, 0.72 ) , vec3( 0.50, 0.55, 0.62 ), leaf.snow );
   reflectedLight.directDiffuse += directLight.color * RECIPROCAL_PI * material.diffuseColor * ( front * mix( leaf.ao, 1.0, 0.45 ) + glow * through );
 }
 #undef RE_Direct

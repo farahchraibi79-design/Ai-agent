@@ -104,11 +104,15 @@ export function foreground(ctx, C, P, half) {
 }
 
 /**
- * Where the menu film should begin: a stretch of some piste that lies in the sun for the next `metres`, at random among the good ones. Returns { piste: id, from: metres from the top }.
+ * Where the menu film should begin, and where it should cut: a stretch of a piste where the snow itself is lit (the sun is not behind a mountain and does not just graze a slope that turns
+ * away) from the first picture on for `metres`, at random among the good ones. Returns { piste: id, from, to: metres from the top }; `to` is where the light is lost.
  */
 export function sunnyStart(ctx, pistes, random = Math.random, metres = 420) {
-  let best = null, top = -1; for (let n = 0; n < 14; n++) {
-    const p = pistes[Math.floor(random() * pistes.length)], P = p.points; let L = 0; for (let i = 1; i < P.length; i++) L += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); const from = L * (0.05 + 0.4 * random()); let s = 0, lit = 0, k = 0;
-    for (let i = 1; i < P.length && s < from + metres; i++) { s += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); if (s >= from + k * 70) { k++; lit += sunny(ctx, P[i][0], ctx.map.height(P[i][0], P[i][1]), P[i][1]); } } const v = k ? lit / k : 0; if (v > top) { top = v; best = { piste: p.id, from }; } if (v > 0.85) break;
-  } return best;
+  const STEP = 30, all = [], n = { x: 0, y: 1, z: 0, set(x, y, z) { const l = Math.hypot(x, y, z) || 1; this.x = x / l; this.y = y / l; this.z = z / l; return this; }, normalize() { return this; } }, { map, env } = ctx, key = env?.night || (env?.weather && env.weather !== 'clear') ? null : env?.keyDir ?? env?.sunDir; let top = 0;
+  for (const p of pistes) {
+    const P = p.points, lit = []; let L = 0, at = 0; for (let i = 1; i < P.length; i++) { const [a, b] = P[i - 1], [c, d] = P[i], l = Math.hypot(c - a, d - b); for (; at <= L + l; at += STEP) { const t = l ? (at - L) / l : 0, x = a + (c - a) * t, z = b + (d - b) * t; if (key) map.normal(x, z, n, 12); lit.push(key ? sunny(ctx, x, map.height(x, z), z) * smoothstep(0.06, 0.26, n.x * key.x + n.y * key.y + n.z * key.z) : 1); } L += l; }
+    const W = Math.max(3, Math.min(Math.round(metres / STEP), Math.floor(lit.length * 0.6))), mean = (i, k) => { let s = 0; for (let j = i; j < i + k; j++) s += lit[j] ?? 0; return s / k; };
+    for (let i = 1; i + W < lit.length; i++) { const v = 0.5 * mean(i, W) + 0.5 * mean(i, 4); let e = i + W; while (e < lit.length && mean(e, 4) > 0.5) e++; top = Math.max(top, v); all.push({ v, piste: p.id, from: i * STEP, to: Math.min(L, e * STEP) }); }
+  }
+  if (!all.length) return { piste: pistes[0].id }; const good = all.filter((c) => c.v >= Math.min(0.9, top * 0.85)), some = [...new Set(good.map((c) => c.piste))], id = some[Math.floor(random() * some.length)], mine = good.filter((c) => c.piste === id), { piste, from, to } = mine[Math.floor(random() * mine.length)]; return { piste, from, to };
 }
