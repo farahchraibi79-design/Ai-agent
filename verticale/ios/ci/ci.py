@@ -190,7 +190,7 @@ class Session:
     LINE = re.compile(r"^\[\[verticale:(\w+)\]\] ?(.*)$")
 
     def __init__(self, udid, bundle, log, *args):
-        self.events, self.errors, self.warnings, self.status = [], [], [], []
+        self.events, self.errors, self.warnings, self.status, self.loads = [], [], [], [], []
         self.log = open(log, "a", encoding="utf-8")
         cmd = ["xcrun", "simctl", "launch", "--console", "--terminate-running-process", udid, bundle, *args]
         print("$", " ".join(cmd), flush=True)
@@ -202,6 +202,8 @@ class Session:
             self.log.write(raw)
             self.log.flush()
             m = self.LINE.match(raw.rstrip("\n"))
+            if m and "[verticale] load" in m[2]:
+                self.loads.append(m[2][m[2].index("[verticale]"):])
             if not m:
                 continue
             channel, text = m[1], m[2]
@@ -366,6 +368,15 @@ def play():
         else:
             annotate("warning", "Menu", f"The menu was not ready after 180 s. Last status: {menu.status[-1:]}")
         game.errors += [e for e in menu.errors if e not in game.errors]
+
+        # 4. What a picture costs, part by part (www/src/core/bench.js), at the two ends of the quality range.
+        for tier in ("low", "high"):
+            measure = Session(udid, bundle, log, "-VerticaleQuery", f"ci=1&autostart=1&bench=1&mode=gs&course=gs1&q={tier}", "-VerticaleOrientation", "portrait")
+            result = measure.wait("bench", 200)
+            if result:
+                result = {k: v for k, v in result.items() if k not in ("type", "event")}
+            annotate("notice" if result else "warning", f"Cost of a picture, {tier}", (json.dumps(result) if result else f"nothing after 200 s: {measure.status[-1:]}") + "\n" + "\n".join(measure.loads))
+            game.errors += [e for e in measure.errors if e not in game.errors]
     run("xcrun", "simctl", "terminate", udid, bundle, check=False)
     system = run("xcrun", "simctl", "spawn", udid, "log", "show", "--last", "15m", "--style", "compact", "--predicate",
                  f'subsystem == "{bundle}" OR (process == "Verticale" AND messageType == error) OR (process CONTAINS "WebContent" AND messageType == error)',
@@ -393,6 +404,7 @@ def play():
                 f"Renderer: {ready.get('renderer')} / {ready.get('version')}\n"
                 f"Frame rate in the simulator: median {statistics.median(fps) if fps else '?'} fps (min {min(fps, default='?')}, max {max(fps, default='?')}), tier {last.get('tier')}, dpr {last.get('dpr')}\n"
                 f"Last frame: {last.get('calls')} calls, {last.get('triangles')} triangles, map {last.get('map')}, {last.get('kmh')} km/h, {last.get('moved')} m skied, page {last.get('size')}\n"
+                + "".join(f"{line[:900]}\n" for line in game.loads) +
                 f"JS errors: {len(unique)}, warnings: {len(game.warnings)}, still alive at the end: {survived}\n"
                 f"Save entries mirrored natively: {', '.join(keys) or 'NONE'}")
         annotate("notice", "Game ready", text)

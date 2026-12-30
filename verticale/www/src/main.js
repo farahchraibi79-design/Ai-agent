@@ -16,7 +16,8 @@ else if (game) {
   game.ui = new UI(game, document.getElementById('ui')); await game.ui.boot(); requestAnimationFrame(game.loop); if (!params.has('autostart')) tell('menu');
   if (params.has('autostart')) { // used by the iOS build check: go straight into a run skied by the autopilot
     const p = (k, d) => params.get(k) ?? d; game.ui.close(); game.ui.stage.end();
-    await game.startRun({ mode: p('mode', 'free'), course: p('course'), piste: p('piste'), autopilot: true, skipCountdown: true, camera: p('camera', 'chase') }); requestAnimationFrame(() => setTimeout(() => tell('run'), 0));
+    await game.startRun({ mode: p('mode', 'free'), course: p('course'), piste: p('piste'), autopilot: true, skipCountdown: true, camera: p('camera', 'chase') });
+    if (params.has('bench')) import('./core/bench.js').then((m) => m.bench(game, ...p('bench').split(',').slice(1).map(Number))); requestAnimationFrame(() => setTimeout(() => tell('run'), 0));
   }
 }
 
