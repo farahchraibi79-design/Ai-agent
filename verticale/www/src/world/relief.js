@@ -17,22 +17,34 @@ function gnoise(x, y, p, seed) {
   const n0 = g(0, 0) + (g(1, 0) - g(0, 0)) * u, n1 = g(0, 1) + (g(1, 1) - g(0, 1)) * u; return 1.55 * (n0 + (n1 - n0) * v);
 }
 
+/** The same noise with its gradients in a table, for small periods that are read many times: field(p, seed)(x, y). */
+function field(p, seed) {
+  const G = new Float64Array(p * p * 2); for (let j = 0, k = 0; j < p; j++) for (let i = 0; i < p; i++) { const t = 6.2831853 * hash(i, j, seed); G[k++] = Math.cos(t); G[k++] = Math.sin(t); }
+  return (x, y) => {
+    const i = Math.floor(x), j = Math.floor(y), a = x - i, b = y - j, u = a * a * a * (a * (a * 6 - 15) + 10), v = b * b * b * (b * (b * 6 - 15) + 10), i0 = i % p, j0 = (j % p) * p, i1 = (i + 1) % p, j1 = ((j + 1) % p) * p;
+    const p0 = (j0 + i0) * 2, p1 = (j0 + i1) * 2, p2 = (j1 + i0) * 2, p3 = (j1 + i1) * 2, g0 = G[p0] * a + G[p0 + 1] * b, g1 = G[p1] * (a - 1) + G[p1 + 1] * b, g2 = G[p2] * a + G[p2 + 1] * (b - 1), g3 = G[p3] * (a - 1) + G[p3 + 1] * (b - 1);
+    const n0 = g0 + (g1 - g0) * u, n1 = g2 + (g3 - g2) * u; return 1.55 * (n0 + (n1 - n0) * v);
+  };
+}
+
 /** 512 m periodic tiles at 1 m, built once: soft (rolls + wind drifts) and hard (rock ledges and blocks). Metres. */
 let tiles = null;
 function buildTiles() {
-  const soft = new Float32Array(N * N), hard = new Float32Array(N * N), f = 1 / N;
+  const soft = new Float32Array(N * N), hard = new Float32Array(N * N), f = 1 / N, f14 = field(14, 3), f37 = field(37, 4), f9 = field(9, 1), f21 = field(21, 2), f11 = field(11, 5), f83 = field(83, 6);
   for (let j = 0, k = 0; j < N; j++) for (let i = 0; i < N; i++, k++) {
-    const x = i * f, y = j * f, w1 = gnoise(x * 14, y * 14, 14, 3), w2 = gnoise(x * 37, y * 37, 37, 4);
-    const roll = 0.85 * gnoise(x * 9, y * 9, 9, 1) + 0.4 * gnoise(x * 21, y * 21, 21, 2);
+    const x = i * f, y = j * f, w1 = f14(x * 14, y * 14), w2 = f37(x * 37, y * 37);
+    const roll = 0.85 * f9(x * 9, y * 9) + 0.4 * f21(x * 21, y * 21);
     // Drifts: a saw-tooth whose phase is warped, so lips wander, fork and die out. Wind blows along +x of the tile.
     const ph = x * 26 + w1 * 1.5 + w2 * 0.3, fr = ph - Math.floor(ph), saw = fr < 0.78 ? smooth(0, 0.78, fr) : 1 - smooth(0.78, 1, fr);
-    const where = smooth(-0.05, 0.6, gnoise(x * 11, y * 11, 11, 5) + 0.45 * w2);
-    soft[k] = roll + 0.66 * where * (saw - 0.45) + 0.07 * gnoise(x * 83, y * 83, 83, 6);
+    const where = smooth(-0.05, 0.6, f11(x * 11, y * 11) + 0.45 * w2);
+    soft[k] = roll + 0.66 * where * (saw - 0.45) + 0.07 * f83(x * 83, y * 83);
     // Rock: tilted slabs of a cellular pattern at two sizes, dropped along one joint direction so that faces and steps appear.
     hard[k] = 1.5 * slab(x * 40 + 0.35 * w1, y * 40 + 0.35 * w2, 40, 31) + 0.75 * slab(x * 104, y * 104, 104, 37) + 0.7 * w2;
   }
   return { soft, hard };
 }
+/** Builds the tiles ahead of time. */
+export function prepareRelief() { tiles ??= buildTiles(); }
 /** One random tilted plane per cell, roughly -0.6..0.6. */
 function slab(x, y, p, seed) {
   const i0 = Math.floor(x), j0 = Math.floor(y); let best = 9, v = 0;
@@ -70,13 +82,12 @@ export function applyRelief(data, g, masks, pistes) {
   const lw = Math.ceil(w * res / 16) + 2, lh = Math.ceil(h * res / 16) + 2, slow = new Float32Array(lw * lh);
   for (let j = 0, k = 0; j < lh; j++) for (let i = 0; i < lw; i++, k++) slow[k] = 0.85 + 0.55 * gnoise((x0 / 16 + i) * 0.083, (z0 / 16 + j) * 0.083, 4096, 11);
   for (let j = 0, k = 0; j < h; j++) {
-    const v = Math.max(0, Math.min(mh - 1.001, (j + 0.5) * sy - 0.5)), r = v | 0, f = v - r, o0 = r * mw, o1 = o0 + mw, z = z0 + j * res;
-    const lj = j * res / 16, j1 = lj | 0, fj = lj - j1, zi = Math.round(z), row = (zi & M) * N;
+    const v = Math.max(0, Math.min(mh - 1.001, (j + 0.5) * sy - 0.5)), r = v | 0, f = v - r, f1 = 1 - f, o0 = r * mw, o1 = o0 + mw, z = z0 + j * res;
+    const lj = j * res / 16, j1 = lj | 0, fj = lj - j1, fj1 = 1 - fj, zi = Math.round(z), row = (zi & M) * N;
     for (let i = 0; i < w; i++, k++) {
-      const a = (o0 + cols[i]) * 4, b = (o1 + cols[i]) * 4, e = colf[i];
-      const mix = (c) => (m[a + c] * (1 - e) + m[a + 4 + c] * e) * (1 - f) + (m[b + c] * (1 - e) + m[b + 4 + c] * e) * f;
-      const piste = mix(0) / 255, mogul = mix(1) / 255, rock = mix(2) / 255, x = x0 + i * res, off = 1 - piste;
-      const li = i * res / 16, i1 = li | 0, fi = li - i1, q = j1 * lw + i1, amp = (slow[q] * (1 - fi) + slow[q + 1] * fi) * (1 - fj) + (slow[q + lw] * (1 - fi) + slow[q + lw + 1] * fi) * fj;
+      const a = (o0 + cols[i]) * 4, b = (o1 + cols[i]) * 4, e = colf[i], e1 = 1 - e;
+      const piste = ((m[a] * e1 + m[a + 4] * e) * f1 + (m[b] * e1 + m[b + 4] * e) * f) / 255, mogul = ((m[a + 1] * e1 + m[a + 5] * e) * f1 + (m[b + 1] * e1 + m[b + 5] * e) * f) / 255, rock = ((m[a + 2] * e1 + m[a + 6] * e) * f1 + (m[b + 2] * e1 + m[b + 6] * e) * f) / 255, x = x0 + i * res, off = 1 - piste;
+      const li = i * res / 16, i1 = li | 0, fi = li - i1, fi1 = 1 - fi, q = j1 * lw + i1, amp = (slow[q] * fi1 + slow[q + 1] * fi) * fj1 + (slow[q + lw] * fi1 + slow[q + lw + 1] * fi) * fj;
       const xi = Math.round(x); let d = 0;
       if (off > 0.003) {
         d = off * (1 - 0.6 * rock) * amp * soft[row + (xi & M)];

@@ -1,7 +1,7 @@
 # The skier: skeleton, meshes, equipment
 
 Built from the CC0 MakeHuman base mesh by the scripts of `tools/skier/` (see the end). Runtime code: `player/skier.js` (class `Skier`) and
-`player/skier/{outfits,assets,materials,topsheet,ik,pose}.js`.
+`player/skier/{outfits,assets,materials,topsheet,ik,animator}.js` and `player/skier/anim/`.
 
 ## Runtime API
 
@@ -15,7 +15,11 @@ skier.grip[0 | 1]       // natural orientation of the pole in the fist (quaterni
 skier.bend[0 | 1].value // curvature of the ski (1/m), bends it in the vertex shader. 0.05 to 0.1 in a hard carve, about -0.01 in the air
 skier.mats.snow.value   // 0..1 powder stuck to boots, trousers, gloves and jacket
 skier.mats.flutter.value // amplitude (m) of the ripples of jacket and trousers in the wind, 0 to 0.0025 (set from the speed)
-skier.pose              // Pose instance (pose.js); replace it to animate: anything with update(dt, state)
+skier.mats.sway.value   // Vector3, m, world: lag of hem, hood and backpack behind the chest (set from the animator)
+skier.pose              // Animator (animator.js); anything with update(dt, state) will do. skier.pose.first = true forgets the past
+skier.celebrate(kind)   // 'gold' | 'silver' | 'bronze' | 'record': arms in the air while he stops, then out of breath. Shown again in the replay
+skier.cheer()           // a fist in the air without stopping (big trick)
+skier.setFirstPerson(on) // head, goggles and hood not drawn (camera on the goggles); their shadow stays
 ```
 `setSkis` takes the keys of `SKIS` (physics/skis.js); it follows `state.ski` by itself. `descente` also swaps in the bent poles.
 
@@ -71,6 +75,39 @@ Everything was modelled and draped in an **athletic stance** (the inverse bind m
 positions deform the least and the folds of the clothes fall where they should. Joint angles, x unless noted: pelvis -22, spine1/2/chest -6 each, neck 6, head 24,
 clavicle y ±6, upperarm 62 with z ±30, forearm 78 with z ∓8, hand -4, thigh 66 with z ±4, shin -66, foot 22 with z ∓4.
 Pelvis height above the soles 0.881, 0.216 behind the boot centres; ankles 0.31 apart.
+
+## Animation (`player/skier/animator.js`, `player/skier/anim/`)
+
+No clip, no key frame: everything follows from the player state, once per picture, about 0.04 ms on a desktop, without creating objects.
+
+| file | role |
+|---|---|
+| `sense.js` | reads the state once and makes smooth signals of it: lean and its rate, leg length, slow snow normal, where he goes, the direction his chest is loyal to, turn phase, speed of the tricks, landing shock. Teleports are cuts (`cut`), attitudes and heights that jump melt away |
+| `gestures.js` | clocks: start hut, double poling, gate about to be touched, finish. Reads `game.mode.course`, `ctx.obstacles` (kind `gate`) and `game.replay` when they exist |
+| `channels.js` | the body as 43 numbers (centre of mass offset, pelvis, chest, arms, poles, offsets of the skis) and `pose({...})`, how a stance is written |
+| `ground.js`, `air.js` | layers: they move the targets of the channels. Stance per ski, tuck, turn, plough, hockey stop, crouch, pole plant, windmilling, standing, hut, poling and skating, gates, finish; pop, flight, spin, flip, landing, grabs (`GRABS`) |
+| `springs.js` | critically damped springs integrated exactly: same curve at 20 or 240 pictures a second |
+| `body.js` | skis, then the pelvis: it goes where the centre of mass of the whole body (masses of the segments) falls where the physics has it, as far as the legs allow |
+| `hands.js`, `poles.js` | loose arms with inertia, reaching for real things (ski edge, gate, goggles, a hole in the snow at a pole's length), poles as rods with inertia, kept out of the snow and of the legs |
+| `rig.js` | joints: spine and neck within their range, two-bone arms, the hand turns to hold the pole and lets the rest slip, legs closed on the boots |
+| `fall.js` | light ragdoll (17 points at 120 Hz on the real snow) dragged into the tumble of the physics; a ski may come off and wait near him; sits up, squats, then the living pose takes over after `recover` |
+
+Rules worth knowing before changing anything:
+* **The skis are the truth.** On the snow `skier.skis[i]` equals `state.skis[i]` except for what a body cannot follow (more than 17 degrees of edge beyond the lean, more than 17 cm between the feet), feet closer in the bumps, and the tips
+  kept apart in a snowplough. The boot is always exactly on its ski: whatever is missing (1 to 3 cm at the end of a leg) goes into the length of the shin.
+* **Balance is solved, not posed.** Give the chest more forward bend and the hips go back by themselves; keep it upright in a turn and they go inside. Do not add hip offsets, use `com: [right, up, back]`.
+* The chest keeps facing `S.facing`: the direction of travel, low-passed (`HOLD` per ski). Short turns therefore separate the upper body, long ones do not, and a hockey stop leaves the chest facing down the hill.
+* Pole plant: the hand of the next turn leaves when `S.next` (seconds before the edges change) falls under 0.36 s, so the tip is on the snow when the physics emits `pole`; the hole is where the particles and the track mark are.
+* A ghost only has pos, vel, quat, heading, lean, flex, tuck, air, skis; everything else is optional. `lod: 1` drops gates, sway and contacts, and beyond 90 m poses 24 times a second.
+* New grab: add it to `GRABS` with the joint angles of both legs; the skis follow the legs, the hand follows the ski. Aim for 0.55 m from the shoulder to the grabbed point.
+
+Looking and measuring (real mountains, physics, autopilot and modes in Node; pictures in headless Chromium):
+```
+node tools/skier/sequence.mjs out.png gs '{"n":16,"t0":11,"t1":13.4,"views":["side","front"],"outfit":2}'   # contact sheet of a run; names in tools/skier/scenes.mjs
+node tools/skier/studio.mjs out.png '{"poses":[{"airborne":true,"airTime":0.6,"landIn":1,"flex":0.73,"up":2,"grab":"mute"}],"views":[[2.2,2.8,2.8,34,0,2.65]]}'
+node tools/skier/scan.mjs 'zermatt-' 60       # every mode and piste: boots, joint ranges (LIMITS=1), angular accelerations, hands and tips in the snow or the body, cost; TRACE=12.1,12.4 prints the solution
+node --test tests/skier-animation.test.mjs
+```
 
 ## Files (`www/assets/skier/`)
 

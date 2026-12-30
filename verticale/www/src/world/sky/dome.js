@@ -1,6 +1,8 @@
 /** The sky itself: sky-view tables, photographic cloud layer, sun or moon disc. Drawn after the opaque world, only where nothing else is. */
 import * as THREE from 'three';
 import { AERIAL_PARS } from '../atmosphere.glsl.js';
+import { dropDepth } from '../../core/targets.js';
+import { packed } from '../../core/textures.js';
 
 const FRAG = /* glsl */`
 varying vec3 vDir;
@@ -50,42 +52,38 @@ void main() {
 }`;
 
 const CLOUD_FN = /* glsl */`
-vec4 cloudAt( vec3 v, float el ) { // tCloud: upper half premultiplied colour (square-root encoded), lower half opacity
+vec4 cloudAt( vec3 v, float el ) { // tCloud: premultiplied colour (square-root encoded), opacity
   float a = atan( v.x, - v.z ) * 0.15915494 + uCloudMap.x, y = clamp( pow( el * uCloudMap.y, uCloudMap.z ), 0.0, 1.0 );
   vec2 w = v.xz / ( v.y + 0.25 ); vec2 d = vec2( vnoise( w * 90.0 ) + 0.5 * vnoise( w * 210.0 ), vnoise( w * 90.0 + 31.0 ) + 0.5 * vnoise( w * 210.0 + 17.0 ) ) - 0.75; // sub-texel fibres
   vec2 uv = vec2( a, y ) + d * uCloudWarp; uv.y = clamp( uv.y, 0.003, 0.997 );
-  vec3 c = texture2D( tCloud, vec2( uv.x, 0.5 + uv.y * 0.5 ) ).rgb; float o = texture2D( tCloud, vec2( uv.x, uv.y * 0.5 ) ).g;
-  return vec4( c * c * uCloudSun, o );
+  vec4 c = texture2D( tCloud, uv ); return vec4( c.rgb * c.rgb * uCloudSun, c.a );
 }`;
 
-/** Real cloud layer cut out of a CC0 sky photograph (tools/sky/bake_clouds.py). Resolves to null when the file is missing. */
-export async function loadClouds(name) {
-  try {
-    const t = await new THREE.TextureLoader().loadAsync(new URL(`../../../assets/sky/${name}.webp`, import.meta.url).href);
-    t.colorSpace = THREE.NoColorSpace; t.generateMipmaps = false; t.minFilter = t.magFilter = THREE.LinearFilter; t.wrapS = THREE.RepeatWrapping; return t;
-  } catch { console.warn(`sky ${name} missing`); return null; }
-}
+/** Real cloud layer cut out of a CC0 sky photograph (tools/sky/bake_clouds.py). */
+export function loadClouds(renderer, name) { const t = packed(renderer, `sky/${name}`, { mips: false, picture: { kind: 'halves', urls: [`sky/${name}.webp`], flip: true } }); t.wrapS = THREE.RepeatWrapping; return t; }
 
 export function half(array, w, h, filter = THREE.LinearFilter) {
   const d = new Uint16Array(array.length); for (let i = 0; i < d.length; i++) d[i] = THREE.DataUtils.toHalfFloat(Math.min(60000, array[i]));
   const t = new THREE.DataTexture(d, w, h, THREE.RGBAFormat, THREE.HalfFloatType); t.minFilter = t.magFilter = filter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true; return t;
 }
 
+let generator = null;
 export class Dome {
   constructor(u, view, { moon, clouds, radius }) {
-    this.tex = [half(view.base, view.W, view.H), half(view.mie, view.W, view.H)];
-    this.uniforms = { ...u, tBase: { value: this.tex[0] }, tMie: { value: this.tex[1] }, uDiscCos: { value: Math.cos(radius) }, uDisc: { value: 1 }, uGlare: { value: 1 }, uCloud: { value: 1 }, uEnv: { value: 0 },
+    this.tex = []; this.uniforms = { ...u, tBase: { value: null }, tMie: { value: null }, uDiscCos: { value: Math.cos(radius) }, uDisc: { value: 1 }, uGlare: { value: 1 }, uCloud: { value: 1 }, uEnv: { value: 0 },
       uBody: { value: new THREE.Vector3() }, uBodyColor: { value: new THREE.Vector3() }, uBounce: { value: new THREE.Vector3() }, uCloudSun: { value: new THREE.Vector3(1, 1, 1) },
       tCloud: { value: clouds }, uCloudMap: { value: new THREE.Vector4(0, 1, 0.8, 0.04) }, uCloudWarp: { value: new THREE.Vector2(0.0007, 0.0016) }, tMilky: { value: null }, uEquator: { value: new THREE.Matrix3() }, uMilky: { value: 0 } };
     const make = (extra) => new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, uniforms: { ...this.uniforms, ...extra }, defines: { ...(moon ? { MOON: 1 } : {}), ...(clouds ? { CLOUDS: 1 } : {}) },
       vertexShader: 'varying vec3 vDir; void main(){ vDir = position; vec4 p = projectionMatrix * vec4( mat3( viewMatrix ) * position, 1.0 ); gl_Position = p.xyww; }', fragmentShader: clouds ? FRAG.replace('void main()', `${CLOUD_FN}\nvoid main()`) : FRAG });
     this.geometry = new THREE.SphereGeometry(1, 48, 24); this.material = make({}); this.envMaterial = make({ uEnv: { value: 1 } });
-    this.mesh = new THREE.Mesh(this.geometry, this.material); this.mesh.renderOrder = 1000; this.mesh.frustumCulled = false;
+    this.mesh = new THREE.Mesh(this.geometry, this.material); this.mesh.renderOrder = 1000; this.mesh.frustumCulled = false; if (view) this.setView(view);
   }
+  /** view: result of skyView() */
+  setView(view) { this.tex = [half(view.base, view.W, view.H), half(view.mie, view.W, view.H)]; this.uniforms.tBase.value = this.tex[0]; this.uniforms.tMie.value = this.tex[1]; }
   /** Prefiltered environment map of the sky above snow. */
   environment(renderer) {
-    const s = new THREE.Scene(), m = new THREE.Mesh(this.geometry, this.envMaterial), gen = new THREE.PMREMGenerator(renderer); m.frustumCulled = false; s.add(m);
-    const rt = gen.fromScene(s, 0, 0.1, 10); gen.dispose(); return rt;
+    const s = new THREE.Scene(), m = new THREE.Mesh(this.geometry, this.envMaterial), gen = (generator ??= new THREE.PMREMGenerator(renderer)); m.frustumCulled = false; s.add(m);
+    const rt = gen.fromScene(s, 0, 0.1, 10); gen._pingPongRenderTarget?.dispose(); dropDepth(renderer, rt); return rt;      // the generator and its programs stay for the session, its scratch picture does not
   }
   dispose() { this.tex.forEach((t) => t.dispose()); this.uniforms.tCloud.value?.dispose(); this.uniforms.tMilky.value?.dispose(); this.geometry.dispose(); this.material.dispose(); this.envMaterial.dispose(); }
 }

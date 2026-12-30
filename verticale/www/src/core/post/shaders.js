@@ -79,7 +79,7 @@ void main() {
     float k = uSharp * ( 1.0 - smoothstep( 0.08, 0.55, hi - lo ) ), t = clamp( lc + ( lc - 0.25 * ( ln + ls + le + lw ) ) * k * 4.0, lo * 0.94, hi * 1.06 ); c *= ( t * t ) / max( lc * lc, 1e-5 ); }
   #endif
   #ifdef MOTION
-  { // Streaks of the ground plane under the skier: parallax of a plane at height uGround, exact for the snow, nothing for the far mountains.
+  if ( uMotion.x > 0.001 ) { // Streaks of the ground plane under the skier: parallax of a plane at height uGround, exact for the snow, nothing for the far mountains.
     vec3 r = vRay; float down = max( - dot( r, uGround ), 0.0 ), z = max( uMotion.y / max( down, 1e-4 ), 2.0 ), near = uMotion.x / z + uMotion.x * 0.006 * uMotion.z;
     vec2 v = ( uv - uFoe.xy ) * uFoe.z * near; float l = length( v * asp ); v *= min( 1.0, 0.07 / max( l, 1e-5 ) );
     vec2 q = ( uv - uSkier.xy ) * asp / uSkier.zw; float keep = smoothstep( 0.8, 1.7, length( q ) ); v *= keep;
@@ -88,12 +88,10 @@ void main() {
       c = a / W; } }
   #endif
   vec2 q = ( uv - 0.5 ) * asp; float r2 = dot( q, q );
-  #ifdef IMPACT
-  { vec2 k = ( uv - 0.5 ) * uImpact * 0.018 * ( 0.3 + r2 ); c.r = mix( c.r, scene( uv - k ).r, 0.8 ); c.b = mix( c.b, scene( uv + k ).b, 0.8 ); c *= 1.0 - uImpact * 0.35 * smoothstep( 0.1, 0.9, r2 ); }
-  #endif
+  if ( uImpact > 0.01 ) { vec2 k = ( uv - 0.5 ) * uImpact * 0.018 * ( 0.3 + r2 ); c.r = mix( c.r, scene( uv - k ).r, 0.8 ); c.b = mix( c.b, scene( uv + k ).b, 0.8 ); c *= 1.0 - uImpact * 0.35 * smoothstep( 0.1, 0.9, r2 ); }
   #ifdef BLOOM
   c = mix( c, texture( tBloom, uv ).rgb, uBloom );
-  c += texture( tShafts, uv ).rgb * uShaft;
+  if ( uShaft > 0.001 ) c += texture( tShafts, uv ).rgb * uShaft;
   #endif
   if ( vSun > 0.003 ) { // veil, small starburst and faint ghosts of a stopped-down lens
     vec2 d = ( uv - uSun.xy ) * asp; float l = length( d ), a = atan( d.y, d.x );

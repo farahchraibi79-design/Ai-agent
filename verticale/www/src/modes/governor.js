@@ -4,6 +4,9 @@
  * resolution does not help, which means the frame rate is capped by something else (Low Power Mode, 30 Hz display, CPU).
  */
 export const LEVELS = [1, 0.88, 0.77, 0.67, 0.58];
+/** What else changes with the level: only things that need no new shader program or pipeline (a change of MSAA would rebuild them all and stall).
+ *  shafts: light rays; trackPace: frames between two paintings of the near ski tracks; farShadows: frames between two refreshes of the widest cascade. */
+export const THRIFT = [{ shafts: true, trackPace: 2, farShadows: 6 }, { shafts: true, trackPace: 2, farShadows: 8 }, { shafts: false, trackPace: 3, farShadows: 12 }, { shafts: false, trackPace: 4, farShadows: 16 }, { shafts: false, trackPace: 4, farShadows: 24 }];
 const WINDOW = 1.5, GRACE = 5;
 
 export class Governor {
@@ -11,6 +14,7 @@ export class Governor {
   /** Restart the grace period: run start, world loaded, resize, resume. */
   settle(grace = GRACE) { this.quiet = grace; this.t = 0; this.n = 0; this.slow = 0; this.good = 0; this.judging = false; }
   get scale() { return LEVELS[this.level]; }
+  get thrift() { return THRIFT[this.level]; }
   /** dt: seconds between two frames. calm: false forbids a change now (in the air, for instance). Returns true when the scale has changed. */
   sample(dt, calm = true) {
     if (dt > 0.25) return false; if (this.quiet > 0) { this.quiet -= dt; return false; }

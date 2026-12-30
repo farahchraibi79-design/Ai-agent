@@ -20,7 +20,7 @@ const KINDS = {
   cable: { sit: 0.12, w: 0.85, lens: [26, 45], pan: 6, near: 0.3, moving: true },
   follow: { sit: 0, w: 0.3, lens: [0, 90], pan: 6, near: 0.1 },
 };
-const ORDER = ['jump', 'pan', 'head', 'gate', 'heli', 'cable', 'wide', 'pan', 'gate', 'heli', 'pan', 'wide', 'cable', 'head', 'follow', 'pan', 'gate', 'wide'];
+const ORDER = ['jump', 'pan', 'head', 'jump', 'gate', 'heli', 'jump', 'cable', 'wide', 'pan', 'jump', 'gate', 'heli', 'pan', 'jump', 'wide', 'cable', 'head', 'follow', 'pan', 'jump', 'gate', 'wide'];
 const P = { x: 0, y: 0, z: 0 }, U = { x: 0, y: 0, z: 0, v: 0 }, Q = { x: 0, y: 0, z: 0 }, C = { x: 0, y: 0, z: 0 }, FLY = [0, 0];
 const shot = () => ({ kind: 'pan', side: 0, x: 0, y: 0, z: 0, from: 0, to: 0, f0: 0.3, f1: 0.3, a0: 0, a1: 0, r0: 0, r1: 0, h: 0, score: 0 });
 
@@ -39,6 +39,7 @@ export class Television {
   cut(s, out) { this.free = true; this.next.score = 0; this.plan = -1; this.#open(s, out); }
 
   #open(s, out) {
+    if (this.clock - this.next.from > 0.5) this.next.score = 0;                 // a flight held the previous shot: that idea is out of date
     if (!(this.next.score > 0)) { this.future.read(s); this.base = this.clock; this.next.score = 0; for (let i = 0; i < ORDER.length * 2 && !(i >= ORDER.length && this.next.score > 0.5); i++) this.#propose(ORDER[i % ORDER.length], 0, s); if (!(this.next.score > 0)) this.#follow(this.next, 0); }
     const n = this.next; this.next = this.shot; this.shot = n; this.next.score = 0; this.plan = -1; this.past[2] = this.past[1]; this.past[1] = this.past[0]; this.past[0] = n.kind; this.lastSide = n.side || this.lastSide; this.free = !KINDS[n.kind].sided; this.cuts++; this.age = 0; this.blind = 0; this.look = 0; this.held = 0; this.fresh = true; this.update(0, s, out); this.fresh = false;
   }
@@ -47,27 +48,26 @@ export class Television {
   /** Imagines one shot of this kind starting `at` seconds after the table was read; keeps it as `next` if it is the best so far. */
   #propose(kind, at, s) {
     const F = this.future, K = KINDS[kind], T = this.trial, r = this.random, t0 = F.viewer(at), map = this.ctx.map, mode = this.ctx.game?.mode, gates = mode?.course?.gates, jump = F.flight(at, FLY, 0.55), room = jump ? F.viewer(FLY[0]) - t0 : 99, over = (F.n - 1) * 0.25;
-    if (kind === 'jump' ? !(room > 0.7 && room < 5) : room < 2.2 && room > 0) return; if (kind === 'follow' && room < 4) return;
+    if (kind === 'jump' ? !(room > 0.6 && room < 2.9) : room < 2.2 && room > 0) return; if (kind === 'follow' && room < 4) return;
     T.kind = kind; T.side = K.sided ? (this.free || !this.lastSide ? (r() < 0.5 ? -1 : 1) : this.lastSide) : 0; const side = T.side || (r() < 0.5 ? -1 : 1), k = r(), q = r(); let end = t0 + 4.4, mid = at;
-    if (kind === 'follow') { this.#follow(T, at); T.score = K.w * (this.past[0] === kind ? 0.1 : 1) * (0.8 + 0.4 * k); this.#keep(); return; }
-    if (kind === 'jump') { mid = lerp(FLY[0], FLY[1], 0.55); end = F.viewer(FLY[1]) + 1.2; T.f0 = 0.2; T.f1 = 0.27; }
+    if (kind === 'follow') { end = t0 + 3.4 + k; } else if (kind === 'jump') { mid = lerp(FLY[0], FLY[1], 0.55); end = F.viewer(FLY[1]) + 1; T.f0 = 0.2; T.f1 = 0.27; }
     else if (kind === 'pan') { mid = F.when(t0 + 2.3 + 2.2 * k); end = Math.max(t0 + 3.4, F.viewer(mid) + 0.9 + 1.2 * q); T.f0 = 0.24; T.f1 = 0.36; }
-    else if (kind === 'head') { mid = F.when(t0 + 6.4 + 2 * k); end = t0 + 3.8 + q; T.f0 = 0.17; T.f1 = 0.34; }
+    else if (kind === 'head') { F.way(at + 2, U, 2); const lead = clamp((95 + 25 * k) / U.v, 4.7, 8.5); mid = F.when(t0 + lead); end = t0 + Math.min(3.8 + 1.4 * q, lead - 1.3); T.f0 = 0.18; T.f1 = 0.36; }
     else if (kind === 'gate') { mid = F.when(t0 + 2.7 + 0.8 * k); T.f0 = 0.26; T.f1 = 0.5; if (gates?.length) mid = this.#passing(gates, mid); end = F.viewer(mid) + 0.5; if (end - t0 < 2.8) return; }
     else if (kind === 'wide') { mid = F.when(t0 + 2.6); end = t0 + 4.6 + 1.2 * k; T.f0 = 0.09; T.f1 = 0.16; }
     else if (kind === 'heli') { end = t0 + 5 + 1.4 * k; T.f0 = 0.15; T.f1 = 0.22; T.a0 = lerp(165, 125, q) * DEG; T.a1 = lerp(95, 45, k) * DEG; T.r0 = 15 + 8 * r(); T.r1 = T.r0 - 5; T.h = 3.4 + 3.6 * r(); }
     else { end = t0 + 4 + 1.2 * k; T.f0 = 0.27; T.f1 = 0.36; T.a0 = side * 14 * DEG; T.a1 = -side * 10 * DEG; T.r0 = 11 + 2 * q; T.r1 = 8.5; T.h = 2.9 + 1.3 * r(); }
-    if (kind !== 'jump' && jump && FLY[0] < F.when(end) + 1.1) { const before = F.viewer(FLY[0]) - 0.9; end = before > t0 + 3 ? before : F.viewer(FLY[1]) + 0.8; if (kind === 'gate' || kind === 'head') return; } // never leave him in mid-air
+    if (kind !== 'jump' && jump && FLY[0] < F.when(end) + 1.1) { const before = F.viewer(FLY[0]) - 0.9; end = before > t0 + 2.8 ? before : F.viewer(FLY[1]) + 0.7; if (kind === 'gate' || kind === 'head' || end > t0 + 7) return; } // never leave him in mid-air
     if (F.known && F.viewer(over) - end < 2.6) end = F.viewer(over) + 4;                                                        // the last shot runs to the end of the tape
-    T.from = this.base + at; T.to = this.base + F.when(end); const last = Math.min(over, F.when(end));
+    T.from = this.base + at; T.to = this.base + F.when(end); if (kind === 'follow') { T.score = K.w * (this.past[0] === kind ? 0.1 : 1) * (0.8 + 0.4 * k); this.#keep(); return; } const last = Math.min(over, F.when(end));
     if (!K.moving) { // a tripod
       F.pos(mid, P); F.way(mid, U, kind === 'head' ? 2.2 : 1.3); const rx = -U.z, rz = U.x; let a = 0, b = 0, h = 1.6;
-      if (kind === 'pan') { a = 9 + 17 * r(); b = 4 + 6 * q; h = 1.7 + 3.4 * r(); } else if (kind === 'head') { a = 2.5 + 5 * q; h = 1.5 + 3 * r(); } else if (kind === 'gate') { a = 2.4 + 1.1 * r(); b = 1.4; h = 0.5 + 0.4 * r(); } else if (kind === 'jump') { a = 8 + 7 * r(); b = 2 + 3 * q; h = 0.8 + 0.9 * r(); } else { a = 45 + 95 * r(); b = 20 + 70 * q; h = 2.5 + 11 * r(); }
+      if (kind === 'pan') { a = 9 + 17 * r(); b = 4 + 6 * q; h = 1.7 + 3.4 * r(); } else if (kind === 'head') { a = 2.5 + 5 * q; h = 1.5 + 3 * r(); } else if (kind === 'gate') { a = 2.4 + 1.1 * r(); b = 1.4; h = 0.5 + 0.4 * r(); } else if (kind === 'jump') { a = 8 + 8 * r(); b = lerp(-9, 5, q); h = 0.8 + 3.2 * r(); } else { a = 45 + 95 * r(); b = 20 + 70 * q; h = 2.5 + 11 * r(); }
       T.x = P.x + rx * side * a + U.x * b; T.z = P.z + rz * side * a + U.z * b; T.y = map.height(T.x, T.z) + h; const B = map.bounds; if (B && (T.x < B.x0 + 30 || T.x > B.x1 - 30 || T.z < B.z0 + 30 || T.z > B.z1 - 30)) return;
       clash = false; this.ctx.obstacles?.query(T.x, T.z, 1, tight); if (clash) return;
     }
     // would he be seen, and from how far?
-    let seen = 0, masked = 0, close = 1e9, far = 0; const n = 8; for (let i = 0; i < n; i++) { const t = lerp(at, Math.min(last, F.when(end - 0.3)), i / (n - 1)); F.pos(t, P); this.#where(T, t, C); const d = Math.hypot(P.x - C.x, P.y - C.y, P.z - C.z), ok = sight(this.ctx, C.x, C.y, C.z, P.x, P.y + 0.1, P.z) >= 1; close = Math.min(close, d); far = Math.max(far, d); if (ok) seen++; else if (i < 2 || seen < i - 1) return; if (gates?.length && kind !== 'heli') masked += this.#masked(gates, C, P); if (!i) { Q.x = (C.x - P.x) / d; Q.y = (C.y - P.y) / d; Q.z = (C.z - P.z) / d; } }
+    let seen = 0, masked = 0, close = 1e9, far = 0; const n = 8; for (let i = 0; i < n; i++) { const t = lerp(at, Math.min(last, F.when(end - 0.3)), i / (n - 1)); F.pos(t, P); this.#where(T, t, C); const d = Math.hypot(P.x - C.x, P.y - C.y, P.z - C.z), ok = sight(this.ctx, C.x, C.y, C.z, P.x, P.y + 0.1, P.z) >= 1; close = Math.min(close, d); far = Math.max(far, d); if (ok) seen++; else if (kind === 'jump' && t < FLY[0] - 0.1 && t < at + 1.1) seen += 0.9; /* he will pop up over the lip */ else if (i < 2 || seen < i - 1) return; if (gates?.length && kind !== 'heli') masked += this.#masked(gates, C, P); if (!i) { Q.x = (C.x - P.x) / d; Q.y = (C.y - P.y) / d; Q.z = (C.z - P.z) / d; } }
     if (seen < n - 1 || (!K.moving && close < (kind === 'gate' ? 1.7 : 5)) || far > (kind === 'wide' ? 260 : 170)) return;
     // the same view twice in a row is a jump cut; light from the side or from behind the camera is better than flat
     let score = K.w * (seen / n) ** 2 * (0.75 + 0.5 * r()) * 0.6 ** masked; if (this.past[0] === kind) score *= 0.25; else if (this.past[1] === kind) score *= 0.45; else if (this.past[2] === kind) score *= 0.75; if (this.past[0]) { const c = this.out; if (c) { const x = c.pos.x - s.com.x, y = c.pos.y - s.com.y, z = c.pos.z - s.com.z, l = Math.hypot(x, y, z) || 1, dot = (x * Q.x + y * Q.y + z * Q.z) / l; if (dot > 0.86) score *= 0.35; } }
@@ -115,7 +115,7 @@ export class Television {
     // zoom: a chosen size of the man in the picture, reached by hand
     const k = this.#progress(T, this.clock), size = lerp(T.f0, T.f1, k) * lerp(1, 0.66, tall), half = clamp(SIZE / (2 * size * d), Math.tan(K.lens[0] * DEG * 0.5), Math.tan(K.lens[1] * DEG * 0.5) * lerp(1, 1.25, tall)), z = Math.exp(cut ? this.zoom.set(Math.log(half)) : this.zoom.track(Math.log(half), 3, dt)), hh = Math.atan(z * cam.aspect), vv = Math.atan(z);
     // room in front of him, never behind
-    const lead = (cut ? this.lead.set(room) : this.lead.to(room, 1.8, dt)) * hh * lerp(0.31, 0.2, tall), aim = headingOf(rx, rz) + lead, up = Math.atan2(ry, flat) + vv * K.sit;
+    const lead = (cut ? this.lead.set(room) : this.lead.to(room, 1.8, dt)) * hh * lerp(0.31, 0.2, tall), aim = headingOf(rx, rz) + lead, up = Math.atan2(ry, flat) + vv * (this.ctx.game?.demo ? lerp(K.sit * 0.4 - 0.08, K.sit, tall) : K.sit);                  // the menu writes its title at the bottom
     let yaw = cut ? this.yaw.set(aim, spin) : this.yaw.to(aim, K.pan, dt, spin * 0.94), pitch = cut ? this.pitch.set(up, tilt) : this.pitch.to(up, K.pan, dt, tilt * 0.94);
     const wide = hh * 0.8, high = vv * 0.75, ey = wrapAngle(yaw - headingOf(rx, rz)), ep = pitch - Math.atan2(ry, flat); this.off = Math.abs(ey) / hh; if (Math.abs(ey) > wide) { yaw = this.yaw.x = headingOf(rx, rz) + Math.sign(ey) * wide; this.yaw.v = spin; } if (Math.abs(ep) > high) { pitch = this.pitch.x = Math.atan2(ry, flat) + Math.sign(ep) * high; this.pitch.v = tilt; }
     const n = calm ? 0 : vv * 0.022; out.yaw = yaw + breath(this.clock * 1.3, 1) * n; out.pitch = pitch + breath(this.clock * 1.1, 5) * n * 0.7; out.roll = 0; out.fov = (2 * vv) / DEG;
@@ -123,6 +123,6 @@ export class Television {
   /** Leaves a shot that no longer works. */
   #watch(dt, s, T, out) {
     if (T.kind === 'gate' && this.off > 0.72 && this.age > 1.8) { const v = s.vel, p = out.pos; if ((s.com.x - p.x) * v.x + (s.com.z - p.z) * v.z > 0) this.lost = true; }      // he is gone
-    this.look += dt; if (this.look < 0.12) return; const p = out.pos, c = s.com, d = Math.hypot(c.x - p.x, c.y - p.y, c.z - p.z), clear = sight(this.ctx, p.x, p.y, p.z, c.x, c.y + 0.15, c.z) >= 1 && d < 300; this.blind = clear ? 0 : this.blind + this.look; this.look = 0; if (this.blind > 0.45 && this.age > 1.2) { this.lost = true; }
+    this.look += dt; if (this.look < 0.12) return; const p = out.pos, c = s.com, d = Math.hypot(c.x - p.x, c.y - p.y, c.z - p.z), clear = sight(this.ctx, p.x, p.y, p.z, c.x, c.y + 0.15, c.z) >= 1 && d < 300; this.blind = clear ? 0 : this.blind + this.look; this.look = 0; if (this.blind > 0.45 && this.age > (T.kind === 'jump' ? 1.7 : 1.2)) this.lost = true;
   }
 }

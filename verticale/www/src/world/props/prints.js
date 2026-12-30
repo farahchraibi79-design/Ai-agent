@@ -4,6 +4,7 @@
  *   part 1 / 2 : uv is shifted by aCell.xy / aCell.zw of the instance   thin > 0 : radius of a pole, widened to about one pixel far away
  */
 import * as THREE from 'three';
+import { drawn } from '../../core/textures.js';
 
 const FONT = 'Verticale Signs', DIR = new URL('../../../assets/props/', import.meta.url).href;
 export const RED = '#d0142c', NAVY = '#0f2440', ICE = '#f4f7fa', LEVEL = { verte: '#1c8a4a', bleue: '#1560b8', rouge: '#d0142c', noire: '#17191d' };
@@ -49,9 +50,13 @@ const FLAGS = {
   Savoie: (g, w, h) => { fill(g, w, h, '#c8172c'); g.fillStyle = '#f4f4f2'; g.fillRect(w * 0.42, -3, w * 0.16, h + 6); g.fillRect(-3, h * 0.38, w + 6, h * 0.24); },
 };
 
-/** Draws the whole atlas for a mountain. */
-export async function buildAtlas(ctx) {
-  await loadFonts(); const json = ctx.map.json, place = json.name, A = new Atlas(2048, ctx.quality.tier === 'low' ? 0.5 : 1);
+let last = null;
+/** The atlas of a mountain, kept until another mountain needs one. */
+export async function buildAtlas(ctx, json) {
+  const key = `${json.id}|${ctx.quality.tier === 'low'}`; if (last?.key === key) return last.atlas; const atlas = await drawAtlas(ctx, json); last?.atlas.texture.dispose(); last = { key, atlas }; return atlas;
+}
+async function drawAtlas(ctx, json) {
+  await loadFonts(); const place = json.name, A = new Atlas(2048, ctx.quality.tier === 'low' ? 0.5 : 1);
   for (const [id, c] of Object.entries({ white: ICE, red: RED, blue: '#1246b4', orange: '#ff5a12', black: '#15171b', navy: NAVY, yellow: '#f0b51d', steel: '#a8adb2', ...LEVEL })) A.add(`c:${id}`, 16, 16, (g, w, h) => fill(g, w, h, c));
   for (const side of ['L', 'R']) for (const [l, c] of Object.entries(LEVEL)) A.add(`mk:${l}:${side}`, 16, 128, (g, w, h) => { fill(g, w, h, c); if (side === 'R') { g.fillStyle = '#ff5a12'; g.fillRect(-3, -3, w + 6, h * 0.24); } g.fillStyle = 'rgba(255,255,255,.85)'; g.fillRect(-3, h * (side === 'R' ? 0.27 : 0.03), w + 6, h * 0.03); });
   // Gate panels
@@ -93,7 +98,7 @@ export async function buildAtlas(ctx) {
   for (let n = 1; n <= 30; n++) A.add(`p:${n}`, 40, 40, (g, w, h) => { fill(g, w, h, '#f0b51d'); text(g, String(n), w / 2, h * 0.55, 32, w * 0.86, { color: '#15171b' }); });
   // Display glyphs, white on black: tinted by nothing, they are the light
   for (const c of '0123456789:.-+ ') A.add(`g:${c}`, 44, 72, (g, w, h) => { fill(g, w, h, '#050607'); if (c !== ' ') text(g, c, w / 2, h * 0.54, 78, w * 1.05, { color: '#ffb52e' }); });
-  A.pack(); const t = new THREE.CanvasTexture(A.canvas); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = Math.min(8, ctx.renderer.capabilities.getMaxAnisotropy()); t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; A.texture = t; A.liftNames = lifts; return A;
+  A.pack(); A.texture = await drawn(ctx.renderer, 'props/prints', A.canvas, { srgb: true, anisotropy: 8, encode: 'rgb' }); A.canvas = A.g = null; A.liftNames = lifts; return A;
 }
 /** A lift is named after the piste (or peak) it serves, unless the map says otherwise. */
 function liftName(l, json) {

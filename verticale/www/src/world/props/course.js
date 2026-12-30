@@ -17,7 +17,7 @@ export class Course {
     const { map } = yard, prints = (this.prints = new PrintBuilder(yard.atlas)), dye = new DyeBuilder(map), nets = new NetBuilder(map), saved = yard.prints; yard.prints = prints;
     this.race = course.discipline !== 'park' && course.discipline !== 'free'; this.fan = this.ctx.quality.tier === 'low' ? 0.4 : this.ctx.quality.tier === 'medium' ? 0.7 : 1;
     const track = [course.start, ...course.gates.map((g) => [g.x, g.z]), course.finish].map((p) => [p[0], p[1]]); this.line = smooth(resample(track, 3), 3);
-    if (course.gates.length) { this.gates = new Gates(this.ctx, yard.atlas, mats.print, course, this.group); this.#paint(dye); this.#edges(nets); }
+    if (course.gates.length) { this.gates = new Gates(this.ctx, yard.atlas, mats.prints, course, this.group); this.#paint(dye); this.#edges(nets); }
     if (this.race) this.#start(); this.#finish(dye, nets); this.#people(nets); yard.prints = saved;
     this.print = prints.build(mats.print); for (const m of [this.print, dye.build(mats.dye), nets.build(mats.net)]) if (m) this.group.add(m); 
     this.nets = nets; nets.collide(this.ctx.obstacles, this.obs); this.boards = nets.posts;

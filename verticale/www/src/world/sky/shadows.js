@@ -4,6 +4,7 @@
  * Cascades 0 and 1 share an atlas refreshed every frame, cascade 2 is refreshed when the skier has moved or every few frames.
  */
 import * as THREE from 'three';
+import { depthOnly } from '../../core/targets.js';
 
 // Hooks the visibility into the light loop of every lit material that went through ctx.materials.patch().
 const C = THREE.ShaderChunk, MARK = 'getDirectionalLightInfo( directionalLight, directLight );';
@@ -18,13 +19,17 @@ if (!C.lights_fragment_begin.includes('keyVisibility')) C.lights_fragment_begin 
 
 const RANGE = 520, UP = 330; // depth covered along the light, and how much of it lies toward the light
 
+/** The same three cameras for every sky: the forest and the rocks keep a draw list for each. */
+const CAMS = [0, 1, 2].map(() => new THREE.OrthographicCamera(-1, 1, 1, -1, 0, RANGE));
+
 /** What WebGLShadowMap expects of light.shadow, with n viewports side by side. */
 class CascadeShadow {
-  constructor(n, size, depthType) {
+  constructor(cams, size, renderer) {
+    const n = cams.length;
     this.n = n; this.mapSize = new THREE.Vector2(size, size); this.extents = new THREE.Vector2(n, 1); this.autoUpdate = true; this.needsUpdate = false; this.isPointLightShadow = false;
-    this.cams = Array.from({ length: n }, () => new THREE.OrthographicCamera(-1, 1, 1, -1, 0, RANGE)); this.camera = this.cams[0]; this.frustums = this.cams.map(() => new THREE.Frustum()); this.views = this.cams.map((_, i) => new THREE.Vector4(i, 0, 1, 1));
+    this.cams = cams; this.camera = this.cams[0]; this.frustums = this.cams.map(() => new THREE.Frustum()); this.views = this.cams.map((_, i) => new THREE.Vector4(i, 0, 1, 1));
     const map = this.map = new THREE.WebGLRenderTarget(size * n, size, { format: THREE.RedFormat, type: THREE.UnsignedByteType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
-    map.depthTexture = new THREE.DepthTexture(size * n, size, depthType); map.depthTexture.compareFunction = THREE.LessEqualCompare; map.depthTexture.minFilter = map.depthTexture.magFilter = THREE.LinearFilter;
+    map.depthTexture = new THREE.DepthTexture(size * n, size, THREE.UnsignedShortType); map.depthTexture.compareFunction = THREE.LessEqualCompare; map.depthTexture.minFilter = map.depthTexture.magFilter = THREE.LinearFilter; depthOnly(renderer, map); // 16 bits over RANGE: 8 mm
   }
   getFrameExtents() { return this.extents; } getViewportCount() { return this.n; } getCamera(i) { return this.cams[i]; } getFrustum(i) { return this.frustums[i]; } getViewport(i) { return this.views[i]; } updateMatrices() {}
   dispose() { this.map.depthTexture.dispose(); this.map.dispose(); }
@@ -35,11 +40,11 @@ export class Shadows {
   constructor(ctx, dir, { soft = false } = {}) {
     this.ctx = ctx; this.dir = dir.clone().normalize(); const q = ctx.quality, size = soft ? 512 : q.shadows, near = q.shadows >= 2048;
     this.half = soft ? [20, 90, 300] : near ? [21, 78, 290] : [13, 60, 230]; this.sizes = [size, size, Math.min(size, 2048)];
-    this.near = new CascadeShadow(2, size, THREE.UnsignedIntType); this.far = new CascadeShadow(1, this.sizes[2], THREE.UnsignedShortType); this.far.autoUpdate = false; this.far.needsUpdate = true;
+    this.near = new CascadeShadow(CAMS.slice(0, 2), size, ctx.renderer); this.far = new CascadeShadow(CAMS.slice(2), this.sizes[2], ctx.renderer); this.far.autoUpdate = false; this.far.needsUpdate = true;
     this.lights = [this.near, this.far].map((shadow) => ({ shadow, isPointLight: false, name: 'key' }));
     // Light space: z toward the light, x horizontal.
     const z = this.dir, x = new THREE.Vector3(0, 1, 0).cross(z).normalize(), y = z.clone().cross(x); this.rot = new THREE.Matrix4().makeBasis(x, y, z); this.inv = this.rot.clone().transpose(); this.quat = new THREE.Quaternion().setFromRotationMatrix(this.rot);
-    this.c = [0, 1, 2].map(() => new THREE.Vector3(1e9, 0, 0)); this.t = new THREE.Vector3(); this.f = new THREE.Vector3(); this.q = new THREE.Vector3(); this.m = new THREE.Matrix4(); this.frame = 0; this.dirty = true;
+    this.c = [0, 1, 2].map(() => new THREE.Vector3(1e9, 0, 0)); this.t = new THREE.Vector3(); this.f = new THREE.Vector3(); this.q = new THREE.Vector3(); this.m = new THREE.Matrix4(); this.frame = 0; this.dirty = true; /** Frames between two refreshes of the widest cascade. */ this.pace = 6;
     const u = ctx.u, tx = this.half.map((h, i) => (2 * h) / this.sizes[i]); u.uShadowNear.value = this.near.map.depthTexture; u.uShadowFar.value = this.far.map.depthTexture;
     u.uShadowTexel.value.set(tx[0], tx[1], tx[2], 1 / RANGE); u.uShadowSize.value.set(size * 2, size, this.sizes[2], this.sizes[2]);
     this.hook();
@@ -47,12 +52,14 @@ export class Shadows {
   /** Takes over the renderer's shadow pass for the game scene. Again after a lost context: three then creates a new shadow map object. */
   hook() {
     const { ctx } = this, map = this.map = ctx.renderer.shadowMap, original = this.original = map.render; this.dirty = true;
-    map.render = (lights, scene, camera) => { if (scene !== ctx.scene) return original.call(map, lights, scene, camera); this.update(camera); original.call(map, this.lights, scene, camera); };
+    map.render = (lights, scene, camera) => original.call(map, scene === ctx.scene ? this.lights : lights, scene, camera); if (!this.placed) ctx.beforeRender.unshift(this.placed = (_r, camera) => this.update(camera)); // before the systems choose what they draw into them
   }
-  /** Places the cascades for this camera; called by the renderer just before the shadow pass. */
+  /** Orthographic camera of cascade i, or null when it is not redrawn in this frame. */
+  cascade(i) { return i < 2 ? this.near.cams[i] : this.far.needsUpdate ? this.far.cams[0] : null; }
+  /** Places the cascades for this camera, before anything of the frame is drawn. */
   update(camera) {
     const { focus, u } = this.ctx, cam = this.t.setFromMatrixPosition(camera.matrixWorld), fwd = this.f.set(0, 0, -1).transformDirection(camera.matrixWorld), far = cam.distanceTo(focus);
-    const refresh = this.dirty || ++this.frame % 6 === 0, centre = this.q;
+    const refresh = this.dirty || ++this.frame % this.pace === 0, centre = this.q;
     for (let i = 0; i < 3; i++) {
       const h = this.half[i]; if (i === 2 && !refresh && this.c[2].distanceTo(centre.copy(cam).applyMatrix4(this.inv)) < h * 0.5) continue;
       // Ahead of the camera when the skier is close to it, around the skier when he is filmed from far away.
@@ -65,7 +72,7 @@ export class Shadows {
     }
     cam.applyMatrix4(this.inv); u.uShadowView.value.copy(this.inv); const e = u.uShadowView.value.elements; e[12] = cam.x; e[13] = cam.y; e[14] = cam.z; // applied to camera-relative vectors
   }
-  dispose() { this.map.render = this.original; this.near.dispose(); this.far.dispose(); this.ctx.u.uShadowNear.value = this.ctx.u.uShadowFar.value = null; }
+  dispose() { const { beforeRender } = this.ctx; beforeRender.splice(beforeRender.indexOf(this.placed), 1); this.map.render = this.original; this.near.dispose(); this.far.dispose(); this.ctx.u.uShadowNear.value = this.ctx.u.uShadowFar.value = null; }
 }
 
 /** Uniforms every patched material receives (created with the context, before any material compiles). */

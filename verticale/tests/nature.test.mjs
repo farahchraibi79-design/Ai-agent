@@ -2,11 +2,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { game, listMaps, loadHeadlessMap } from '../tools/headless-map.mjs';
 
 const DIR = fileURLToPath(new URL('../www/assets/nature/', import.meta.url));
-function nodes(file) { const b = readFileSync(DIR + file), n = b.readUInt32LE(12), j = JSON.parse(b.toString('utf8', 20, 20 + n)); return Object.fromEntries(j.nodes.map((o) => [o.name, { ...o.extras, tris: j.accessors[j.meshes[o.mesh].primitives[0].indices].count / 3 }])); }
+function nodes(file) { const b = gunzipSync(readFileSync(DIR + file)), n = b.readUInt32LE(12), j = JSON.parse(b.toString('utf8', 20, 20 + n)); return Object.fromEntries(j.nodes.map((o) => [o.name, { ...o.extras, tris: j.accessors[j.meshes[o.mesh].primitives[0].indices].count / 3 }])); }
 
 test('nature assets: every species and rock, triangle budgets, at most 6 MB', async () => {
   const { KINDS } = await game('world/vegetation.js'), trees = nodes('trees.glb'), rocks = nodes('rocks.glb');

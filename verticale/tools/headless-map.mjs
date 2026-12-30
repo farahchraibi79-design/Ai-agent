@@ -51,9 +51,9 @@ export function listMaps() {
 }
 
 export async function loadHeadlessMap(id) {
-  const { decodeHeights, buildNear } = await game('core/mapdecode.js'), { GameMap } = await game('core/map.js');
-  const dir = MAPS + id + '/', json = JSON.parse(readFileSync(dir + 'map.json', 'utf8')), grid = (g) => decodeHeights(gunzipSync(readFileSync(dir + g.file)), g);
-  const near = buildNear(grid(json.near), json.near, readPng(dir + json.near.masks), json.pistes), trees = readFileSync(dir + json.trees.file);
+  const { decodeHeights, decodeMasks, buildNear } = await game('core/mapdecode.js'), { GameMap } = await game('core/map.js');
+  const dir = MAPS + id + '/', json = JSON.parse(readFileSync(dir + 'map.json', 'utf8')), file = (f) => { const b = readFileSync(dir + f); return b[0] === 0x1f && b[1] === 0x8b ? gunzipSync(b) : b; }, grid = (g) => decodeHeights(file(g.file), g);
+  const near = buildNear(grid(json.near), json.near, decodeMasks(file(json.near.masks), json.near.maskSize), json.pistes), trees = readFileSync(dir + json.trees.file);
   return new GameMap(pathToFileURL(dir).href, json, { ...json.near, ...near }, { ...json.far, data: grid(json.far) }, { ...json.outer, data: grid(json.outer) },
     trees.buffer.slice(trees.byteOffset, trees.byteOffset + trees.length));
 }

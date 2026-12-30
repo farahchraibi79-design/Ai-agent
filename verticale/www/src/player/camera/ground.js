@@ -26,13 +26,13 @@ export function smoothHeight(map, x, z, dx, dz, half) {
 export function girth(o, h) {
   const top = o.top ?? 99, over = clamp01((top + 0.3 - h) * 2.5); if (!over) return 0;
   if (o.kind === 'tree') return over * (top > 2.5 && top < 60 ? o.r + (o.crown ?? top * 0.2) * clamp01(1 - h / top) : o.r + 0.2);
-  return over * (o.kind === 'gate' ? 0.35 : o.kind === 'net' ? 0.3 : o.r);
+  return over * (o.kind === 'gate' || o.kind === 'person' ? 0.35 : o.kind === 'net' ? 0.3 : o.r);
 }
 
 // ---- pushing a lens out of trees, posts and walls -----------------------------------------------------------------------------------
-const Z = { map: null, x: 0, z: 0, y: 0, ux: 0, uz: 0, len: 1, left: 0, right: 0, skip: null, soft: 0 };
+const Z = { map: null, x: 0, z: 0, y: 0, ux: 0, uz: 0, len: 1, left: 0, right: 0, soft: 0 };
 function crowd(o) {
-  if (o === Z.skip || o.kind === 'person') return; const dx = o.x - Z.x, dz = o.z - Z.z, along = dx * Z.ux + dz * Z.uz, on = clamp(along, 0, Z.len * 0.75), lat = dx * -Z.uz + dz * Z.ux, d = Math.hypot(lat, (along - on) * 0.3); if (d > 4.5) return;   // lat > 0: on the right; felt from far away along the way
+  const dx = o.x - Z.x, dz = o.z - Z.z, along = dx * Z.ux + dz * Z.uz, on = clamp(along, 0, Z.len * 0.75), lat = dx * -Z.uz + dz * Z.ux, d = Math.hypot(lat, (along - on) * 0.3); if (d > 4.5) return;   // lat > 0: on the right; felt from far away along the way
   const g = girth(o, Z.y - Z.map.height(o.x, o.z)); if (!g) return; const core = Math.min(g, o.r + 0.15), need = core + (g - core) * Z.soft + Math.min(0.65, g * 2); if (d >= need) return;
   const push = (need - d) * (1 - 0.6 * (on / Z.len)) * (Math.abs(lat) / (Math.abs(lat) + 0.15)); if (lat > 0) Z.right = Math.max(Z.right, push); else Z.left = Math.max(Z.left, push);
 }
@@ -40,10 +40,19 @@ function crowd(o) {
  * How far a lens at (x, y, z) looking along the unit vector (ux, uz) at a subject `len` metres away should move to its right (+) or left (-)
  * to keep clear of what stands around it and in front of it.
  */
-export function sidestep(ctx, x, y, z, ux, uz, len, soft = 0.7, skip = null) {
-  if (!ctx.obstacles) return 0; Z.map = ctx.map; Z.x = x; Z.y = y; Z.z = z; Z.ux = ux; Z.uz = uz; Z.len = Math.max(1, len); Z.left = Z.right = 0; Z.soft = soft; Z.skip = skip;
+export function sidestep(ctx, x, y, z, ux, uz, len, soft = 0.7) {
+  if (!ctx.obstacles) return 0; Z.map = ctx.map; Z.x = x; Z.y = y; Z.z = z; Z.ux = ux; Z.uz = uz; Z.len = Math.max(1, len); Z.left = Z.right = 0; Z.soft = soft;
   ctx.obstacles.query(x + ux * len * 0.35, z + uz * len * 0.35, 6 + len * 0.35, crowd); return Z.left - Z.right;
 }
+
+// ---- room around a standing man ------------------------------------------------------------------------------------------------------
+const A = { map: null, x: 0, y: 0, z: 0, r: 0, up: 0, bins: null };
+function stands(o) {
+  const dx = o.x - A.x, dz = o.z - A.z, d = Math.hypot(dx, dz), own = Math.min(o.r, 4); if (d < own + 0.2 || d > A.r + 0.8) return; const y = A.y + (A.up * Math.min(d, A.r)) / A.r; if (o.top !== undefined && A.map.height(o.x, o.z) + o.top < y - 0.45) return;
+  const n = A.bins.length, wide = Math.asin(Math.min(1, (own + 0.45) / d)), a = Math.atan2(dx, -dz); for (let i = Math.floor(((a - wide) / (2 * Math.PI)) * n); i <= Math.ceil(((a + wide) / (2 * Math.PI)) * n); i++) A.bins[((i % n) + n) % n] = 1;
+}
+/** Marks in `bins` (one per slice of compass angle, 0 = north) where a camera r metres away and `up` above the eyes (x, y, z) would have something in front of it. */
+export function panorama(ctx, x, y, z, r, up, bins) { bins.fill(0); if (!ctx.obstacles) return bins; A.map = ctx.map; A.x = x; A.y = y; A.z = z; A.r = r; A.up = up; A.bins = bins; ctx.obstacles.query(x, z, r + 0.8, stands); return bins; }
 
 const H = { map: null, x: 0, y: 0, z: 0, gap: 0, ox: 0, oz: 0 };
 function solid(o) {

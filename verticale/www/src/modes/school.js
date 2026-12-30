@@ -8,13 +8,13 @@ import { clamp, clamp01, DEG } from '../core/math.js';
 /** check(ctx) returns the progress 0..1 of the exercise. c: {dt, s, turns, carved, landed, mem}. how: per control scheme. */
 export const LESSONS = [
   { id: 'glide', title: 'Glisser', text: 'Laissez les skis prendre de la vitesse', how: { thumb: 'Gardez le pouce au centre et poussez vers le haut', buttons: 'Ne touchez à rien, les skis filent', tilt: 'Tenez l’appareil droit', keyboard: 'Flèche du haut pour vous baisser' }, done: 'Vous glissez, belle position', init: () => {},
-    check: ({ s, mem }) => { mem.v = Math.max(mem.v ?? 0, s.crashed ? 0 : s.speed); return clamp01(mem.v / 9.5); } },
+    check: ({ s, mem }) => { mem.v = Math.max(mem.v ?? 0, s.crashed ? 0 : s.speed); return clamp01(mem.v / 7.8); } },
   { id: 'turn', title: 'Tourner', text: 'Enchaînez quatre virages', how: { thumb: 'Glissez le pouce à droite, puis à gauche', buttons: 'Appuyez à droite, puis à gauche', tilt: 'Inclinez l’appareil d’un côté, puis de l’autre', keyboard: 'Flèche droite, puis flèche gauche' }, done: 'Le rythme est là',
     check: ({ turns }) => clamp01(turns / 4) },
   { id: 'carve', title: 'Couper', text: 'Trois virages sur la carre, sans déraper', how: { thumb: 'Penchez progressivement et tenez la courbe', buttons: 'Maintenez le bouton jusqu’au bout du virage', tilt: 'Inclinez franchement et gardez l’angle', keyboard: 'Maintenez la flèche jusqu’au bout du virage' }, done: 'Deux rails dans la neige, parfait',
     check: ({ carved }) => clamp01(carved / 3) },
   { id: 'brake', title: 'Freiner', text: 'Prenez de la vitesse, puis arrêtez-vous', how: { thumb: 'Tirez le pouce vers le bas', buttons: 'Maintenez le frein', tilt: 'Maintenez l’écran appuyé', keyboard: 'Flèche du bas' }, done: 'Arrêt net',
-    check: ({ s, mem }) => { if (s.speed > 8 && !s.crashed) mem.fast = true; if (!mem.fast) return clamp01(s.speed / 8) * 0.4; return s.speed < 1.2 && !s.crashed ? 1 : 0.4 + 0.55 * clamp01(1 - s.speed / 8); } },
+    check: ({ s, mem }) => { if (s.speed > 6.8 && !s.crashed) mem.fast = true; if (!mem.fast) return clamp01(s.speed / 6.8) * 0.4; return s.speed < 1.2 && !s.crashed ? 1 : 0.4 + 0.55 * clamp01(1 - s.speed / 6.8); } },
   { id: 'jump', title: 'Sauter', text: 'Quittez la neige et retombez sur vos skis', how: { thumb: 'Maintenez le bouton de saut, puis relâchez', buttons: 'Maintenez le bouton de saut, puis relâchez', tilt: 'Maintenez le bouton de saut, puis relâchez', keyboard: 'Maintenez la barre d’espace, puis relâchez' }, done: 'Réception propre',
     check: ({ landed }) => (landed ? 1 : 0) },
 ];

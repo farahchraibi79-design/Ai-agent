@@ -9,7 +9,7 @@ within 20 seconds, with one thumb.
 | id | Name in the UI | Rules |
 |---|---|---|
 | `free` | Descente libre | any piste or off-piste, no clock; score for speed, carving, jumps, close passes, linked turns; other skiers on the slope |
-| `sl` `gs` `dh` | Slalom, Géant, Descente | start hut, countdown beeps, gates, splits against record/gold, missed gate = +2 s penalty (three misses in a row = disqualified, restart offered), finish area, medal |
+| `sl` `gs` `dh` | Slalom, Géant, Descente | start hut, countdown beeps, gates, splits against record/gold, missed gate = +2 s penalty (five misses in a row = disqualified, three when the help is under 0.5; restart offered), finish area, medal |
 | `park` | Freestyle | snowpark: spins, flips, grabs, combo multiplier, landing quality, score and medals |
 | `avalanche` | Avalanche | start above a breaking slab, outrun a roaring powder front to the valley, distance and survival time |
 | `duel` | Duel | parallel race against a rival (autopilot skill) or against your own ghost |
@@ -64,14 +64,16 @@ Dynamic-Island aware, works from 320 px wide to iPad. All text in natural French
   `career.medalCount()`, `career.challenges` (3 active: `{id, text, progress, goal, done, xp}`), `career.reset()`.
 * Free skiing is marked per kilometre (`freeMedals(metres)`); a piste that joins another one carries on without a break; the record belongs to the piste where the descent began.
 * `game.replay` also has `progress` 0..1 and a writable `paused`; `game.setReplaySpeed(v)`. `game.drive({skill})` hands the current run to the autopilot. `game.transition(fn)` dips to black around fn. `game.setQuality(name)`.
-* The frame-time governor (`modes/governor.js`) only scales the 3D picture (`post.setSize`), never the canvas, and only when the quality setting is `auto`.
+* Races and park show a restart arrow under the pause button (one tap; the second try has a two-beat countdown). `RIVALS[].patience` = seconds of lead after which an amateur rival waits.
+* The frame-time governor (`modes/governor.js`) scales the 3D picture (`post.setSize`), never the canvas, and slows down what costs bandwidth (`THRIFT`: light rays, painting of the tracks, widest shadow cascade), only when the quality setting is `auto`. Never let it change something that needs new shader pipelines (MSAA).
+* The tier of `auto` comes from `core/quality.js`: model, memory and crashes told by the app (`tierOf`), or in a browser the number of cores and whether the page was killed during a game.
 * `catalog.js` exports `MODES`, `MOUNTAINS`, `DISCIPLINES`, `SKI_SETS`, `RIVALS`, `MEDALS`, `TIMES`, `WEATHERS`, all plain data with French names.
 
 ## Interface: notes for the other owners (owner: ui)
 * `ui/ui.js` boots, owns the screens (`ui/screens/*`, factories `(ui, params) -> {root, enter, leave, update, back, key}`), and runs the flows: `ui.play(patch)` selects, loads if needed and starts;
   `ui.pause()`, `ui.resume()`, `ui.restart()`, `ui.quit()`, `ui.go(name)`, `ui.back()`, `ui.toast(text)`. `ui.update(dt)` comes after the simulation and before the picture, so a screen may place the camera
   (`ui/stage.js`: garage and photo orbit; `ui/panorama.js`: home belvedere, alternating with the TV cameras).
-* Controls: `core/input.js` merges keyboard, gamepad, touch (`ui/touch.js`) and tilt. In the air the same thumbs do tricks: `input.airborne` is set by the UI every frame. `flip` + = nose up = pull back.
+* Controls: `core/input.js` merges keyboard, gamepad, touch (`ui/touch.js`) and tilt. `Input.update()` calls `reader.sample(dt)` (the touch layer) right before the physics; `Touch.update()` only draws. How the thumb is read and why: `docs/FEEL.md`. In the air the same thumbs do tricks: `input.airborne` is set by the UI every frame. `flip` + = nose up = pull back.
   Grab names sent: `safety mute japan nose tail`. `input.source` = last device used (`touch|keyboard|gamepad`), it drives hints and the visible focus.
 * Baked menu data, from the maps only: `node tools/ui/bake.mjs` (relief pictures, elevation profiles, home viewpoint; run it after any change of `assets/maps`, `tests/ui.test.mjs` fails when it is stale),
   then `node tools/ui/stills.mjs` (splash and mountain pictures, taken in the game; run it when the look changes). Splash and first home shot are the same viewpoint.

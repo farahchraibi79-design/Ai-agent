@@ -37,7 +37,7 @@ export class AvalancheMode extends Mode {
     super.update(dt); const g = this.game, s = g.physics.state, w = this.path.project(s.pos.x, s.pos.z, this.where.index, this.where), st = this.st, P = this.pursuit; if (w.dist > 90) this.path.project(s.pos.x, s.pos.z, -1, w);
     if (this.shot) this.#intro(dt, s, w);
     if (P.released) st.t += dt;
-    if (P.released && !this.holding) { const along = Math.max(0, s.vel.x * Math.sin(w.heading) - s.vel.z * Math.cos(w.heading)); P.update(dt, w.s, along / Math.max(0.6, Math.cos(Math.atan(this.#slope(w)))), Math.max(0, frontLead(w.lateral - st.axis, st.t)) * clamp01(st.t / 6)); } else if (P.released) { P.v = damp(P.v, 9, 0.8, dt); P.s += P.v * dt * 0.35; }
+    if (P.released && !this.holding) { const along = Math.max(0, s.vel.x * Math.sin(w.heading) - s.vel.z * Math.cos(w.heading)); P.update(dt, w.s, along / Math.max(0.6, Math.cos(Math.atan(this.#slope(w)))), Math.max(0, frontLead(w.lateral - st.axis, st.t)) * clamp01(st.t / 6), smoothstep(0.35, 0.8, s.tuck) * (1 - smoothstep(0.5, 0.9, Math.abs(s.edge)))); } else if (P.released) { P.v = damp(P.v, 9, 0.8, dt); P.s += P.v * dt * 0.35; }
     if (this.caught) this.buried = Math.min(1, this.buried + dt * 1.6);
     st.s = P.s; st.v = P.v; st.axis = damp(st.axis, w.lateral, 0.6, dt); st.danger = P.danger; st.heading = w.heading; st.playerV = s.speed; st.live = !P.spent; st.buried = this.buried; this.fx.update(dt, st); const x = this.extra; x[0] = P.s; x[1] = P.v; x[2] = P.danger; x[3] = st.t; x[4] = this.buried; x[5] = P.spent ? 0 : 1;
     this.#feel(dt, s, P); if (this.shotEnd !== undefined) this.#outro(dt, s, w); if (this.over || this.holding) return;

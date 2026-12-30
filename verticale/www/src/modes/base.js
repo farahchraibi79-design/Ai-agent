@@ -32,7 +32,7 @@ export class Mode {
     const bus = this.ctx.bus, on = (type, fn) => this.off.push(bus.on(type, (p = {}) => { if (!p.replay && this.game.phase !== 'replay' && this.game.phase !== 'photo') fn.call(this, p); }));
     on('land', this.onLand); on('crash', (e) => { if (!this.over) this.stats.crashes++; this.onCrash(e); }); on('recover', this.onRecover); on('takeoff', this.onTakeoff); this.on = on;
   }
-  exit() { for (const f of this.off) f(); this.off.length = 0; if (this.over && !this.game.demo) this.ctx.input.override = null; }
+  exit() { for (const f of this.off) f(); this.off.length = 0; this.game.physics.way = null; if (this.over && !this.game.demo) this.ctx.input.override = null; }
   onLand() {} onCrash() {} onRecover() {} onTakeoff() {}
 
   /** Snow under the skis: what the time of day and the weather made of it. Race courses are prepared, so they vary less. */
@@ -41,10 +41,12 @@ export class Mode {
     return { ice: s.ice * k * (weather === 'snow' ? 0.3 : 1), slush: s.slush * k * (weather === 'snow' ? 0 : 1), fresh: weather === 'snow' ? 0.6 * k : 0 };
   }
   /** Places the skier and equips him. */
-  place(x, z, heading, speed = 0) { const g = this.game, set = find(SKI_SETS, this.opts.skis), ski = set?.ski ?? this.defaultSki ?? 'allmountain'; g.physics.configure?.({ ski, assist: g.settings.assist, snow: this.snow() }); g.physics.reset(x, z, heading, speed); this.skis = set?.id ?? ski; }
+  place(x, z, heading, speed = 0) { const g = this.game, set = find(SKI_SETS, this.opts.skis), ski = set?.ski ?? this.defaultSki ?? 'allmountain'; g.physics.configure?.({ ski, assist: g.settings.assist, snow: this.snow() }); g.physics.reset(x, z, heading, speed); g.physics.way = this.way(); this.skis = set?.id ?? ski; }
+  /** What the help of the physics may know (physics/help.js): the piste here, the gates in a race. `keep` 0..1 = how much the piste holds him. */
+  way() { const m = this; return { get path() { return m.path; }, gates: null, next: null, keep: 1 }; }
 
   /** Holds the skier for n seconds, then calls onGo(). */
-  startCountdown(n = 3) {
+  startCountdown(n = this.opts.restarted ? 2 : 3) {                                                // shorter when he tries again
     if (this.opts.skipCountdown || n <= 0) { this.countdown = 0; this.go(); return; }
     this.count = n; this.countdown = n + 0.7; this.beep = n + 1; this.holding = true; this.ready = null; this.game.setPhase('countdown');
   }

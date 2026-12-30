@@ -12,10 +12,11 @@
  */
 import * as THREE from 'three';
 import { clamp, clamp01, damp, lerp, rng, smoothstep } from '../core/math.js';
+import { shared } from '../core/textures.js';
+import { WEATHER } from '../world/sky/presets.js';
 import { PLUME_VERTEX, PLUME_FRAGMENT, FLAKE_VERTEX, FLAKE_FRAGMENT, DRIFT_VERTEX, DRIFT_FRAGMENT } from './shaders.js';
 
 const STRIDE = 16, PATCH = 128, FAR = 3600;
-const BASE = new URL('../../assets/fx/', import.meta.url).href;
 const PLUME = 0, CLING = 1, SOLID = 2, SHADOW = 3;               // iD.w: kind + 0..0.95 share of sunlight lost inside the plume
 const rand = rng(20260), sym = () => rand() * 2 - 1, bell = () => (rand() + rand() + rand()) * 0.6667 - 1;
 const F = new THREE.Vector3(), R = new THREE.Vector3(), N = new THREE.Vector3(), P = new THREE.Vector3(), V = new THREE.Vector3(), Q = new THREE.Vector3(), C = new THREE.Color();
@@ -31,8 +32,7 @@ export class Particles {
 
   async init() {
     const { ctx } = this, { quality, scene, materials } = ctx, q = quality.particles ?? 1; this.q = q;
-    const load = new THREE.TextureLoader(), tex = (n) => load.loadAsync(BASE + n).then((t) => { t.colorSpace = THREE.NoColorSpace; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; return t; }).catch((e) => { console.warn('particles', n, e?.message); const t = new THREE.DataTexture(new Uint8Array([200, 200, 40, 255]), 1, 1); t.needsUpdate = true; return t; });
-    [this.mapA, this.mapB] = await Promise.all([tex('snow_a.webp'), tex('snow_b.webp')]);
+    const tex = (n) => shared(ctx.renderer, `fx/${n}`, { encode: 'rgb', picture: { kind: 'rgba', size: quality.tier === 'low' ? 512 : 0, urls: [`fx/${n}.webp`], flip: true } }); this.mapA = tex('snow_a'); this.mapB = tex('snow_b');
 
     this.patch = new Float32Array(PATCH * PATCH); this.patchTex = new THREE.DataTexture(this.patch, PATCH, PATCH, THREE.RedFormat, THREE.FloatType); this.pcx = this.pcz = NaN;
     this.n = Math.round(clamp(3000 * q, 900, 4500)); this.head = 0; this.pending = 0; this.backlog = 0; this.lastDeath = 0;
@@ -53,7 +53,7 @@ export class Particles {
     this.plume = mesh(g, material(PLUME_VERTEX, PLUME_FRAGMENT, 'snow-plume'), 20);
 
     // Falling flakes, or ice crystals on a clear cold morning.
-    const weather = ctx.env.weather, snowing = weather === 'snow' || (ctx.env.snowfall ?? 0) > 0.01, crystal = !snowing && ctx.env.time === 'morning' && weather === 'clear', r = rng(7), rnd4 = (n) => { const a = new Float32Array(n * 4); for (let i = 0; i < a.length; i++) a[i] = r(); return new THREE.InstancedBufferAttribute(a, 4); };
+    const weather = ctx.env.weather, snowing = (WEATHER[weather]?.snowfall ?? 0) > 0.01, crystal = !snowing && ctx.env.time === 'morning' && weather === 'clear', r = rng(7), rnd4 = (n) => { const a = new Float32Array(n * 4); for (let i = 0; i < a.length; i++) a[i] = r(); return new THREE.InstancedBufferAttribute(a, 4); };
     if (snowing || crystal) {
       const sheets = snowing ? Math.round(520 * q) : 0, count = snowing ? sheets + Math.round(clamp(4200 * q, 1600, 5200)) : Math.round(520 * Math.max(0.6, q)), h = new THREE.InstancedBufferGeometry();
       h.setAttribute('position', new THREE.BufferAttribute(quad, 3)); h.setIndex([0, 1, 2, 0, 2, 3]); h.setAttribute('iR', rnd4(count)); h.instanceCount = count;
@@ -64,6 +64,7 @@ export class Particles {
     d.setAttribute('position', new THREE.BufferAttribute(new Float32Array(dp), 3)); d.setIndex(di); d.instanceCount = Math.round(clamp(520 * q, 200, 700)); d.setAttribute('iR', rnd4(d.instanceCount));
     this.drift = mesh(d, material(DRIFT_VERTEX, DRIFT_FRAGMENT, 'snow-drift', { uAmount: this.driftAmount = { value: 0 } }), 19);
 
+    ctx.warm?.([this.plume, this.flakes, this.drift].filter(Boolean)); await Promise.all([ctx.load.map, ctx.load.lit, this.mapA.ready, this.mapB.ready]);
     this.#findRidges(); this.#light(); this.lightAge = 0;
     const on = (e, f) => this.off.push(ctx.bus.on(e, f));
     on('land', (e) => this.#land(e)); on('crash', (e) => this.#crash(e)); on('pole', (e) => this.#pole(e)); on('gatehit', (e) => this.#gate(e));
@@ -308,6 +309,6 @@ export class Particles {
   dispose() {
     for (const f of this.off) f(); this.off.length = 0; this.ready = false; this.emitters.length = 0; this.main = null;
     for (const m of [this.plume, this.flakes, this.drift]) if (m) { this.ctx.scene.remove(m); m.geometry.dispose(); m.material.dispose(); }
-    this.plume = this.flakes = this.drift = null; this.mapA?.dispose(); this.mapB?.dispose(); this.patchTex?.dispose();
+    this.plume = this.flakes = this.drift = null; this.patchTex?.dispose();
   }
 }

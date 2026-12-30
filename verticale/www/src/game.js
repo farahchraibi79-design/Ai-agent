@@ -4,14 +4,20 @@
  */
 import * as THREE from 'three';
 import { Bus } from './core/bus.js';
-import { loadMap, Obstacles } from './core/map.js';
+import { Obstacles } from './core/map.js';
+import { openMountain, release } from './core/mountain.js';
+import { closePool } from './core/pool.js';
+import './core/gltf.js';
+import { Warmup } from './core/warmup.js';
+import { thriftyShadows } from './world/sky/casters.js';
+import { report, span, timed } from './core/perf.js';
 import { Materials } from './core/materials.js';
 import { Post } from './core/post.js';
 import { Input } from './core/input.js';
 import { Audio } from './core/audio.js';
 import { native } from './core/native.js';
 import { storage } from './core/storage.js';
-import { pickQuality, TIERS } from './core/quality.js';
+import { guard, pickQuality, TIERS } from './core/quality.js';
 import { lightUniforms } from './world/sky/uniforms.js';
 import { Sky } from './world/sky.js';
 import { Terrain } from './world/terrain.js';
@@ -25,24 +31,29 @@ import { Skier } from './player/skier.js';
 import { CameraRig } from './player/cameraRig.js';
 import { createAutopilot } from './player/autopilot.js';
 import { createMode } from './modes/index.js';
-import { Governor } from './modes/governor.js';
+import { Governor, THRIFT } from './modes/governor.js';
 import { Recorder } from './modes/recorder.js';
 import { Replay } from './modes/replay.js';
+import { AvalancheFx } from './modes/avalancheFx.js';
 import { clamp, damp } from './core/math.js';
 
 const STEP = 1 / 120;
+/** Share of each step in the loading bar, from measured times. */
+const WEIGHT = { map: 26, sky: 6, terrain: 12, tracks: 2, vegetation: 6, rocks: 2, props: 8, particles: 1, skier: 9, programs: 22, draw: 6 };
+function progress(f) { const done = {}; let top = 0; return (k, part = 1) => { done[k] = part; let s = 0; for (const q in done) s += done[q] * (WEIGHT[q] ?? 0); f((top = Math.max(top, Math.min(0.99, s / 100)))); }; }
 const SETTINGS = { control: 'thumb', assist: 0.6, camera: 'chase', quality: 'auto', motion: false };
 
 export class Game {
   constructor(canvas, params) {
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' });
     renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
     const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 1, 0.1, 90000);
     const V = (x = 0, y = 0, z = 0) => ({ value: new THREE.Vector3(x, y, z) });
     const u = { uTime: { value: 0 }, uFocus: V(), uWind: V(2, 0, 1), ...lightUniforms() };
     this.ctx = { game: this, params, renderer, scene, camera, u, storage, native, bus: new Bus(), quality: pickQuality(params), materials: new Materials(u),
-      env: { time: 'noon', weather: 'clear', sunDir: new THREE.Vector3(0, 1, 0) }, focus: new THREE.Vector3(), input: new Input(), map: null };
-    this.ctx.audio = new Audio(this.ctx); this.ctx.post = new Post(this.ctx); this.rig = new CameraRig(this.ctx);
+      env: { time: 'noon', weather: 'clear', sunDir: new THREE.Vector3(0, 1, 0) }, focus: new THREE.Vector3(), input: new Input(), map: null, load: null, /** Called with (renderer, camera) just before the scene is drawn. */ beforeRender: [] };
+    scene.onBeforeRender = (r, _scene, cam) => { for (const f of this.ctx.beforeRender) f(r, cam); };
+    this.ctx.audio = new Audio(this.ctx); this.ctx.post = new Post(this.ctx); this.rig = new CameraRig(this.ctx); this.warmup = new Warmup(this.ctx); this.ctx.warm = (objects) => this.warmup.add(objects);
     this.systems = []; this.mode = null; this.world = null; this.phase = 'menu'; this.demo = false; this.paused = false; this.asleep = false; this.timeScale = 1; this.last = 0; this.dirty = true;
     this.fx = { speed: 0, impact: 0, focus: null, fade: 0 }; this.settings = { ...SETTINGS, ...storage.get('settings', null) }; this.cut = null; this.slow = null; this.replay = null; this.lastRun = null; this.loading = null; this.ticket = 0;
     this.recorder = new Recorder({ hz: 40, seconds: 240, extra: 6 }); this.canReplay = false; this.governor = new Governor(); this.#wire(); addEventListener('resize', () => this.resize()); addEventListener('orientationchange', () => setTimeout(() => this.resize(), 250)); this.resize();
@@ -56,7 +67,7 @@ export class Game {
     bus.on('settings', ({ key, value }) => { this.settings = { ...this.settings, [key]: value }; if (key === 'quality') this.setQuality(value); if (key === 'assist') this.physics?.configure?.({ assist: value }); if (key === 'camera' && this.phase === 'run') this.rig.setMode(value); });
     // Everything worth seeing again goes on the tape.
     for (const type of ['takeoff', 'land', 'crash', 'gatehit', 'trick', 'near', 'turn', 'pole', 'gate']) bus.on(type, (p = {}) => { if (!p.replay && this.taping) this.recorder.event(type, p); });
-    renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; this.pause(true); }); renderer.domElement.addEventListener('webglcontextrestored', () => { this.lost = false; this.dirty = true; this.resize(true); });
+    renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; this.pause(true); }); renderer.domElement.addEventListener('webglcontextrestored', () => location.reload());      // the textures have left the memory of the page: start afresh, progress is saved
   }
   #power(p) { this.hot = p?.thermal === 'serious' || p?.thermal === 'critical'; this.governor.target = p?.lowPower || this.hot ? 1 / 30 : 1 / 60; if (this.hot && this.governor.level < 2) { this.governor.level = 2; this.resize(true); } }
   get cameraMode() { return this.modeCamera ?? this.settings.camera ?? 'chase'; }
@@ -67,7 +78,7 @@ export class Game {
   resize(force = false) {
     const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight), { renderer, camera, quality, post } = this.ctx, k = this.settings.quality === 'auto' ? this.governor.scale : 1, dpr = Math.min(devicePixelRatio || 1, quality.maxDpr) * quality.scale, size = `${w}|${h}|${dpr}`;
     if (force || this.size !== size) { this.size = size; renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
-    post.setSize(w, h, dpr * k); this.dirty = true;       // the governor only scales the 3D picture; the canvas keeps its size, so a change never blinks
+    post.setSize(w, h, dpr * k); this.dirty = true; const t = this.settings.quality === 'auto' ? this.governor.thrift : THRIFT[0]; post.shaftsOff = !t.shafts; if (this.ctx.tracks) this.ctx.tracks.pace = t.trackPace; if (this.ctx.sky?.shadows) this.ctx.sky.shadows.pace = t.farShadows;       // the governor only scales the 3D picture; the canvas keeps its size, so a change never blinks
   }
   /** 'auto' or a tier name. Resolution and post effects change at once, geometry density with the next mountain. */
   setQuality(name) { this.settings = { ...this.settings, quality: name }; Object.assign(this.ctx.quality, TIERS[name] ?? pickQuality(new URLSearchParams())); this.governor.level = 0; this.governor.blocked = false; this.governor.settle(); this.resize(true); this.ctx.bus.emit('quality', { tier: this.ctx.quality.tier }); }
@@ -79,18 +90,39 @@ export class Game {
     const ticket = ++this.ticket; if (this.loading) await this.loading.catch(() => {}); if (ticket !== this.ticket) return; this.loading = this.#load(id, time, weather, onProgress); try { await this.loading; } finally { this.loading = null; }
   }
   async #load(id, time, weather, onProgress) {
-    this.unloadWorld(); const ctx = this.ctx; Object.assign(ctx.env, { time, weather });
-    ctx.map = await loadMap(id, (p) => onProgress(p * 0.6)); ctx.obstacles = new Obstacles();
-    const make = { sky: Sky, terrain: Terrain, tracks: Tracks, vegetation: Vegetation, rocks: Rocks, props: Props, particles: Particles }, total = Object.keys(make).length + 1; let n = 0;
-    for (const [k, C] of Object.entries(make)) { ctx[k] = new C(ctx); this.systems.push(ctx[k]); await ctx[k].init(); onProgress(0.6 + (0.38 * ++n) / total); }
-    this.quiet = new Bus(); this.physics = new SkierPhysics(ctx.map, ctx.obstacles, ctx.bus); ctx.player = this.physics.state;
-    this.skier = new Skier(ctx, { outfit: storage.get('outfit', 0) }); await this.skier.init(); this.world = { id, time, weather };
-    // The menu backdrop makes snow fly and leaves tracks, but it neither vibrates nor counts: its events carry replay: true.
-    const emit = this.quiet.emit.bind(this.quiet); this.quiet.emit = (type, p) => { emit(type, p); ctx.bus.emit(type, { ...p, replay: true }); };
-    this.governor.settle(); onProgress(1);
+    const ctx = this.ctx, { env } = ctx, same = this.world?.id === id, end = span('world'), step = progress(onProgress); if (same) this.#leaveEnvironment(); else this.unloadWorld(); Object.assign(env, { time, weather }); this.world = null;
+    // The mountain itself, unless it is already there: its promises are shared with the systems, which build themselves side by side.
+    let known; const m = same ? null : openMountain(id, ctx.quality), load = (ctx.load = same ? { map: Promise.resolve(ctx.map), json: Promise.resolve(ctx.map.json), nature: Promise.resolve() } : { ...m }); load.sunDir = new Promise((ok) => { known = ok; }); load.sunKnown = known;
+    if (!same) { ctx.obstacles = new Obstacles(); load.map = m.map.then((map) => { step('map'); return (ctx.map = map); }); load.nature = m.nature.then((n) => { ctx.obstacles.bulk(n.obstacles); return n; }); }
+    const jobs = [], start = (k, C) => { const s = (ctx[k] = new C(ctx)); this.systems.push(s); const p = timed(k, () => s.init()).then(() => step(k)); jobs.push(p); return p; };
+    load.lit = start('sky', Sky); if (same) jobs.push(timed('relight', () => ctx.terrain.relight()).then(() => step('terrain'))); else { start('terrain', Terrain); start('tracks', Tracks); start('vegetation', Vegetation); start('rocks', Rocks); } start('props', Props); start('particles', Particles);
+    if (!same) { this.skier = new Skier(ctx, { outfit: storage.get('outfit', 0) }); jobs.push(timed('skier', () => this.skier.init()).then(() => { thriftyShadows(ctx, this.skier); step('skier'); })); }
+    try { await Promise.all(jobs); } catch (e) { await Promise.allSettled(jobs); this.unloadWorld(); throw e; } if (m) release(m); closePool();
+    if (!same) { this.quiet = new Bus(); this.physics = new SkierPhysics(ctx.map, ctx.obstacles, ctx.bus); ctx.player = this.physics.state;
+      // The menu backdrop makes snow fly and leaves tracks, but it neither vibrates nor counts: its events carry replay: true.
+      const emit = this.quiet.emit.bind(this.quiet); this.quiet.emit = (type, p) => { emit(type, p); ctx.bus.emit(type, { ...p, replay: true }); }; }
+    // Every program, then one picture of everything, so that nothing is compiled or uploaded once the player is on his skis.
+    const compile = span('programs'); this.warmup.add([ctx.scene]); await this.warmup.finish((p) => step('programs', p)); compile(); const draw = span('first draw'); await this.#rehearse(); draw(); step('draw');
+    this.world = { id, time, weather }; this.governor.settle(); end(); onProgress(1); if (!ctx.params.has('shot')) { guard.playing(true); if (!this.spared) { this.spared = true; setTimeout(() => this.#spare().catch((e) => console.warn('spare', e)), 6000); } }
   }
+  /** Programs that only a mode or a photograph needs, compiled in the background once the menu is there. */
+  async #spare() {
+    const { ctx } = this; if (this.loading || !this.world) { this.spared = false; return; } const fx = new AvalancheFx(ctx, null); try { await fx.init(); if (this.loading) return; ctx.warm([...fx.group.children, ...ctx.post.spare.map((m) => new THREE.Mesh(ctx.post.quad.geometry, m))]); await this.warmup.finish(); } finally { fx.dispose(); }
+  }
+  /** Draws the world once from the top of a run, into a corner of the picture, with everything that may appear later. */
+  async #rehearse() {
+    const { ctx } = this, p = ctx.map.json.pistes[0]?.points, [a, b] = p ? [p[2] ?? p[0], p[6] ?? p[p.length - 1]] : [[0, 0], [0, 100]]; this.physics.reset(a[0], a[1], (Math.atan2(b[0] - a[0], a[1] - b[1]) * 180) / Math.PI, 0); const s = this.physics.state;
+    ctx.focus.copy(s.pos); ctx.camera.position.set(s.pos.x + (a[0] - b[0]) * 0.05, s.pos.y + 3, s.pos.z + (a[1] - b[1]) * 0.05); ctx.camera.lookAt(b[0], ctx.map.height(b[0], b[1]), b[1]); ctx.camera.updateMatrixWorld(); this.skier.setVisible(true); this.skier.update(1 / 60, s); for (const q of this.systems) q.update(1 / 60, s);
+    await this.warmup.draw(() => this.render(1 / 60));
+  }
+  /** What depends on the hour and the weather goes; the ground, the forest and the skier stay. */
+  #leaveEnvironment() {
+    this.#leaveRun(); for (const k of ['sky', 'props', 'particles']) { const s = this.ctx[k]; this.systems.splice(this.systems.indexOf(s), 1); try { s.dispose(); } catch (e) { console.error(e); } } this.ctx.tracks.clear();
+  }
+  #leaveRun() { this.stopReplay(true); this.mode?.exit(); this.mode = null; this.demo = false; this.lastRun = null; this.canReplay = false; this.taping = false; }
   unloadWorld() {
-    this.stopReplay(true); this.mode?.exit(); this.mode = null; this.demo = false; this.lastRun = null; this.canReplay = false; this.taping = false; this.skier?.dispose(); this.skier = null; this.physics = null; this.ctx.player = null; this.world = null;
+    guard.playing(false);
+    this.#leaveRun(); this.skier?.dispose(); this.skier = null; this.physics = null; this.ctx.player = null; this.world = null;
     for (const s of this.systems.reverse()) try { s.dispose(); } catch (e) { console.error(e); } this.systems = []; this.ctx.map = null; this.ctx.renderer.renderLists.dispose();
   }
 

@@ -1,7 +1,8 @@
 /** Loads the baked prop models and the two PBR texture arrays (assets/props, produced by tools/props). */
 import * as THREE from 'three';
+import { file } from '../../core/mountain.js';
+import { shared } from '../../core/textures.js';
 
-const DIR = new URL('../../../assets/props/', import.meta.url).href;
 export const LAYERS = 14;
 let models = null;       // parsed once, shared by every mountain (about 3 MB of plain arrays)
 
@@ -9,9 +10,7 @@ let models = null;       // parsed once, shared by every mountain (about 3 MB of
 export function loadModels() { return models ??= parse().catch((e) => { models = null; throw e; }); }
 
 async function parse() {
-  const res = await fetch(`${DIR}models.bin`); if (!res.ok) throw new Error('models.bin');
-  let buf = await res.arrayBuffer();
-  if (new Uint8Array(buf, 0, 2)[0] === 0x1f) buf = await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  const buf = await file('props/models.bin');
   const hl = new Uint32Array(buf, 0, 1)[0], head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl))), at = 4 + hl, out = {};
   for (const [name, e] of Object.entries(head)) {
     const [p, q, u, t, m, x, extra] = e.o, n = e.n;
@@ -24,28 +23,16 @@ async function parse() {
         g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(buf, at + q, n * 4), 4, true)); g.setAttribute('uv', new THREE.BufferAttribute(U, 2));
         g.setAttribute('aTint', new THREE.BufferAttribute(new Uint8Array(buf, at + t, n * 4), 4, true)); g.setAttribute('aMat', new THREE.BufferAttribute(new Uint8Array(buf, at + m, n * 4), 4, false));
         if (extra !== undefined) { const b = new Int16Array(buf, at + extra, n * 3), B = new Float32Array(n * 3); for (let i = 0; i < B.length; i++) B[i] = b[i] * e.s; g.setAttribute('aPose', new THREE.BufferAttribute(B, 3)); }
-        g.setIndex(new THREE.BufferAttribute(I, 1)); g.computeBoundingSphere(); g.computeBoundingBox(); return g;
+        g.setIndex(new THREE.BufferAttribute(I, 1)); g.computeBoundingSphere(); return g;
       },
     };
   }
   return out;
 }
 
-const image = (url) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error(url)); i.src = url; });
-
-/** Splits a vertical strip of square tiles into a mipmapped, repeating texture array. */
-async function strip(file, size, srgb, aniso) {
-  const img = await image(DIR + file), c = document.createElement('canvas'); c.width = c.height = size;
-  const g = c.getContext('2d', { willReadFrequently: true }), S = img.width, data = new Uint8Array(size * size * 4 * LAYERS);
-  g.imageSmoothingQuality = 'high';
-  for (let k = 0; k < LAYERS; k++) { g.drawImage(img, 0, k * S, S, S, 0, 0, size, size); data.set(g.getImageData(0, 0, size, size).data, k * size * size * 4); }
-  const t = new THREE.DataArrayTexture(data, size, size, LAYERS); t.format = THREE.RGBAFormat; t.type = THREE.UnsignedByteType; if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = aniso; t.needsUpdate = true;
-  t.onUpdate = () => { t.image.data = null; t.onUpdate = null; };          // the CPU copy is not needed once it is on the GPU
-  return t;
-}
-export async function loadTextures(ctx) {
-  const s = ctx.quality.tier === 'low' ? 256 : 512, a = Math.min(4, ctx.renderer.capabilities.getMaxAnisotropy());
-  const [albedo, surface] = await Promise.all([strip('albedo.webp', s, true, a), strip('surface.webp', ctx.quality.tier === 'ultra' ? 512 : 256, false, a)]);
-  return { albedo, surface, dispose() { albedo.dispose(); surface.dispose(); } };
+/** The two texture arrays (LAYERS square tiles): colour, and normal xy + roughness. Shared by every mountain. */
+export function loadTextures({ renderer, quality }) {
+  const low = quality.tier === 'low', opt = { layers: LAYERS, repeat: true, anisotropy: 4 };
+  const albedo = shared(renderer, 'props/albedo', { ...opt, srgb: true, encode: 'rgb', picture: { kind: 'strip', size: low ? 256 : 512, urls: ['props/albedo.webp'] } }), surface = shared(renderer, 'props/surface', { ...opt, encode: 'rgb', picture: { kind: 'strip', size: quality.tier === 'ultra' ? 512 : 256, urls: ['props/surface.webp'] } });
+  return { albedo, surface, ready: Promise.all([albedo.ready, surface.ready]) };
 }

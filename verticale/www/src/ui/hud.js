@@ -23,8 +23,8 @@ export class Hud {
     // speed
     this.speed = s('v'); this.arc = svgEl('path', { d: 'M12.79 55.21A30 30 0 1 1 55.21 55.21', class: 'val', 'stroke-dasharray': `${ARC} 400`, 'stroke-dashoffset': ARC });
     this.gauge = d('gauge', svgEl('svg', { viewBox: '0 0 68 68', 'aria-hidden': 'true' }, svgEl('path', { d: 'M12.79 55.21A30 30 0 1 1 55.21 55.21', class: 'trk' }), this.arc), this.speed, s('u', 'km/h')); this.alt = d('alt');
-    this.pauseBtn = el('button.pausebtn', { 'aria-label': 'Pause', onclick: () => ui.pause() }, icon('pause'));
-    this.corner = d('corner', this.gauge, this.pauseBtn, this.alt);
+    this.pauseBtn = el('button.pausebtn', { 'aria-label': 'Pause', onclick: () => ui.pause() }, icon('pause')); this.retryBtn = el('button.pausebtn.retry', { 'aria-label': 'Recommencer', onclick: () => ui.restart() }, icon('retry'));      // races and park: one tap and he is back at the start
+    this.corner = d('corner', this.gauge, this.pauseBtn, this.alt, this.retryBtn);
     // descent line
     this.dot = el('i.dot'); this.done = el('i.done'); this.ticks = el('div.ticks'); this.line = d('fall', this.done, this.ticks, this.dot);
     // call-outs
@@ -46,7 +46,7 @@ export class Hud {
   update(dt, h, s) {
     if (!h) return;
     // clock: tenths while running, hundredths once stopped
-    const hasTime = h.time != null; flag(this.bug, 'timed', hasTime);
+    const hasTime = h.time != null; flag(this.bug, 'timed', hasTime); flag(this.retryBtn, 'on', hasTime && h.time > 2 && h.phase === 'run' && h.gap == null);
     if (hasTime) { const fin = h.phase === 'finished', k = fin ? h.time : Math.floor(h.time * 10 + 1e-6); if (k !== this.tenth) { this.tenth = k; text(this.clock, fmt.time(h.time, fin ? 2 : 1)); } }
     const pen = h.penalty > 0; flag(this.penalty, 'on', pen); if (pen) text(this.penalty, `+${h.penalty}`);
     const hasScore = h.score != null; flag(this.scoreRow, 'on', hasScore); if (hasScore) { const v = Math.round(h.score); if (v !== this.scoreV) { this.scoreV = v; text(this.score, fmt.int(v)); } const c = h.combo > 1; flag(this.combo, 'on', c); if (c && h.combo !== this.comboV) { this.comboV = h.combo; text(this.combo, `×${Number.isInteger(h.combo) ? h.combo : fmt.dec(h.combo)}`); } }

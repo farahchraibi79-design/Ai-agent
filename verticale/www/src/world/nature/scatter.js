@@ -4,8 +4,9 @@
  * nothing is allocated per frame. Shader side: SCATTER_PARS, fetchInstance().
  */
 import * as THREE from 'three';
+import { DW, Store } from './store.js';
 
-const LW = 1024, DW = 512;
+const LW = 1024;
 
 export const SCATTER_PARS = /* glsl */`
 uniform highp sampler2D uInst; uniform highp usampler2D uList; uniform int uRow;
@@ -17,8 +18,10 @@ void fetchInstance() {
 
 /** Draw lists of one view. rows[i] = first row of block i, caps[i] = its capacity. */
 export class View {
+  /** First row of each block. */
+  static rows(blocks) { let r = 0; return blocks.map((c) => { const y = r; r += Math.max(1, Math.ceil(c / LW)); return y; }); }
   constructor(blocks) {
-    this.rows = []; this.caps = []; let r = 0; for (const c of blocks) { const h = Math.max(1, Math.ceil(c / LW)); this.rows.push(r); this.caps.push(h * LW); r += h; }
+    this.rows = View.rows(blocks); this.caps = blocks.map((c) => Math.max(1, Math.ceil(c / LW)) * LW); const r = this.caps.reduce((a, c) => a + c / LW, 0);
     this.data = new Uint16Array(LW * r); this.count = new Int32Array(blocks.length); this.start = Int32Array.from(this.rows, (y) => y * LW);
     const t = this.texture = new THREE.DataTexture(this.data, LW, r, THREE.RedIntegerFormat, THREE.UnsignedShortType); t.internalFormat = 'R16UI'; t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.unpackAlignment = 2;
     this.key = new Float64Array(16);
@@ -27,39 +30,16 @@ export class View {
   moved(m) { let d = false; const e = m.elements, k = this.key; for (let i = 0; i < 16; i++) if (k[i] !== e[i]) { k[i] = e[i]; d = true; } return d; }
   reset() { this.count.fill(0); }
   push(b, i) { const n = this.count[b]; if (n < this.caps[b]) { this.data[this.start[b] + n] = i; this.count[b] = n + 1; } }
+  /** Instances i0..i1 (excluded) at once. */
+  run(b, i0, i1) { const n = this.count[b], k = Math.min(i1 - i0, this.caps[b] - n); if (k <= 0) return; const d = this.data, o = this.start[b] + n; for (let q = 0; q < k; q++) d[o + q] = i0 + q; this.count[b] = n + k; }
   dispose() { this.texture.dispose(); }
 }
 
-export class Scatter {
-  constructor(capacity, cell = 64) { this.cell = cell; this.n = 0; this.cap = capacity; this.f = new Float32Array(capacity * 8); this.h = new Float32Array(capacity); this.r = new Float32Array(capacity); }
-  /** tint 0..1; h, r: height and radius of the instance in metres. */
-  add(x, y, z, scale, yaw, variant, tint, sx, sz, h, r) {
-    if (this.n >= this.cap) return -1; const i = this.n++, f = this.f, o = i * 8; f[o] = x; f[o + 1] = y; f[o + 2] = z; f[o + 3] = scale; f[o + 4] = yaw; f[o + 5] = variant + Math.min(0.996, Math.max(0, tint)); f[o + 6] = sx; f[o + 7] = sz; this.h[i] = h; this.r[i] = r; return i;
-  }
-  /** Sorts by cell and uploads. */
-  finish() {
-    const { n, f, cell } = this, key = new Int32Array(n), order = new Uint32Array(n); for (let i = 0; i < n; i++) { key[i] = (Math.floor(f[i * 8 + 2] / cell) + 4096) * 8192 + Math.floor(f[i * 8] / cell) + 4096; order[i] = i; }
-    order.sort((a, b) => key[a] - key[b]); const rows = Math.max(1, Math.ceil((n * 2) / DW)), g = new Float32Array(rows * DW * 4), H = new Float32Array(n), R = new Float32Array(n), first = [];
-    for (let k = 0; k < n; k++) { const i = order[k]; for (let j = 0; j < 8; j++) g[k * 8 + j] = f[i * 8 + j]; H[k] = this.h[i]; R[k] = this.r[i]; if (!k || key[i] !== key[order[k - 1]]) first.push(k); }
-    this.f = g; this.h = H; this.r = R; first.push(n); this.first = Uint32Array.from(first); const c = this.cells = first.length - 1; this.box = new Float32Array(c * 7); // centre, half size, bounding radius
-    for (let j = 0; j < c; j++) {
-      let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9; for (let i = first[j]; i < first[j + 1]; i++) { const o = i * 8, r = R[i]; x0 = Math.min(x0, g[o] - r); x1 = Math.max(x1, g[o] + r); z0 = Math.min(z0, g[o + 2] - r); z1 = Math.max(z1, g[o + 2] + r); y0 = Math.min(y0, g[o + 1] - 1); y1 = Math.max(y1, g[o + 1] + H[i]); }
-      const b = this.box, o = j * 7; b[o] = (x0 + x1) / 2; b[o + 1] = (y0 + y1) / 2; b[o + 2] = (z0 + z1) / 2; b[o + 3] = (x1 - x0) / 2; b[o + 4] = (y1 - y0) / 2; b[o + 5] = (z1 - z0) / 2; b[o + 6] = Math.hypot(b[o + 3], b[o + 4], b[o + 5]);
-    }
-    const t = this.texture = new THREE.DataTexture(g, DW, rows, THREE.RGBAFormat, THREE.FloatType); t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true; return this;
-  }
-  cellVisible(j, planes) {
-    const b = this.box, o = j * 7; for (let k = 0; k < 6; k++) { const p = planes[k], n = p.normal; if (n.x * b[o] + n.y * b[o + 1] + n.z * b[o + 2] + p.constant < -(Math.abs(n.x) * b[o + 3] + Math.abs(n.y) * b[o + 4] + Math.abs(n.z) * b[o + 5])) return false; } return true;
-  }
-  /** Sphere around instance i against the frustum. */
-  visible(i, planes) {
-    const f = this.f, o = i * 8, h = this.h[i] * 0.5, r = Math.max(h, this.r[i]) * 1.08, x = f[o], y = f[o + 1] + h, z = f[o + 2]; for (let k = 0; k < 6; k++) { const p = planes[k], n = p.normal; if (n.x * x + n.y * y + n.z * z + p.constant < -r) return false; } return true;
-  }
-  /** Index of the instance nearest to (x, z) within r metres, or -1. */
-  nearest(x, z, r) {
-    const b = this.box, f = this.f; let best = -1, d0 = r * r; for (let j = 0; j < this.cells; j++) { const o = j * 7; if (Math.abs(b[o] - x) > b[o + 3] + r || Math.abs(b[o + 2] - z) > b[o + 5] + r) continue; for (let i = this.first[j]; i < this.first[j + 1]; i++) { const u = f[i * 8] - x, v = f[i * 8 + 2] - z, d = u * u + v * v; if (d < d0) { d0 = d; best = i; } } }
-    return best;
-  }
+export class Scatter extends Store {
+  /** From the arrays of Store.pack(). */
+  static from(data) { return Object.assign(new Scatter(0, data.cell), data).upload(); }
+  finish() { super.finish(); return this.upload(); }
+  upload() { const t = this.texture = new THREE.DataTexture(this.f, DW, this.f.length / (DW * 4), THREE.RGBAFormat, THREE.FloatType); t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true; return this; }
   dispose() { this.texture?.dispose(); }
 }
 

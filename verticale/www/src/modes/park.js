@@ -22,7 +22,7 @@ export class ParkMode extends Mode {
     return { id: 'park', name: `Freestyle ${p.name}`, discipline: 'park', piste: p.id, start: at(s0), finish: at(s1), gates: [], generated: true };
   }
   enter() {
-    super.enter(); const [x, z, h] = this.course.start; this.ctx.props.setCourse?.(this.course); this.place(x, z, h, this.opts.skipCountdown ? 3 : 0); this.air = new AirTracker(); this.combo = new Combo(); this.score = 0; this.tricks = []; this.quality = { sum: 0, n: 0 }; this.linkT = 0; this.mult = 1; this.startCountdown(3);
+    super.enter(); const [x, z, h] = this.course.start; this.ctx.props.setCourse?.(this.course); this.place(x, z, h, this.opts.skipCountdown ? 3 : 0); this.air = new AirTracker(); this.combo = new Combo(); this.score = 0; this.tricks = []; this.quality = { sum: 0, n: 0 }; this.linkT = 0; this.mult = 1; this.startCountdown();
   }
   exit() { super.exit(); this.ctx.props?.setCourse?.(null); }
   onLand(e) {

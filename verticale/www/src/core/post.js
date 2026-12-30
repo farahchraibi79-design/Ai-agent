@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three';
 import { buildLut } from './post/grade.js';
+import { discardSamples, dropDepth, overwrite } from './targets.js';
 import { DOF, DOWN, FINAL, FINAL_VERT, METER, SHAFTS, UP, VERT } from './post/shaders.js';
 
 const LOOK = { exposure: 1.1, key: 0.4, adapt: [0.92, 1.6], bloom: 0.05, vignette: 0.35, grain: 0.012, streak: 0.4, shafts: 0, grade: {} };
@@ -22,15 +23,16 @@ export class Post {
     this.u = U({ tScene: null, tBloom: null, tShafts: null, tMeter: null, uAdapt: new THREE.Vector3(), tLut: null, uPx: new THREE.Vector2(), uSun: new THREE.Vector3(), uSunTint: new THREE.Vector3(1, 1, 1), uGrain: new THREE.Vector3(), uExposure: 1, uBloom: 0.05, uSharp: 0.16, uVignette: 0.3, uFade: 1,
       uImpact: 0, uAspect: 1, uStreak: 0.4, uShaft: 0, uMotion: new THREE.Vector4(), uSkier: new THREE.Vector4(0.5, 0.5, 0.1, 0.1), uFoe: new THREE.Vector3(), uGround: new THREE.Vector3(0, 1, 0), uRayX: new THREE.Vector3(), uRayY: new THREE.Vector3(), uRayZ: new THREE.Vector3() });
     this.meter = mat(METER, { t: null, k: 1 }, { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor }); this.meterRt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }); this.snap = true; this.eye = new THREE.Vector3(); this.last = new THREE.Vector3();
-    this.dof = mat(DOF, { t: null, tDepth: null, uLens: new THREE.Vector4(), uAspect: 1 }); this.finals = new Map(); this.look = null; this.v = new THREE.Vector3(); this.n = 0; this.setLook(LOOK);
+    this.dof = mat(DOF, { t: null, tDepth: null, uLens: new THREE.Vector4(), uAspect: 1 }); this.finals = new Map(); this.look = null; this.v = new THREE.Vector3(); this.a = new THREE.Vector3(); this.b = new THREE.Vector3(); this.c = new THREE.Vector3(); this.n = 0; this.look = LOOK;
   }
-  /** Called by the sky when the time or the weather changes. */
-  setLook(look) { this.look = { ...LOOK, ...look }; this.snap = true; this.u.tLut.value?.dispose(); this.u.tLut.value = buildLut(this.look.grade); }
+  /** Called by the sky when the time or the weather changes; lut: its grading table, computed in a worker. */
+  setLook(look, lut) { this.look = { ...LOOK, ...look }; this.snap = true; this.u.tLut.value?.dispose(); this.u.tLut.value = buildLut(this.look.grade, lut); }
   setSize(w, h, dpr) {
     const W = Math.max(2, Math.floor(w * dpr)), H = Math.max(2, Math.floor(h * dpr)), q = this.ctx.quality, key = `${W}|${H}|${q.msaa}|${q.bloom}`; if (key === this.key && this.rt) return; this.key = key;
     this.#free(); this.w = W; this.h = H; const target = (x, y, o = {}) => new THREE.WebGLRenderTarget(x, y, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, ...o });
-    this.rt = target(W, H, { depthBuffer: true, samples: q.msaa, resolveDepthBuffer: false }); this.u.tScene.value = this.rt.texture; this.u.uPx.value.set(1 / W, 1 / H); this.u.uAspect.value = W / H;
+    this.rt = target(W, H, { depthBuffer: true, samples: q.msaa, resolveDepthBuffer: false }); if (q.msaa) dropDepth(this.ctx.renderer, this.rt); this.u.tScene.value = this.rt.texture; this.u.uPx.value.set(1 / W, 1 / H); this.u.uAspect.value = W / H;
     this.mips = []; if (q.bloom) { let x = W, y = H; for (let i = 0; i < 6 && Math.min(x, y) > 12; i++) { x = Math.max(1, x >> 1); y = Math.max(1, y >> 1); this.mips.push(target(x, y)); } this.shaftRt = target(Math.max(1, W >> 2), Math.max(1, H >> 2)); }
+    this.#defines();
   }
   #free() { this.rt?.dispose(); if (this.sharp) { this.sharp.depthTexture.dispose(); this.sharp.dispose(); this.blurred.dispose(); this.sharp = this.blurred = null; } this.mips?.forEach((m) => m.dispose()); this.shaftRt?.dispose(); this.rt = this.shaftRt = null; this.mips = []; }
   /** Targets of the photo lens (depth of field), only created when a picture asks for it. */
@@ -38,7 +40,12 @@ export class Post {
     if (!this.sharp) { const o = { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }; this.sharp = new THREE.WebGLRenderTarget(this.w, this.h, { ...o, samples: this.ctx.quality.msaa, depthTexture: new THREE.DepthTexture(this.w, this.h, THREE.UnsignedIntType) }); this.blurred = new THREE.WebGLRenderTarget(this.w, this.h, { ...o, depthBuffer: false }); }
     return this.sharp;
   }
-  #pass(material, target) { this.quad.material = material; this.ctx.renderer.setRenderTarget(target); this.ctx.renderer.render(this.scene, this.cam); }
+  /** blend: the pass adds to what is there. */
+  #pass(material, target, blend = false) { const r = this.ctx.renderer; this.quad.material = material; r.setRenderTarget(target); if (!blend) overwrite(r, !target); r.render(this.scene, this.cam); }
+  /** One program per tier: what changes from frame to frame is switched by uniforms. */
+  #defines() { const q = this.ctx.quality, d = [q.msaa ? 'SHARPEN' : 'FXAA']; if (this.mips.length > 2) d.push('BLOOM'); if (q.tier !== 'low') d.push('MOTION'); this.final = this.#final(d); }
+  /** Materials that only a photograph needs, for a compilation in advance. */
+  get spare() { return [this.dof]; }
   #final(defines) {
     const key = defines.join(); let m = this.finals.get(key);
     if (!m) { m = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: FINAL_VERT, fragmentShader: FINAL, uniforms: this.u, defines: Object.fromEntries(defines.map((d) => [d, 1])), depthTest: false, depthWrite: false }); this.finals.set(key, m); }
@@ -48,22 +55,21 @@ export class Post {
   render(scene, camera, dt, fx) {
     const { renderer: r, env, quality: q } = this.ctx, u = this.u, look = this.look; if (!this.rt) return; r.info.reset();
     const auto = r.autoClear, focus = fx.focus > 0 && q.tier !== 'low'; let src = this.rt; if (focus) src = this.#lens();
-    r.setRenderTarget(src); r.autoClear = true; r.render(scene, camera);
+    r.setRenderTarget(src); r.autoClear = true; r.render(scene, camera); if (!focus) discardSamples(r, src);
     if (focus) { const d = this.dof.uniforms; d.t.value = src.texture; d.tDepth.value = src.depthTexture; d.uAspect.value = this.w / this.h; d.uLens.value.set(camera.near, camera.far, fx.focus, 0.055); r.autoClear = false; this.#pass(this.dof, this.blurred); src = this.blurred; }
     u.tScene.value = src.texture;
     this.#view(camera, env, fx, dt); r.autoClear = false;
     const eye = this.eye.setFromMatrixPosition(camera.matrixWorld); if (eye.distanceTo(this.last) > 12) this.snap = true; this.last.copy(eye);
     // Exposure drifts toward the brightness of the picture, like a television camera; at once after a cut.
-    this.meter.uniforms.t.value = src.texture; this.meter.uniforms.k.value = this.snap ? 1 : 1 - Math.exp(-dt / 0.9); this.snap = false; this.#pass(this.meter, this.meterRt); u.tMeter.value = this.meterRt.texture; u.uAdapt.value.set(Math.log2(look.key / look.exposure), ...look.adapt);
-    const defs = [q.msaa ? 'SHARPEN' : 'FXAA'], bloom = this.mips.length > 2;
+    this.meter.uniforms.t.value = src.texture; this.meter.uniforms.k.value = this.snap ? 1 : 1 - Math.exp(-dt / 0.9); this.snap = false; this.#pass(this.meter, this.meterRt, true); u.tMeter.value = this.meterRt.texture; u.uAdapt.value.set(Math.log2(look.key / look.exposure), look.adapt[0], look.adapt[1]);
+    const bloom = this.mips.length > 2;
     if (bloom) {
       const M = this.mips; for (let i = 0; i < M.length; i++) { const m = i ? this.down : this.karis; m.uniforms.t.value = src.texture; m.uniforms.px.value.set(1 / src.width, 1 / src.height); this.#pass(m, M[i]); src = M[i]; }
-      const shaft = look.shafts * u.uSun.value.z; u.uShaft.value = shaft; if (shaft > 0.001) { this.shafts.uniforms.t.value = M[1].texture; this.shafts.uniforms.uSun.value.set(u.uSun.value.x, u.uSun.value.y); this.#pass(this.shafts, this.shaftRt); }
-      for (let i = M.length - 1; i > 0; i--) { this.up.uniforms.t.value = M[i].texture; this.up.uniforms.px.value.set(1 / M[i].width, 1 / M[i].height); this.up.uniforms.k.value = 0.62; this.#pass(this.up, M[i - 1]); }
-      u.tBloom.value = M[0].texture; u.tShafts.value = this.shaftRt.texture; defs.push('BLOOM');
+      const shaft = this.shaftsOff ? 0 : look.shafts * u.uSun.value.z; u.uShaft.value = shaft; if (shaft > 0.001) { this.shafts.uniforms.t.value = M[1].texture; this.shafts.uniforms.uSun.value.set(u.uSun.value.x, u.uSun.value.y); this.#pass(this.shafts, this.shaftRt); }
+      for (let i = M.length - 1; i > 0; i--) { this.up.uniforms.t.value = M[i].texture; this.up.uniforms.px.value.set(1 / M[i].width, 1 / M[i].height); this.up.uniforms.k.value = 0.62; this.#pass(this.up, M[i - 1], true); }
+      u.tBloom.value = M[0].texture; u.tShafts.value = this.shaftRt.texture;
     }
-    if (u.uMotion.value.x > 0.001) defs.push('MOTION'); if (fx.impact > 0.01) defs.push('IMPACT');
-    this.#pass(this.#final(defs), null); r.autoClear = auto;
+    this.#pass(this.final, null); r.autoClear = auto;
   }
   #view(camera, env, fx, dt) {
     const u = this.u, look = this.look, v = this.v, e = camera.matrixWorld.elements, P = camera.projectionMatrix.elements, s = this.ctx.player, x = 1 / P[0], y = 1 / P[5];
@@ -76,11 +82,11 @@ export class Post {
     this.n = (this.n + 1) % 64; u.uGrain.value.set(look.grain, (this.n * 61.7) % 97, (this.n * 37.3) % 89);
     // Motion streaks: focus of expansion, height above the snow, skier kept sharp.
     const mo = u.uMotion.value; mo.x = 0; if (!s || !(fx.speed > 0.12) || this.ctx.quality.tier === 'low' || this.ctx.motionBlur === false) return;
-    const cam = v.setFromMatrixPosition(camera.matrixWorld).clone(), sp = s.vel.length(); if (sp < 3 || cam.distanceTo(s.pos) > 30) return;
-    const d = s.vel.clone().divideScalar(sp), z = d.clone().transformDirection(camera.matrixWorldInverse), f = -z.z; if (Math.abs(f) < 0.25) return; // seen from the side: the camera pans with him
-    u.uFoe.value.set(((z.x / f) * P[0]) * 0.5 + 0.5, ((z.y / f) * P[5]) * 0.5 + 0.5, f); u.uGround.value.copy(s.normal); const height = Math.max(0.3, cam.clone().sub(s.pos).dot(s.normal));
+    const cam = this.a.setFromMatrixPosition(camera.matrixWorld), sp = s.vel.length(); if (sp < 3 || cam.distanceTo(s.pos) > 30) return;
+    const z = this.b.copy(s.vel).divideScalar(sp).transformDirection(camera.matrixWorldInverse), f = -z.z; if (Math.abs(f) < 0.25) return; // seen from the side: the camera pans with him
+    u.uFoe.value.set(((z.x / f) * P[0]) * 0.5 + 0.5, ((z.y / f) * P[5]) * 0.5 + 0.5, f); u.uGround.value.copy(s.normal); const height = Math.max(0.3, this.c.copy(cam).sub(s.pos).dot(s.normal));
     mo.set(sp * 0.011 * Math.min(1, (fx.speed - 0.12) * 2.2), height, 1, 0);
-    const c1 = s.pos.clone().addScaledVector(s.normal, 0.85), depth = Math.max(0.6, cam.distanceTo(c1)); c1.project(camera); const rad = (1.25 / depth) * P[5] * 0.5; u.uSkier.value.set(c1.x * 0.5 + 0.5, c1.y * 0.5 + 0.5, rad, rad * 1.05);
+    const c1 = this.c.copy(s.pos).addScaledVector(s.normal, 0.85), depth = Math.max(0.6, cam.distanceTo(c1)); c1.project(camera); const rad = (1.25 / depth) * P[5] * 0.5; u.uSkier.value.set(c1.x * 0.5 + 0.5, c1.y * 0.5 + 0.5, rad, rad * 1.05);
   }
   dispose() { this.#free(); this.u.tLut.value?.dispose(); this.meterRt.dispose(); for (const m of [this.meter, this.dof, this.karis, this.down, this.up, this.shafts, ...this.finals.values()]) m.dispose(); this.quad.geometry.dispose(); }
 }

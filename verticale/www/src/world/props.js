@@ -24,24 +24,26 @@ const clockText = (t) => { const c = Math.max(0, Math.floor(t * 100 + 1e-6)), m 
 export class Props {
   constructor(ctx) { this.ctx = ctx; this.group = new THREE.Group(); this.group.name = 'props'; this.course = null; this.parked = null; this.lifts = []; this.scatters = []; this.frame = 0; this.off = []; }
   async init() {
-    const { ctx } = this, { env, map } = ctx, glow = (this.glow = { value: glowLevels(env.time) }); ctx.scene.add(this.group); CHEER.value = 0.3;
-    const [models, tex, atlas] = await Promise.all([loadModels(), loadTextures(ctx), buildAtlas(ctx)]); this.tex = tex; this.atlas = atlas;
-    const names = (p) => [...new Set(Object.keys(models).map((k) => k.split('@')[0]))].filter((n) => n.startsWith('p_') === p), home = NATION[map.json.country] ?? 0;
-    this.mats = { solid: solidMaterial(ctx, tex, glow), people: peopleMaterial(ctx, tex, glow, home), print: printMaterial(ctx, atlas, glow), net: netMaterial(ctx), dye: dyeMaterial(ctx) };
-    this.batch = new PropBatch(ctx, models, this.mats.solid, names(false), 900); this.people = new PropBatch(ctx, models, this.mats.people, names(true), 480, { shadow: ctx.quality.tier !== 'low' }); nearShadowsOnly(this.people.mesh); this.group.add(this.batch.mesh, this.people.mesh);
+    const { ctx } = this, { env, load, obstacles } = ctx, glow = (this.glow = { value: glowLevels(env.time) }); CHEER.value = 0.3;
+    const json = await load.json, tex = loadTextures(ctx), [models, atlas] = await Promise.all([loadModels(), buildAtlas(ctx, json)]); this.atlas = atlas;
+    const names = (p) => [...new Set(Object.keys(models).map((k) => k.split('@')[0]))].filter((n) => n.startsWith('p_') === p), home = NATION[json.country] ?? 0;
+    this.mats = { solid: solidMaterial(ctx, tex, glow), people: peopleMaterial(ctx, tex, glow, home), print: printMaterial(ctx, atlas, glow), prints: printMaterial(ctx, atlas, glow) /* instanced: a material that serves two kinds of mesh is set up again at every change */, net: netMaterial(ctx), dye: dyeMaterial(ctx) };
+    this.batch = new PropBatch(ctx, models, this.mats.solid, names(false), 900); this.people = new PropBatch(ctx, models, this.mats.people, names(true), 480, { shadow: ctx.quality.tier !== 'low' }); nearShadowsOnly(this.people.mesh); this.group.add(this.batch.mesh, this.people.mesh); for (const b of [this.batch.mesh, this.people.mesh]) if (!b._colorsTexture) b._initColorsTexture?.();      // instances are tinted: same program from the start
+    { const g = new THREE.BufferGeometry(), M = this.mats, flat = (m) => new THREE.Mesh(g, m); for (const k of ['position', 'normal']) g.setAttribute(k, new THREE.Float32BufferAttribute(9, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(6, 2)); ctx.warm?.([this.batch.mesh, this.people.mesh, flat(M.print), new THREE.InstancedMesh(g, M.prints, 1), flat(M.net), flat(M.dye)]); }
+    const [map] = await Promise.all([load.map, load.nature, load.lit, tex.ready]); if (this.gone) return; ctx.scene.add(this.group); obstacles.log = this.added = [];      // the trees stand: nothing is built on them
     const prints = new PrintBuilder(atlas), yard = (this.yard = new Yard(ctx, models, atlas, this.batch, this.people, prints, new Wires(ctx), new Halos(ctx), new Puffs(ctx))); yard.pegs = []; yard.nation = map.json.country in NATION ? map.json.country : 'France';
     const nets = new NetBuilder(map), dye = new DyeBuilder(map), feathers = [], ownObs = [];
-    buildVillage(yard); this.scatters.push(...buildPistes(yard, this.group, this.mats.print, nets)); dressKickers(yard, dye, feathers); (map.json.lifts ?? []).forEach((l, i) => { try { this.lifts.push(new Ropeway(yard, l, i)); } catch (e) { console.warn('[props] lift', e.message); } });
+    buildVillage(yard); this.scatters.push(...buildPistes(yard, this.group, this.mats.prints, nets)); dressKickers(yard, dye, feathers); (map.json.lifts ?? []).forEach((l, i) => { try { this.lifts.push(new Ropeway(yard, l, i)); } catch (e) { console.warn('[props] lift', e.message); } });
     this.groomer = new Groomer(yard); for (const m of [prints.build(this.mats.print), nets.build(this.mats.net), dye.build(this.mats.dye)]) if (m) this.group.add(m); nets.collide(ctx.obstacles, ownObs);
     this.postSets = this.#small(nets.posts, yard.pegs, feathers, []); const level = env.time === 'night' ? 0.35 : 1;
     yard.wires.build(this.group, level); yard.halos.build(this.group); const k = ctx.u.uSkyColor?.value ?? new THREE.Vector3(0.45, 0.55, 0.7), s = ctx.u.uSunColor.value; const q = env.time === 'night' ? 0.17 : 0.09; yard.puffs.build(this.group, new THREE.Vector3(k.x * 0.8 + s.x * q, k.y * 0.8 + s.y * q * 1.05, k.z * 0.8 + s.z * q * 1.25));
     this.labels = new Labels(ctx); if (ctx.params?.get?.('labels') === '1') this.setLabels(true);
     const on = (t, f) => { const u = ctx.bus.on?.(t, f); if (typeof u === 'function') this.off.push(u); }; on('run:finish', (r) => { this.course?.finishBurst(); this.frozen = r?.time != null ? clockText(r.time + (r.penalty ?? 0)) : null; }); on('run:countdown', ({ n } = {}) => { if (n > 0) this.startWand(false); }); on('run:go', () => this.startWand(true));
-    this.update(0, null, true);
+    obstacles.log = null; this.update(0, null, true);
   }
   /** Net posts, sign poles, feather flags and nation flags of one owner (resort or course). */
   #small(posts, pegs, feathers, flags) {
-    const { ctx, atlas, group } = this, mat = this.mats.print, out = [];
+    const { ctx, atlas, group } = this, mat = this.mats.prints, out = [];
     if (posts.length || pegs.length) {
       const K = (lod) => new Kit(atlas).pole(0, 0, -0.4, 1, 0.019, 'c:orange', { seg: lod ? 4 : 7, part: 1 }).build(), base = atlas.get('c:orange'), y = atlas.get('c:yellow'), w = atlas.get('c:steel'), s = new Scatter(ctx, mat, K(0), K(1), { lod: 22, cull: 230 });
       posts.forEach((p, i) => { s.add(p[0], p[1], p[2], p[3], p[5] ? [0, 0, 0, 0] : [y.u0 - base.u0, y.v0 - base.v0, 0, 0], { sy: p[4] + 0.12, roll: Math.sin(i * 5.1) * 0.03 }); }); for (const p of pegs) s.add(p[0], p[1], p[2], 0, [w.u0 - base.u0, w.v0 - base.v0, 0, 0], { sy: p[3] ?? 1.65 }); out.push(s.build(group));
@@ -73,7 +75,7 @@ export class Props {
     this.course?.update(dt, state); this.#displays(); this.labels?.update(dt);
   }
   dispose() {
-    this.setCourse(null); for (const f of this.off) f(); for (const s of [...this.scatters, ...(this.postSets ?? [])]) s.dispose(); this.batch?.dispose(); this.people?.dispose(); this.yard?.wires.dispose(); this.yard?.halos.dispose(); this.yard?.puffs.dispose(); this.labels?.dispose();
-    this.group.traverse((o) => o.geometry?.dispose()); this.mats?.net.map.dispose(); for (const m of Object.values(this.mats ?? {})) m.dispose(); this.atlas?.texture.dispose(); this.tex?.dispose(); this.ctx.scene.remove(this.group); this.batch = null; this.yard = null;
+    this.gone = true; this.setCourse(null); for (const f of this.off) f(); for (const s of [...this.scatters, ...(this.postSets ?? [])]) s.dispose(); this.batch?.dispose(); this.people?.dispose(); this.yard?.wires.dispose(); this.yard?.halos.dispose(); this.yard?.puffs.dispose(); this.labels?.dispose();
+    this.group.traverse((o) => o.geometry?.dispose()); this.mats?.net.map.dispose(); for (const m of Object.values(this.mats ?? {})) m.dispose(); for (const o of this.added ?? []) this.ctx.obstacles.remove(o); this.ctx.scene.remove(this.group); this.batch = null; this.yard = null;
   }
 }

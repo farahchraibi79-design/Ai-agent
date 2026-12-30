@@ -16,7 +16,8 @@ export class FreeMode extends Mode {
     this.length = this.path.length; this.first = this.piste; this.planned = this.length; if (c) { this.title = c.name; this.course = c; const a = this.path.project(c.start[0], c.start[1]).s, b = this.path.project(c.finish[0], c.finish[1]).s; if (b > a + 100) { this.opts = { ...opts, from: Math.max(6, a) }; this.length = Math.min(this.length, b + 12); } }
   }
   enter() {
-    super.enter(); const g = this.game, P = { x: 0, z: 0, heading: 0, width: 0 }; this.path.at(this.opts.from ?? 6, P); this.place(P.x, P.z, P.heading / DEG, this.opts.skipCountdown || g.demo ? 5 : 1.5);
+    super.enter(); const g = this.game, P = { x: 0, z: 0, heading: 0, width: 0 }; this.path.at(this.opts.from ?? 6, P); this.place(P.x, P.z, P.heading / DEG, this.opts.skipCountdown || g.demo ? 5 : 6.5);    // already gliding: the first gesture must turn him at once
+   
     this.style = new StyleScorer(this.ctx.obstacles, { say: (n, p) => this.line(n, p), emit: (t, p) => this.ctx.bus.emit(t, p), height: (x, z) => this.map.height(x, z) });
     if (this.opts.traffic !== false) { this.traffic = new Traffic(g, this.path, { count: g.demo ? 3 : 5, seed: (Math.random() * 1e6) | 0 }); this.ready = this.traffic.init(); }
     this.countdown = 0; this.go(); this.kick = 0; if (!g.demo && this.id === 'free') this.say(`${this.title}, ${LEVELS[this.piste.level]?.toLowerCase() ?? 'hors-piste'}`, 'info', 3.2);

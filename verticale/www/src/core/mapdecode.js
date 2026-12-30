@@ -1,9 +1,15 @@
-/** Pure functions that turn the baked files into height grids. No DOM, no fetch, no three.js: shared by map.worker.js and by Node (tools/headless-map.mjs). */
+/** Pure functions that turn the baked files into height grids. No DOM, no fetch, no three.js: shared by the workers and by Node (tools/headless-map.mjs). */
 import { applyRelief } from '../world/relief.js';
+import { decodeRows, isPacked } from './heightcodec.js';
 
-/** Un-gzipped `*_h.bin` (plane-predicted zigzag varints) -> Float32Array(w*h) of metres. */
+/** near_masks.bin (three planes of 32 levels, one above the other) -> picture of piste, mogul, rock as RGBA bytes. */
+export function decodeMasks(raw, [w, h]) {
+  const data = new Uint8ClampedArray(w * h * 4).fill(255); decodeRows(raw, (j, row, o) => { const c = (j / h) | 0; for (let i = 0, k = (j - c * h) * w * 4 + c; i < w; i++, k += 4) data[k] = (row[o + i] * 255) / 31; }); return { width: w, height: h, data };
+}
+
+/** `*_h.bin` -> Float32Array(w*h) of metres. Packed (heightcodec.js), or plane-predicted zigzag varints as a bake writes them first. */
 export function decodeHeights(raw, { w, h, min, q }) {
-  const out = new Float32Array(w * h); let p = 0;
+  const out = new Float32Array(w * h); let p = 0; if (isPacked(raw)) { decodeRows(raw, (j, row, o) => { for (let i = 0, k = j * w; i < w; i++) out[k++] = min + row[o + i] * q; }); return out; }
   let prev = new Int32Array(w), cur = new Int32Array(w);
   for (let j = 0, k = 0; j < h; j++) {
     for (let i = 0; i < w; i++, k++) {
@@ -31,15 +37,18 @@ function double(a, w, h) {
   return out;
 }
 
-/** `pistes` (map.json) orients the moguls. 2 m heights + mask image {width, height, data: RGBA} -> the 1 m near grid with relief, and its normal map. */
-export function buildNear(base, job, m, pistes = job.pistes) {
-  const w = job.w * 2, h = job.h * 2, res = job.res / 2, data = double(base, job.w, job.h);
-  applyRelief(data, { w, h, res, x0: job.x0, z0: job.z0 }, m, pistes);
-  const normals = new Uint8Array(w * h * 2);          // xz of the unit normal, 0..255
-  for (let j = 0, k = 0; j < h; j++) { const u = Math.max(0, j - 1) * w, d = Math.min(h - 1, j + 1) * w;
-    for (let i = 0; i < w; i++, k += 2) { const l = Math.max(0, i - 1), r = Math.min(w - 1, i + 1), o = j * w;
-      const nx = (data[o + l] - data[o + r]) / (2 * res), nz = (data[u + i] - data[d + i]) / (2 * res), s = 127.5 / Math.sqrt(nx * nx + 1 + nz * nz);
-      const t = ((i * 0.7548776662 + j * 0.5698402910) % 1);      // dithered: 8-bit steps would band under a low sun
-      normals[k] = 127.5 + nx * s + t; normals[k + 1] = 127.5 + nz * s + 1 - t; } }
-  return { data, normals, w, h, res, masks: m };
+/** `pistes` (map.json) orients the moguls. 2 m heights + mask picture {width, height, data: RGBA} -> the 1 m near grid with relief. */
+export function buildGround(base, job, m, pistes = job.pistes) {
+  const w = job.w * 2, h = job.h * 2, res = job.res / 2, data = double(base, job.w, job.h); applyRelief(data, { w, h, res, x0: job.x0, z0: job.z0 }, m, pistes); return { data, w, h, res };
 }
+/** x and z of the unit normal of a grid, 0..255. */
+export function normalMap({ data, w, h, res }) {
+  const normals = new Uint8Array(w * h * 2), inv = 1 / (2 * res);
+  for (let j = 0, k = 0; j < h; j++) { const u = Math.max(0, j - 1) * w, d = Math.min(h - 1, j + 1) * w, o = j * w, tj = j * 0.5698402910;
+    for (let i = 0; i < w; i++, k += 2) {
+      const nx = (data[i ? o + i - 1 : o] - data[i < w - 1 ? o + i + 1 : o + i]) * inv, nz = (data[u + i] - data[d + i]) * inv, s = 127.5 / Math.sqrt(nx * nx + 1 + nz * nz), q = i * 0.7548776662 + tj, t = q - Math.floor(q);      // dithered: 8-bit steps would band under a low sun
+      normals[k] = 127.5 + nx * s + t; normals[k + 1] = 127.5 + nz * s + 1 - t; } }
+  return normals;
+}
+/** Everything at once, for Node (tools/headless-map.mjs, tests). */
+export function buildNear(base, job, m, pistes = job.pistes) { const g = buildGround(base, job, m, pistes); return { ...g, normals: normalMap(g), masks: m }; }

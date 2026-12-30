@@ -8,9 +8,11 @@
 import * as THREE from 'three';
 import { clamp, clamp01, rng, smoothstep } from '../core/math.js';
 import { smooth } from './terrain/pisteframe.js';
+import { OLD_TRACKS } from '../core/mountain.js';
+import { FLOATS, oldTracks } from './terrain/oldtracks.js';
 import { STAMP_FRAGMENT, STAMP_VERTEX } from './terrain/track.glsl.js';
 
-const FLOATS = 16, CAP = 1 << 15, FIXED = 40000, CELL = 8, BATCH = 3000;
+const FIXED = OLD_TRACKS, CAP = 1 << 15, CELL = 8, BATCH = 3000;
 const F = new THREE.Vector3(), key = (i, j) => (i + 8192) * 16384 + (j + 8192);
 
 /** One wrap-around map: size texels of `texel` metres, sliding by whole chunks (1/16 of the window). */
@@ -25,10 +27,10 @@ class TrackMap {
 }
 
 export class Tracks {
-  constructor(ctx) { this.ctx = ctx; }
+  constructor(ctx) { this.ctx = ctx; /** Frames between two paintings of the near map; core/governor may slow it down. */ this.pace = 2; }
 
   async init() {
-    const { quality, terrain, bus, map } = this.ctx, U = terrain.trackUniforms, S = quality.tracks ?? 2048;
+    const { quality, terrain, bus, load } = this.ctx, U = terrain.trackUniforms, S = quality.tracks ?? 2048;
     this.near = new TrackMap(S, S >= 2048 ? 1 / 32 : 3 / 64, U.tTrack0, U.uTrack0, S >= 2048 ? 0.038 : 0.054); this.far = new TrackMap(1024, 0.375, U.tTrack1, U.uTrack1, 0.24); this.maps = [this.near, this.far];
     this.data = new Float32Array((FIXED + CAP) * FLOATS); this.count = 0; this.fixed = 0; this.grid = new Map();
     // Stamping scene: instanced quads, four copies each (see track.glsl.js).
@@ -39,9 +41,9 @@ export class Tracks {
       blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor });
     this.scene = new THREE.Scene(); const m = new THREE.Mesh(g, this.material); m.frustumCulled = false; this.scene.add(m); this.camera = new THREE.OrthographicCamera();
     this.pens = [0, 1].map(() => ({ on: false, p: new THREE.Vector3(), n: [0, 0], w: 0, d: 0 })); this.body = { on: false, x: 0, z: 0 }; this.surface = {};
-    this.#others(map); this.fixed = this.count;
+    this.ctx.warm?.([m]); const map = await load.map; this.#others((await load.nature)?.tracks ?? oldTracks(map, FIXED)); this.fixed = this.count;
     this.off = [bus.on('land', (e) => this.#landing(e)), bus.on('pole', (e) => this.#pole(e)), bus.on('run:start', (e) => this.#course(e?.course))];
-    const scene = this.ctx.scene, previous = scene.onBeforeRender; this.previous = previous; scene.onBeforeRender = (...a) => { previous.apply(scene, a); if (a[2] === this.ctx.camera) this.flush(a[0]); };
+    this.ctx.beforeRender.push(this.hook = (renderer, camera) => { if (camera === this.ctx.camera) this.flush(renderer); });
   }
 
   // ---- Recording
@@ -91,19 +93,8 @@ export class Tracks {
 
   // ---- Skiers who were here before
 
-  #others(map) {
-    const r = rng(map.id.length * 7919 + 17), line = (pts, off, amp, wave, phase, gain, stop) => {
-      const cut = (0.013 + 0.012 * r()) * gain; let s = 0, q = null; for (let i = 0; i < pts.length - 1; i++) {
-        const [ax, az, w] = pts[i], dx = pts[i + 1][0] - ax, dz = pts[i + 1][1] - az, l = Math.hypot(dx, dz) || 1, nx = -dz / l, nz = dx / l; s += l;
-        const a = (s / wave) * 6.283 + phase + Math.sin(s * 0.013 + phase) * 1.4, y = clamp(off * w, -w, w) + amp * Math.sin(a), turn = Math.cos(a), x = ax + nx * y, z = az + nz * y;
-        if (q && !stop(x, z)) { const ex = x - q[0], ez = z - q[1], el = Math.hypot(ex, ez) || 1, mx = -ez / el, mz = ex / el, P = this.#powder(x, z), sk = smoothstep(0.72, 0.1, Math.abs(turn)) * 0.5 * (1 - P) * gain, hw = 0.032 + 0.05 * P + 0.05 * sk, d = cut + 0.13 * P; if (el < 6) this.#push(q[0], q[1], x, z, q[2], q[3], mx, mz, q[4], hw, q[5], d, Math.sin(a) > 0 ? 1 : -1, sk, P, 2); q = [x, z, mx, mz, hw, d]; } else q = [x, z, nx, nz, 0.03, 0];
-      } };
-    const pistes = map.json.pistes ?? [], total = pistes.reduce((n, p) => n + p.points.length, 0) || 1, S = {}, wall = (x, z) => map.surface(x, z, S).rock > 0.3 || map.nearWeight(x, z) < 1;
-    for (const p of pistes) {
-      const pts = smooth(p.points, 1.5), share = Math.max(2, Math.round((FIXED * 0.72 * p.points.length / total) / pts.length));
-      for (let n = 0; n < Math.min(9, share); n++) { const wave = 17 + r() * 38, tight = (wave * wave) / 330; line(pts, (r() - 0.5) * 0.62, tight * (0.35 + 0.65 * r()), wave, r() * 6.28, 0.5 + 0.5 * r(), wall); }
-      for (let n = 0; n < 2; n++) { const side = n ? 1 : -1, from = Math.floor(r() * pts.length * 0.5), part = pts.slice(from, from + Math.floor(100 + r() * 220)); line(part, side * (0.68 + 0.22 * r()), 0.9 + r() * 0.8, 15 + r() * 6, r() * 6.28, 1, wall); }   // powder beside the run
-    }
+  #others({ data, count }) {
+    this.data.set(data); for (let n = 0, o = 0; n < count; n++, o += FLOATS) { const k = key(Math.floor((data[o] + data[o + 2]) / 2 / CELL), Math.floor((data[o + 1] + data[o + 3]) / 2 / CELL)), a = this.grid.get(k); if (a) a.push(n); else this.grid.set(k, [n]); } this.count = count;
   }
   /** Racing line worn by the field: from gate to gate, close to the turning pole. */
   #course(course) {
@@ -128,7 +119,7 @@ export class Tracks {
         if (cx > m.cx) jobs.push([m.cx + h, cz - h, cx + h, cz + h]); if (cx < m.cx) jobs.push([cx - h, cz - h, m.cx - h, cz + h]);
         if (cz > m.cz) jobs.push([cx - h, m.cz + h, cx + h, cz + h]); if (cz < m.cz) jobs.push([cx - h, cz - h, cx + h, m.cz - h]);
       }
-      m.cx = cx; m.cz = cz; if (!jobs.length && (!m.pending.length || (m === this.far && this.tick % 8))) continue;      // the long view can wait a few frames
+      m.cx = cx; m.cz = cz; if (!jobs.length && (!m.pending.length || this.tick % (m === this.far ? 8 : this.pace))) continue;      // painting costs a round trip of the whole map to the memory: the marks under the skis wait for the next frame, the long view for eight
       const list = []; for (const [x0, z0, x1, z1] of jobs) { // wiped, then repainted with everything that overlaps
         list.push([x0, z0, x1, z1]); for (let j = Math.floor(z0 / CELL); j <= Math.floor((z1 - 0.01) / CELL); j++) for (let i = Math.floor(x0 / CELL); i <= Math.floor((x1 - 0.01) / CELL); i++) { const a = this.grid.get(key(i, j)); if (a) for (const n of a) list.push(n); }
       }
@@ -149,5 +140,5 @@ export class Tracks {
   /** Fresh snow: forgets the tracks of the session (earlier skiers stay). */
   clear() { for (let n = this.fixed; n < Math.min(this.count, this.fixed + CAP); n++) this.#unlink(n); this.count = this.fixed; for (const m of this.maps) { m.cx = null; m.pending.length = 0; } this.course = null; }
 
-  dispose() { if (this.previous) this.ctx.scene.onBeforeRender = this.previous; for (const f of this.off ?? []) f?.(); for (const m of this.maps ?? []) m.dispose(); this.geometry?.dispose(); this.material?.dispose(); this.grid = null; this.data = null; this.maps = []; }
+  dispose() { const { beforeRender } = this.ctx; if (this.hook) beforeRender.splice(beforeRender.indexOf(this.hook), 1); for (const f of this.off ?? []) f?.(); for (const m of this.maps ?? []) m.dispose(); this.geometry?.dispose(); this.material?.dispose(); this.grid = null; this.data = null; this.maps = []; }
 }

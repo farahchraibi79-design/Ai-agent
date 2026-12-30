@@ -26,14 +26,19 @@ void flutterWave( vec3 p, float t ) {
 }`,
   apply: (v) => v.replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nflutterWave( position, uTime ); objectNormal = normalize( objectNormal - waveSlope + objectNormal * dot( objectNormal, waveSlope ) );').replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += objectNormal * waveHeight;') };
 
+// Hem, hood and backpack arrive a little after the body: a displacement (m, world) of the parts that hang, found from the bind pose. loose = [hem, hood, pack].
+const SWAY = { pars: 'uniform vec3 uSway, uLoose;', apply: (v) => v.replace('#include <skinning_vertex>', glsl`#include <skinning_vertex>
+transformed += uSway * ( uLoose.x * smoothstep( 1.02, 0.87, position.y ) + uLoose.y * smoothstep( -0.05, 0.10, position.z ) + uLoose.z * mix( 1.0, 0.35, smoothstep( 1.0, 1.3, position.y ) ) );`) };
+
 export class SkierMaterials {
-  constructor(materials, tex) { this.m = materials; this.tex = tex; this.snow = { value: 0 }; /** Amplitude (m) of the ripples of loose clothing. */ this.flutter = { value: 0 }; this.list = []; }
+  /** old: the outfit he takes off, whose snow and wind carry on. */
+  constructor(materials, tex, old = null) { this.m = materials; this.tex = tex; this.snow = old?.snow ?? { value: 0 }; /** Amplitude (m) of the ripples of loose clothing. */ this.flutter = old?.flutter ?? { value: 0 }; /** Lag of whatever hangs (m, world). */ this.sway = old?.sway ?? { value: new THREE.Vector3() }; this.list = []; }
   make(mat, opt) { this.m.patch(mat, opt); this.list.push(mat); return mat; }
 
   cloth(name, c) {
-    const { cloth_n: n, cloth_m: m } = this.tex, u = { uC0: col(c[0]), uC1: col(c[1]), uC2: col(c[2]), uC3: col(c[3]), tWeave: { value: weaveTexture() }, uSnow: this.snow, uDust: { value: name === 'pants' ? 0.55 : 0.25 }, uFlutter: this.flutter };
+    const { cloth_n: n, cloth_m: m } = this.tex, u = { uC0: col(c[0]), uC1: col(c[1]), uC2: col(c[2]), uC3: col(c[3]), tWeave: { value: weaveTexture() }, uSnow: this.snow, uDust: { value: name === 'pants' ? 0.55 : 0.25 }, uFlutter: this.flutter, uSway: this.sway, uLoose: { value: new THREE.Vector3(+(name === 'jacket'), +(name === 'hood'), 0) } };
     const mat = new THREE.MeshPhysicalMaterial({ map: m, normalMap: n, roughness: 0.64, metalness: 0, sheen: 0.5, sheenColor: 0xffffff, sheenRoughness: 0.5, specularIntensity: 0.5 }); mat.name = name;
-    return this.make(mat, { key: 'skier-cloth', uniforms: u, vertexPars: `uniform float uTime;${FLUTTER.pars}`, vertex: FLUTTER.apply, fragmentPars: `uniform vec3 uC0, uC1, uC2, uC3; uniform sampler2D tWeave; ${SNOW} float vAo = 1.0, snowK = 0.0;`,
+    return this.make(mat, { key: 'skier-cloth', uniforms: u, vertexPars: `uniform float uTime;${FLUTTER.pars}${SWAY.pars}`, vertex: (v) => SWAY.apply(FLUTTER.apply(v)), fragmentPars: `uniform vec3 uC0, uC1, uC2, uC3; uniform sampler2D tWeave; ${SNOW} float vAo = 1.0, snowK = 0.0;`,
       fragment: (f) => f.replace('#include <map_fragment>', glsl`vec3 mk = texture2D( map, vMapUv ).rgb; vAo = 0.12 + 0.88 * mk.r; mk.gb = smoothstep( 0.35, 0.65, mk.gb ); diffuseColor.rgb = mix( mix( uC0, uC1, mk.g ), mix( uC2, uC3, mk.g ), mk.b ); diffuseColor.rgb = mix( vec3( dot( diffuseColor.rgb, vec3( 0.3, 0.55, 0.15 ) ) ), diffuseColor.rgb, 0.9 ) * ( 0.86 + 0.12 * snowPatch( vMapUv * 38.0 ) ); ${DUST}`)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix( roughnessFactor - 0.16 * mk.g * mk.b, 0.9, snowK );')
         .replace('#include <normal_fragment_maps>', glsl`vec3 mapN = vec3( texture2D( normalMap, vNormalMapUv ).xy * 2.0 - 1.0, 0.0 ); mapN.z = sqrt( max( 0.04, 1.0 - dot( mapN.xy, mapN.xy ) ) ); vec3 wv = texture2D( tWeave, vNormalMapUv * 96.0 ).xyz * 2.0 - 1.0; mapN.xy = mapN.xy * normalScale + wv.xy * 0.22 * ( 1.0 - mk.g * mk.b ); normal = normalize( tbn * mapN );`)
@@ -66,7 +71,8 @@ export class SkierMaterials {
   gear(name, [a, b], { coat = 0, rough = 0.4, dark = 0.022, vertex = false, soft = null } = {}) {
     const mat = new THREE.MeshPhysicalMaterial({ roughness: rough, metalness: 0, clearcoat: coat, clearcoatRoughness: 0.06, envMapIntensity: 1 }); mat.name = name; if (vertex) mat.vertexColors = true; else { mat.map = this.tex.gear_m; mat.normalMap = this.tex.gear_n; }
     const dusty = vertex ? '' : DUST, mask = vertex ? 'vColor.rgb' : 'texture2D( map, vMapUv ).rgb', u = { uC0: col(a), uC1: col(b), uSoft: col(soft ?? '#1a1c20'), uDark: { value: dark }, uSnow: this.snow, uDust: { value: name === 'boots' ? 0.7 : 0 } };
-    return this.make(mat, { key: `skier-gear${vertex ? 'v' : ''}`, uniforms: u, fragmentPars: `uniform vec3 uC0, uC1, uSoft; uniform float uDark; ${SNOW} float vAo = 1.0, zSoft = 0.0, zDark = 0.0, zMetal = 0.0, snowK = 0.0;`,
+    const pack = name === 'backpack'; if (pack) Object.assign(u, { uSway: this.sway, uLoose: { value: new THREE.Vector3(0, 0, 0.8) } });
+    return this.make(mat, { key: `skier-gear${vertex ? 'v' : pack ? 'p' : ''}`, uniforms: u, ...(pack ? { vertexPars: SWAY.pars, vertex: SWAY.apply } : {}), fragmentPars: `uniform vec3 uC0, uC1, uSoft; uniform float uDark; ${SNOW} float vAo = 1.0, zSoft = 0.0, zDark = 0.0, zMetal = 0.0, snowK = 0.0;`,
       fragment: (f) => f.replace(vertex ? '#include <color_fragment>' : '#include <map_fragment>', glsl`vec3 mk = ${mask}; vAo = 0.12 + 0.88 * mk.r; zMetal = smoothstep( 0.7, 0.85, mk.b ); float mid = smoothstep( 0.2, 0.35, mk.b ) * ( 1.0 - zMetal ); zSoft = mid * smoothstep( 0.2, 0.35, mk.g ); zDark = mid - zSoft;
           diffuseColor.rgb = mix( uC0, uC1, smoothstep( 0.4, 0.6, mk.g ) * ( 1.0 - mid ) ); diffuseColor.rgb = mix( diffuseColor.rgb, vec3( uDark ), zDark ); diffuseColor.rgb = mix( diffuseColor.rgb, uSoft, zSoft ); diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.56, 0.57, 0.59 ), zMetal ); ${dusty}`)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix( mix( mix( roughnessFactor, 0.52, zDark ), 0.88, zSoft ), 0.3, zMetal ); roughnessFactor = mix( roughnessFactor, 0.9, snowK );')

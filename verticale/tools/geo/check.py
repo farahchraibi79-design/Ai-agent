@@ -1,21 +1,15 @@
 """Checks published maps with the same decoding as the game: python check.py [ids]. Exits 1 when a rule is broken."""
-import gzip, json, math, os, sys
+import json, math, os, sys
 import numpy as np
-from PIL import Image
 from scipy.ndimage import distance_transform_edt, map_coordinates
+
+from pack import read_ints, read_masks
 
 MAPS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "www", "assets", "maps")
 
 
 def heights(d, g):
-    raw = np.frombuffer(gzip.decompress(open(f"{d}/{g['file']}", "rb").read()), np.uint8)
-    last = raw < 128
-    start = np.r_[0, np.nonzero(last)[0][:-1] + 1]
-    pos = np.arange(len(raw)) - np.repeat(start, np.diff(np.r_[start, len(raw)]))
-    z = np.add.reduceat((raw & 127).astype(np.int64) << (7 * pos), start)
-    e = ((z >> 1) ^ -(z & 1)).reshape(g["h"], g["w"])
-    # Residuals of the plane predictor are second differences: two cumulative sums restore the grid.
-    return g["min"] + g["q"] * np.cumsum(np.cumsum(e, 0), 1)
+    return g["min"] + g["q"] * read_ints(f"{d}/{g['file']}", g["w"], g["h"])
 
 
 def sampler(a, g):
@@ -29,7 +23,7 @@ def main(ids):
         m = json.load(open(f"{d}/map.json"))
         near, far = heights(d, m["near"]), heights(d, m["far"])
         N, F, g = sampler(near, m["near"]), sampler(far, m["far"]), m["near"]
-        mask = np.asarray(Image.open(f"{d}/near_masks.png")).astype(float) / 255
+        mask = read_masks(d, m)
         side = g["res"] * g["w"] / mask.shape[1]
         at = lambda x, z, c=0: mask[np.clip(((np.atleast_1d(z) - g["z0"]) / side).astype(int), 0, mask.shape[0] - 1), np.clip(((np.atleast_1d(x) - g["x0"]) / side).astype(int), 0, mask.shape[1] - 1), c]
         errors = []

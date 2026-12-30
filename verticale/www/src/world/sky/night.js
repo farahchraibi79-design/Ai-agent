@@ -1,5 +1,6 @@
 /** Night only: the real naked-eye stars over the Alps, the Milky Way, and the lights of the valley. */
 import * as THREE from 'three';
+import { unpacked } from '../../core/bytes.js';
 import { DEG } from '../../core/math.js';
 
 const url = (f) => new URL(`../../../assets/sky/${f}`, import.meta.url).href;
@@ -21,7 +22,7 @@ const FRAG = /* glsl */`varying vec3 vC; void main() { vec2 q = gl_PointCoord * 
 const bvColor = (bv) => { const t = 4600 * (1 / (0.92 * bv + 1.7) + 1 / (0.92 * bv + 0.62)), x = Math.max(0, Math.min(1, (t - 3000) / 9000)); return [1.15 - 0.45 * x, 0.86 + 0.02 * x, 0.55 + 0.75 * x]; };
 
 export async function stars(u, frame, px) {
-  const v = new DataView(await (await fetch(url('stars.bin'))).arrayBuffer()), n = v.byteLength / 6, P = new Float32Array(n * 3), C = new Float32Array(n * 3), S = new Float32Array(n * 2);
+  const v = new DataView(await unpacked(url('stars.bin'))), n = v.byteLength / 6, P = new Float32Array(n * 3), C = new Float32Array(n * 3), S = new Float32Array(n * 2);
   for (let i = 0; i < n; i++) { const o = i * 6, d = frame.dir((v.getInt16(o, true) / 180) * DEG, (v.getInt16(o + 2, true) / 360) * DEG), m = v.getUint8(o + 4) / 30 - 2; d.toArray(P, i * 3); C.set(bvColor(v.getUint8(o + 5) / 100 - 0.5), i * 3); S[i * 2] = 0.95 * 10 ** (-0.24 * (m - 2)); S[i * 2 + 1] = (i * 0.61803) % 1; }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('tint', new THREE.BufferAttribute(C, 3)); g.setAttribute('star', new THREE.BufferAttribute(S, 2));
   const p = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: { uTime: u.uTime, uPx: { value: px } }, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); p.frustumCulled = false; p.renderOrder = -500; return p;

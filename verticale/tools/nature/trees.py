@@ -1,5 +1,6 @@
 """Grows the trees as branch cards + snow pillows + bark trunk (two mesh LODs), bakes ambient occlusion by ray casting, writes
 trees.glb, and renders the impostor atlas from the near meshes. Usage: python trees.py [glb] [preview name] [impostors]"""
+import gzip
 import sys, math, json, struct
 import numpy as np
 from common import *
@@ -219,7 +220,8 @@ def write_glb(path, items):
         meshes.append(dict(name=name, primitives=[dict(attributes=a, indices=idx, mode=4)])); nodes.append(dict(name=name, mesh=len(meshes) - 1, scale=[S] * 3, extras={k: round(float(v), 4) for k, v in info.items()}))
     js = dict(asset=dict(version='2.0', generator='verticale nature pipeline'), extensionsUsed=['KHR_mesh_quantization'], extensionsRequired=['KHR_mesh_quantization'], scene=0, scenes=[dict(nodes=list(range(len(nodes))))], nodes=nodes, meshes=meshes, accessors=acc, bufferViews=views, buffers=[dict(byteLength=len(buf))])
     j = json.dumps(js, separators=(',', ':')).encode(); j += b' ' * (-len(j) % 4); b = bytes(buf) + b'\0' * (-len(buf) % 4)
-    open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, 28 + len(j) + len(b)) + struct.pack('<II', len(j), 0x4E4F534A) + j + struct.pack('<II', len(b), 0x004E4942) + b); print(path, os.path.getsize(path) // 1024, 'KB')
+    # packed: the game unpacks it (www/src/core/bytes.js)
+    open(path, 'wb').write(gzip.compress(struct.pack('<III', 0x46546C67, 2, 28 + len(j) + len(b)) + struct.pack('<II', len(j), 0x4E4F534A) + j + struct.pack('<II', len(b), 0x004E4942) + b, 9, mtime=0)); print(path, os.path.getsize(path) // 1024, 'KB')
 
 
 def material(ao=True):

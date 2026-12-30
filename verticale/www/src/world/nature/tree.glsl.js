@@ -5,7 +5,6 @@
 import * as THREE from 'three';
 import { SCATTER_PARS } from './scatter.js';
 
-export const ATLAS = 2048;
 /** kind of a vertex, aData.w * 255 / 32: 0 spray seen from above, 1 hanging card, 2 snow lump, 3 trunk, 4 snow around the foot */
 const COMMON_VERT = /* glsl */`
 ${SCATTER_PARS}
@@ -85,7 +84,7 @@ const ALPHA_PARS = /* glsl */`
  */
 float ign( vec2 p ) { return fract( 52.9829189 * fract( dot( p, vec2( 0.06711056, 0.00583715 ) ) ) ); }
 float leafCoverage( float a, vec2 gx, vec2 gy, float fade ) {
-  vec2 px = max( gx * gx, gy * gy ) * ${(ATLAS * ATLAS).toFixed(1)}; float mip = max( 0.0, 0.5 * log2( max( px.x, px.y ) + 1e-6 ) );
+  vec2 size = vec2( textureSize( map, 0 ) ), px = max( gx * gx, gy * gy ) * size * size; float mip = max( 0.0, 0.5 * log2( max( px.x, px.y ) + 1e-6 ) );
 #ifdef ALPHA_TO_COVERAGE
   a = mix( clamp( ( a - 0.5 ) / max( fwidth( a ), 1e-3 ) + 0.5, 0.0, 1.0 ), min( a * 1.12, 1.0 ), clamp( mip * 0.7 - 0.35, 0.0, 1.0 ) ) * fade;
   return a + ( ign( gl_FragCoord.xy ) - 0.5 ) * 0.25 * step( 0.02, a ) * ( 1.0 - a ); // four samples cannot hold a thin twig: round at random
@@ -116,8 +115,7 @@ const AMBIENT = /* glsl */`
   { float o = leaf.ao; reflectedLight.indirectDiffuse *= mix( vec3( o ), o / ( 1.0 - ( 1.0 - o ) * material.diffuseColor * 0.9 ), leaf.snow ); }`;
 
 const MESH_FRAG = /* glsl */`
-varying vec4 vLeaf; varying vec3 vWorldN; varying float vFade; varying vec2 vSnowy; uniform sampler2D uNrm;
-${ALPHA_PARS}`;
+varying vec4 vLeaf; varying vec3 vWorldN; varying float vFade; varying vec2 vSnowy; uniform sampler2D uNrm;`;
 const MESH_COLOR = /* glsl */`
   vec4 tx = texture2D( map, vMapUv ), nx = texture2D( uNrm, vMapUv ); vec2 gx = dFdx( vMapUv ), gy = dFdy( vMapUv ); float kind = floor( vLeaf.y + 0.5 ), occ = clamp( vLeaf.x, 0.0, 1.0 ); // samples outside the triangle extrapolate
   float cover = leafCoverage( tx.a, gx, gy, vFade * ( kind > 2.5 ? 1.0 : smoothstep( 0.35, 0.95, length( vAerial ) ) ) ); if ( cover < 0.06 ) discard; diffuseColor.a = cover; // boughs brushing the lens dissolve
@@ -135,9 +133,7 @@ const MESH_NORMAL = /* glsl */`
   leaf = Leaf( N, snow, kind > 2.5 ? 0.0 : kind > 1.5 ? 0.18 : 0.36, kind > 3.5 ? mix( mix( occ, 1.0, 0.3 ), 1.0, smoothstep( 0.35, 0.8, vLeaf.w ) ) : occ, normalize( vAerial ), kind > 3.5 ? 1.0 : 0.0 );`;
 
 const CARD_FRAG = /* glsl */`
-varying vec3 vRight; varying vec3 vUpv; varying float vFade; varying float vTint; varying vec2 vCell; varying vec4 vFrame; uniform sampler2D uNrm;
-${ALPHA_PARS}
-`;
+varying vec3 vRight; varying vec3 vUpv; varying float vFade; varying float vTint; varying vec2 vCell; varying vec4 vFrame; uniform sampler2D uNrm;`;
 /** One view of the atlas, premultiplied, weighted by the crossfade. */
 const CARD_FETCH = /* glsl */`
 void card( float q, float e, float w, vec2 gx, vec2 gy, inout vec4 c, inout vec4 n ) {
@@ -154,7 +150,7 @@ const CARD_NORMAL = /* glsl */`
   vec3 normal = normalize( ( viewMatrix * vec4( N, 0.0 ) ).xyz ), nonPerturbedNormal = normalize( ( viewMatrix * vec4( F, 0.0 ) ).xyz ); leaf = Leaf( N, snow, 0.34, 0.72, normalize( vAerial ), 0.0 );`;
 
 const fragment = (color, normal, bias, extra = '') => (s) => s
-  .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>\n${extra}`)
+  .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>\n${ALPHA_PARS}${extra}`)
   .replace('#include <lights_lambert_pars_fragment>', `#include <lights_lambert_pars_fragment>\n${LIGHT}`)
   .replace('#include <map_fragment>', color).replace('#include <alphatest_fragment>', '')
   .replace('#include <normal_fragment_begin>', normal).replace('#include <normal_fragment_maps>', '')

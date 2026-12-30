@@ -6,6 +6,7 @@
  * Light: snow reflects like the asymptotic radiative transfer solution for a deep scattering layer (Kokhanovsky & Zege 2004):
  * brighter toward the sun at grazing angles, slightly dim straight down. Light bleeds between millimetre facets, blue the most.
  */
+import * as THREE from 'three';
 export const LAYERS = ['grain', 'wind', 'chop', 'scrape', 'rock', 'cliff', 'forest', 'macro'];
 
 export const SURFACE_PARS = (meta, trackPars = '') => (/* glsl */`
@@ -17,6 +18,7 @@ uniform vec4 uNearBox, uFarBox; uniform vec4 uNearUv, uFarUv;          // xy off
 uniform sampler2D tNormal, tMask; uniform highp sampler2D tLateral; uniform vec4 uLateral;
 uniform highp sampler2DArray tDetail; uniform sampler2DArray tFarLayers;
 uniform vec4 uCondition;                                               // corduroy 0..1, fresh snow 0..1, wear 0..1, night 0..1
+uniform float uZoom;                                                   // below 1 with a long lens: details are kept as if the camera stood closer
 
 struct Surface { vec3 n; vec3 macro; vec3 view; vec3 albedo; float snow; float gloss; float glint; float ao; float dist; vec2 px; vec2 py; } srf;
 
@@ -69,10 +71,19 @@ vec3 rockGradient( highp vec3 p, vec3 n, vec3 dpx, vec3 dpy, float dist, float f
   return g;
 }
 
+/** Slope x, z, rock, forest of the far map. ASTC keeps unrelated channels in pairs, one layer each. */
+#ifdef FAR_SPLIT
+#define FAR_KIND 2.0
+vec4 farGround( vec2 uv, vec2 gx, vec2 gy ) { return vec4( textureGrad( tFarLayers, vec3( uv, 1.0 ), gx, gy ).ra, textureGrad( tFarLayers, vec3( uv, 2.0 ), gx, gy ).ra ); }
+#else
+#define FAR_KIND 1.0
+vec4 farGround( vec2 uv, vec2 gx, vec2 gy ) { return textureGrad( tFarLayers, vec3( uv, 1.0 ), gx, gy ); }
+#endif
+
 vec3 bump( vec3 n, vec3 g ) { return normalize( n - ( g - n * dot( n, g ) ) ); }
 
 void terrainSurface() {
-  highp vec2 P = vWorld.xz; vec3 toCam = cameraPosition - vWorld; float dist = length( toCam ); vec3 V = toCam / dist;
+  highp vec2 P = vWorld.xz; vec3 toCam = cameraPosition - vWorld; float dist = length( toCam ); vec3 V = toCam / dist; dist *= uZoom;
   vec3 dpx = dFdx( vWorld ), dpy = dFdy( vWorld ); vec2 dx = dpx.xz, dy = dpy.xz; float foot = max( length( dpx ), length( dpy ) );
   vec2 e = min( P - uNearBox.xy, uNearBox.zw - P ); float near = smoothstep( 0.0, 48.0, min( e.x, e.y ) );
   vec4 m = vec4( 0.0, 0.0, 0.0, 1.0 ); vec2 nxz = vec2( 0.0 ); float snowMask = 0.0, forest = 0.0, rockMask = 0.0, other = 0.0; vec3 far = vec3( 0.0 );
@@ -90,13 +101,13 @@ void terrainSurface() {
     nxz = nxz * 2.0 - 1.0; snowMask = 1.0 - m.b; rockMask = m.b;
   }
   if ( near < 1.0 ) {
-    vec2 uv = ( P - uFarUv.xy ) * uFarUv.zw, gx = dx * uFarUv.zw, gy = dy * uFarUv.zw; vec4 a = textureGrad( tFarLayers, vec3( uv, 0.0 ), gx, gy ), b = textureGrad( tFarLayers, vec3( uv, 1.0 ), gx, gy );
+    vec2 uv = ( P - uFarUv.xy ) * uFarUv.zw, gx = dx * uFarUv.zw, gy = dy * uFarUv.zw; vec4 a = textureGrad( tFarLayers, vec3( uv, 0.0 ), gx, gy ), b = farGround( uv, gx, gy );
     vec2 fe = min( P - uFarBox.xy, uFarBox.zw - P ); float inside = smoothstep( 0.0, 2500.0, min( fe.x, fe.y ) ); vec2 fn = b.rg * 2.0 - 1.0;
     if ( inside < 1.0 ) { vec3 gn = normalize( cross( dpx, dpy ) ); gn *= sign( gn.y ); fn = mix( gn.xz, fn, inside ); float alt = smoothstep( 1300.0, 2100.0, vWorld.y ); a = mix( vec4( mix( vec3( 0.42, 0.42, 0.38 ), vec3( 0.9 ), alt ), alt ), a, inside ); b.ba = mix( vec2( 1.0 - alt, 0.0 ), b.ba, inside ); }
     nxz = mix( fn, nxz, near ); snowMask = mix( a.a, snowMask, near ); rockMask = mix( b.b, rockMask, near ); forest = b.a * ( 1.0 - near ); far = a.rgb * a.rgb; other = clamp( 1.15 - a.a - b.b * 1.5 - b.a, 0.0, 1.0 ) * ( 1.0 - near );
   }
   if ( near > 0.0 && dist > 500.0 ) { // past the first hundreds of metres the forest of the far map fills in between the trees that are drawn
-    vec2 uv = ( P - uFarUv.xy ) * uFarUv.zw; forest += textureGrad( tFarLayers, vec3( uv, 1.0 ), dx * uFarUv.zw, dy * uFarUv.zw ).a * smoothstep( 500.0, 1700.0, dist ) * near * ( 1.0 - m.r );
+    vec2 uv = ( P - uFarUv.xy ) * uFarUv.zw; forest += textureGrad( tFarLayers, vec3( uv, FAR_KIND ), dx * uFarUv.zw, dy * uFarUv.zw ).a * smoothstep( 500.0, 1700.0, dist ) * near * ( 1.0 - m.r );
   }
   vec3 N = vec3( nxz.x, sqrt( max( 0.02, 1.0 - dot( nxz, nxz ) ) ), nxz.y ); N = normalize( N );
 #ifdef KICKER
@@ -146,7 +157,12 @@ void terrainSurface() {
     }
     if ( off > 0.02 ) {                                                       // wind at work: crust, ripples, smooth powder in between
       vec2 r = vec2( 0.819, 0.574 ); float blow = smoothstep( 0.42, 0.64, patchy ) * ( 1.0 - 0.6 * uCondition.y );
-      vec4 a = DETAIL( wind, P, r, 1.0 ), b = DETAIL( wind, P + 13.0, vec2( 0.707, 0.707 ), 0.31 ); s += ( a.xy * ( 0.08 + 0.66 * blow ) + b.xy * ( 0.16 + 0.20 * blow ) ) * off * ( 1.0 - m.g ); cav += ( a.z - 0.5 ) * blow * off * 0.4; tint += ( a.w - 0.5 ) * 0.05 * off;
+#ifdef LOWQ
+      vec4 a = DETAIL( wind, P, r, 1.0 ), b = a * 0.7;
+#else
+      vec4 a = DETAIL( wind, P, r, 1.0 ), b = DETAIL( wind, P + 13.0, vec2( 0.707, 0.707 ), 0.31 );
+#endif
+      s += ( a.xy * ( 0.08 + 0.66 * blow ) + b.xy * ( 0.16 + 0.20 * blow ) ) * off * ( 1.0 - m.g ); cav += ( a.z - 0.5 ) * blow * off * 0.4; tint += ( a.w - 0.5 ) * 0.05 * off;
     }
     if ( dist < 24.0 ) { vec4 g1 = DETAIL( grain, P, vec2( 0.936, 0.352 ), 1.0 ); float gw = smoothstep( 24.0, 8.0, dist ) * ( 1.0 - 0.75 * ice ); s += g1.xy * gw * mix( 0.42, 0.55, piste ); cav += ( g1.z - 0.5 ) * gw * 0.35; }
     grad += vec3( s.x, 0.0, s.y ) * detailFade * snow;
@@ -158,7 +174,12 @@ void terrainSurface() {
 #endif
   }
   if ( dist > 120.0 && snow > 0.01 ) {                                        // metre to ten-metre structure of distant snowfields
-    float far1 = smoothstep( 120.0, 500.0, dist ) * ( 1.0 - 0.8 * piste ); vec2 r = vec2( 0.819, 0.574 ); vec4 a = DETAIL( wind, P, r, 0.055 ), b = DETAIL( wind, P + 40.0, vec2( 0.96, 0.28 ), 0.013 );
+    float far1 = smoothstep( 120.0, 500.0, dist ) * ( 1.0 - 0.8 * piste ); vec2 r = vec2( 0.819, 0.574 ); 
+#ifdef LOWQ
+    vec4 a = DETAIL( wind, P, r, 0.03 ), b = a;
+#else
+    vec4 a = DETAIL( wind, P, r, 0.055 ), b = DETAIL( wind, P + 40.0, vec2( 0.96, 0.28 ), 0.013 );
+#endif
     grad += vec3( a.x * 0.30 + b.x * 0.42, 0.0, a.y * 0.30 + b.y * 0.42 ) * far1 * snow;
   }
   grad += rg * ( 1.0 - snow ) + rg * 0.22 * snow * smoothstep( 0.02, 0.2, rocky );
@@ -201,6 +222,8 @@ float glints( highp vec2 p, vec3 n, vec3 h ) {
   }
   return sum * smoothstep( 0.05, 0.02, size );
 }
+/** Ground that faces away from the light gets none (see RE_Direct_Terrain): its shadows need not be looked up. */
+float terrainKey( vec3 l, vec3 rel, vec3 n ) { vec3 L = normalize( ( vec4( l, 0.0 ) * viewMatrix ).xyz ); if ( dot( srf.macro, L ) <= -0.04 && dot( srf.n, L ) <= 0.0 ) return 0.0; return keyVisibility( rel, n ); }
 void RE_Direct_Terrain( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
   vec3 L = normalize( ( vec4( directLight.direction, 0.0 ) * viewMatrix ).xyz ), V = srf.view; float fine = dot( srf.n, L ), broad = dot( srf.macro, L );
   vec3 bleed = vec3( 0.14, 0.20, 0.30 ) * srf.snow; vec3 mu = max( mix( vec3( fine ), vec3( broad ), bleed ) + 0.02 * srf.snow, 0.0 ) * smoothstep( -0.04, 0.10, broad );
@@ -227,6 +250,7 @@ void RE_Direct_Terrain( const in IncidentLight directLight, const in vec3 geomet
 export function patchFragment(src) {
   return src
     .replace('#include <lights_lambert_pars_fragment>', `#include <lights_lambert_pars_fragment>\n${LIGHT_PARS}`)
+    .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('keyVisibility( vAerial', 'terrainKey( directLight.direction, vAerial'))
     .replace('#include <normal_fragment_begin>', 'terrainSurface(); vec3 normal = normalize( ( viewMatrix * vec4( srf.n, 0.0 ) ).xyz ); vec3 nonPerturbedNormal = normal; diffuseColor.rgb = srf.albedo;')
     .replace('#include <normal_fragment_maps>', '')
     .replace('#include <aomap_fragment>', `float occ = srf.ao;      // the sky is brighter on the side of the sun and the lit slopes answer: that is what draws relief in the shade

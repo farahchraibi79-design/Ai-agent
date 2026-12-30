@@ -8,7 +8,7 @@ import { OUTFITS } from './skier/outfits.js';
 import { loadModel, loadTexture } from './skier/assets.js';
 import { SkierMaterials } from './skier/materials.js';
 import { topsheet, bibTexture } from './skier/topsheet.js';
-import { Pose } from './skier/pose.js';
+import { Animator } from './skier/animator.js';
 import { clamp, damp } from '../core/math.js';
 
 /** Where the pole crosses the palm and the direction of its shaft, in the frame of the right hand (tools/skier/gear.py). */
@@ -32,7 +32,7 @@ export class Skier {
       const S = i ? 'R' : 'L', add = (parent, geo) => { const e = new THREE.Mesh(geo); e.castShadow = true; e.receiveShadow = true; parent.add(e); return e; }, g = this.skis[i]; g.name = `ski_${S}`; g.sheet = add(g, this.gearLib[low ? 'set_lod' : `set_${this.ski}`]); if (!low) g.binding = add(g, this.gearLib.binding_L); this.root.add(g);
       const p = this.poles[i]; p.name = `pole_${S}`; p.shaft = add(p, this.gearLib[low ? 'pole_lod' : `pole_${S}`]); p.position.copy(GRIP); if (!i) p.position.x *= -1; p.quaternion.copy(this.grip[i]); this.bones[`hand_${S}`].add(p);
     }
-    this.pose = new Pose(this); this.setOutfit(this.wanted); this.setSkis(this.ski); this.ctx.scene.add(this.root); if (this.hidden) this.root.visible = false;
+    this.pose = new Animator(this); this.setOutfit(this.wanted); this.setSkis(this.ski); this.ctx.scene.add(this.root); if (this.hidden) this.root.visible = false;
   }
   /** Loads the texture sets that are not there yet; the race suit's only when somebody wears one. */
   #textures(sets) {
@@ -48,16 +48,16 @@ export class Skier {
   setOutfit(i) {
     i = ((Math.round(i) % OUTFITS.length) + OUTFITS.length) % OUTFITS.length; this.wanted = i; if (!this.tex || i === this.outfit) return; const o = OUTFITS[i], race = o.suit === 'race';
     if (!this.maps[race ? 'race_n' : 'cloth_n']) { this.#textures([race ? 'race' : 'cloth']).then(() => { if (!this.dead && this.wanted === i) this.setOutfit(i); }, (e) => console.warn('outfit', e)); return; }
-    this.outfit = i; this.look = o; const old = this.mats, trash = this.owned, M = this.mats = new SkierMaterials(this.ctx.materials, this.tex), sheet = topsheet(o.ski), bib = race ? bibTexture(o.bib, o.bibColors) : null, set = {}; if (old) { M.snow = old.snow; M.flutter = old.flutter; } this.owned = [sheet, ...(bib ? [bib] : [])]; const pack = o.pack ?? ['#22262b', '#c4331a'];
+    this.outfit = i; this.look = o; const old = this.mats, trash = this.owned, M = this.mats = new SkierMaterials(this.ctx.materials, this.tex, old), sheet = topsheet(o.ski), bib = race ? bibTexture(o.bib, o.bibColors) : null, set = {};  this.owned = [sheet, ...(bib ? [bib] : [])]; const pack = o.pack ?? ['#22262b', '#c4331a'];
     if (this.lod) {
       if (race) set.lod_race = M.lod('race', [...o.cloth.slice(0, 3), o.bibColors[0]], bib); else set.lod_cloth = M.lod('cloth', [...o.cloth, ...o.pants]);
       set.lod_gear = set.lod_pack = M.lod('gear', [...o.helmet, ...o.frame, ...o.gloves, ...o.boots, ...pack, ...o.lens, '#c08a6c', '#c08a6c']);
     } else {
-      if (race) set.racesuit = M.race(o.cloth, bib, o.bibColors[0]); else { set.jacket = set.hood = M.cloth('jacket', o.cloth); set.pants = M.cloth('pants', o.pants); }
+      if (race) set.racesuit = M.race(o.cloth, bib, o.bibColors[0]); else { set.jacket = M.cloth('jacket', o.cloth); set.hood = M.cloth('hood', o.cloth); set.pants = M.cloth('pants', o.pants); }
       Object.assign(set, { skin: M.skin(), helmet: M.gear('helmet', o.helmet, { coat: 1, rough: 0.34 }), goggles_frame: M.gear('goggles_frame', o.frame, { rough: 0.42 }), goggles_lens: M.lens(o.lens), gloves: M.gear('gloves', o.gloves, { rough: 0.66, dark: 0.03 }), boots: M.gear('boots', o.boots, { coat: 0.75, rough: 0.38 }) }); if (o.pack) set.backpack = M.gear('backpack', pack, { rough: 0.72 });
     }
     if (this.casters) { const c = this.casters; c.lod_cloth.visible = !race; c.lod_race.visible = race; c.lod_pack.visible = !!o.pack; }
-    if (!o.pack) delete set.lod_pack; for (const [n, m] of Object.entries(this.meshes)) { m.visible = !!set[n]; if (set[n]) m.material = set[n]; }
+    if (!o.pack) delete set.lod_pack; for (const [n, m] of Object.entries(this.meshes)) { m.visible = !!set[n]; if (set[n]) m.material = set[n]; } this.worn = new Set(Object.keys(set)); if (this.inside) this.#head();
     const binding = M.gear('binding', [o.ski.colors[2], o.ski.colors[0]], { coat: 0.4, rough: 0.36 }), pole = M.gear('pole', o.pole, { coat: 0.5, rough: 0.3, vertex: true }); this.skis.forEach((g, k) => { g.sheet.material = M.ski(sheet, this.bend[k]); if (g.binding) g.binding.material = binding; }); for (const p of this.poles) p.shaft.material = pole;
     old?.dispose(); for (const x of trash) x.dispose();
   }
@@ -67,9 +67,16 @@ export class Skier {
     if (!this.pose || !this.root.visible) return; if (s.ski?.id && s.ski.id !== this.physSki) { this.physSki = s.ski.id; this.setSkis(s.ski.id); }
     this.pose.update(dt, s);
     for (let i = 0; i < 2; i++) { const k = s.skis[i], e = Math.abs(k.edge ?? s.edge ?? 0), want = s.airborne ? -0.010 : clamp((k.load ?? 0.5) * 0.09 * Math.sin(e), 0, 0.10); this.bend[i].value = damp(this.bend[i].value, want, 18, dt); } // loaded skis arc into reverse camber
-    if (this.mats) { const p = s.surface?.powder ?? 0, want = s.crashed ? 0.9 : clamp(p * 0.8 + 0.12, 0, 0.85); this.mats.snow.value = damp(this.mats.snow.value, want, 0.35, dt); this.mats.flutter.value = 0.0021 * clamp(((s.speed ?? 0) - 5) / 26, 0, 1.2); }
+    if (this.mats) { const p = s.surface?.powder ?? 0, want = s.crashed ? 0.9 : clamp(p * 0.8 + 0.12, 0, 0.85); this.mats.snow.value = damp(this.mats.snow.value, want, 0.35, dt); this.mats.flutter.value = 0.0021 * clamp(((s.speed ?? 0) - 5) / 26, 0, 1.2); if (this.pose.sway) this.mats.sway.value.copy(this.pose.sway); }
   }
   setVisible(v) { this.hidden = !v; this.root.visible = v; }
+  /** Good result: arms in the air while he brakes, then out of breath. kind: 'gold' | 'silver' | 'bronze' | 'record'. */
+  celebrate(kind) { this.pose?.celebrate(kind); }
+  /** A fist in the air without stopping. */
+  cheer() { this.pose?.cheer(); }
+  /** The camera is on his nose: his head is not drawn (its shadow still is). */
+  setFirstPerson(on) { this.inside = on; this.#head(); }
+  #head() { for (const n of ['skin', 'helmet', 'goggles_frame', 'goggles_lens', 'hood']) if (this.meshes[n]) this.meshes[n].visible = this.worn?.has(n) && !this.inside; }
   dispose() { this.dead = true; this.ctx.scene.remove(this.root); this.mats?.dispose(); for (const t of this.owned) t.dispose(); Object.values(this.meshes)[0]?.skeleton.dispose(); this.shadowMat?.dispose(); this.root.clear(); }
 }
 export { OUTFITS };

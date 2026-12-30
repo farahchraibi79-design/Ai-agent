@@ -16,7 +16,7 @@ export class Chase extends Operator {
     super(ctx); this.line = new Line(ctx); const S = () => new Spring(), G = () => new Glide();
     this.px = G(); this.py = G(); this.pz = G();                               // the skier, smoothed
     this.yaw = new AngleSpring(); this.dist = S(); this.high = S(); this.fov = S(); this.look = S(); this.sit = S(); this.roll = S();
-    this.y = G(); this.lift = G(); this.crest = G(); this.side = G(); this.air = S(); this.kick = S(); this.drop = S(); this.low = S(); this.tall = S(); this.fast = S(); this.fall = S(); this.trust = S();
+    this.y = G(); this.lift = G(); this.crest = G(); this.side = G(); this.air = S(); this.kick = S(); this.drop = S(); this.low = S(); this.tall = S(); this.fast = S(); this.fall = S(); this.trust = S(); this.rough = S();
     this.course = 0; this.flying = false; this.vn = 0; this.wantLow = 0; this.lx = 0; this.lz = 0;
   }
   /** Cut: everything at its goal at once. */
@@ -28,17 +28,18 @@ export class Chase extends Operator {
     const portrait = this.go(this.tall, smoothstep(1.25, 0.55, camera.aspect), 6);
     // ---- the subject
     const X = s.com.x, Z = s.com.z; if (!cut && Math.hypot(X - this.lx, Z - this.lz) > 0.6 + vh * dt * 2.5) this.jumped(X - this.lx, Z - this.lz); this.lx = X; this.lz = Z;
-    if (cut) { this.px.set(X, v.x); this.pz.set(Z, v.z); } const px = this.track(this.px, X, 6), pz = this.track(this.pz, Z, 6);
+    if (cut) { this.px.set(X, v.x); this.pz.set(Z, v.z); } const rough = this.go(this.rough, clamp01((s.surface?.mogul ?? 0) * 1.4), 1.5), firm = lerp(5.8, 3.9, rough), px = this.track(this.px, X, firm), pz = this.track(this.pz, Z, firm); // among moguls he bounces, the camera floats
     // ---- where he goes, and where the course goes
     const vx = this.px.v, vz = this.pz.v, vs = Math.hypot(vx, vz); if (!s.crashed) this.course = vs > 0.3 ? s.heading + wrapAngle(headingOf(vx, vz) - s.heading) * smoothstep(0.3, 2.5, vs) : s.heading;
     const L = this.line.read(px, pz, this.course, vh), lead = clamp(s.crashed ? 0 : s.curve * vh, -1.6, 1.6), trust = this.go(this.trust, L.trust, 2.5), onto = wrapAngle(L.heading - this.course - lead * 0.3);
     const yaw = this.go(this.yaw, this.course + lead * 0.3 + onto * trust * (L.race ? 0.66 : 0.52), lerp(3.1, 1.2, fall)), ux = Math.sin(yaw), uz = -Math.cos(yaw);
-    // ---- the frame: distance, height, lens
-    const wide = lerp(0, 1.15, portrait), dist = this.go(this.dist, lerp(4.75 + 0.85 * fast + wide, 2.75 + 0.6 * fast + wide * 0.6, low) + 1.3 * air + 2.4 * fall, 2.6);
-    const high = this.go(this.high, lerp(2.1 + 0.3 * fast + 0.3 * portrait - 0.32 * s.tuck, 0.74 + 0.1 * fast + 0.12 * portrait - 0.1 * s.tuck, low) + 0.9 * fall, 3);
+    // ---- the frame: distance, height, lens. In the start gate he comes closer with every beep.
+    const hold = this.ctx.game?.mode, wait = hold?.holding ? clamp(hold.countdown || 0, 0, 3.7) : 0;
+    const wide = lerp(0, 1.15, portrait), dist = this.go(this.dist, lerp(4.55 + 0.6 * fast + wide - 0.4 * s.tuck, 2.75 + 0.5 * fast + wide * 0.6 - 0.2 * s.tuck, low) + 1.3 * air + 2.4 * fall + 0.4 * wait, 2.6);
+    const high = this.go(this.high, lerp(2.08 + 0.25 * fast + 0.3 * portrait - 0.42 * s.tuck, 0.74 + 0.1 * fast + 0.12 * portrait - 0.1 * s.tuck, low) + 0.9 * fall, 3);
     const tan = Math.tan(this.go(this.fov, lerp(56 + (calm ? 7 : 15) * fast, 63 + (calm ? 8 : 18) * fast, low) - 4 * fall, 2.4) * DEG * 0.5) * lerp(Math.min(1, (1.9 / Math.max(1.9, camera.aspect)) ** 0.5), 1.3, portrait), half = Math.min(tan, 0.93);
     // ---- the snow under both, seen from far enough to forget the bumps
-    const reach = lerp(7, 4.5, low), under = smoothHeight(map, px, pz, ux, uz, reach), rise = clamp(s.com.y - under - BODY, -1.5, 14), py = this.track(this.py, under + BODY + rise * lerp(0.4, 0.72, air), lerp(5.5, 7, low));
+    const reach = lerp(7, 4.5, low), under = smoothHeight(map, px, pz, ux, uz, reach), rise = clamp(s.com.y - under - BODY, -1.5, 14), py = this.track(this.py, under + BODY + rise * lerp(0.4, lerp(0.72, 0.81, low), air), lerp(lerp(5.5, 4, rough), 7, low));
     // ---- out of the trees
     let cx = px - ux * dist, cz = pz - uz * dist; const y0 = cut ? map.height(cx, cz) + high : this.y.x + this.lift.x + this.crest.x, push = clamp(sidestep(this.ctx, cx, y0, cz, ux, uz, dist, lerp(0.75, 0.45, low)), -2.2, 2.2), side = this.go(this.side, push, 6); cx += uz * -side; cz += ux * side;
     const y = this.track(this.y, smoothHeight(map, cx, cz, ux, uz, reach) + high + clamp(rise, 0, 6) * 0.42 * air, lerp(4.5, 6, low));
@@ -53,13 +54,13 @@ export class Chase extends Operator {
     // ---- aim: he sits a little low in the picture, the picture opens to the side of the turn and keeps the horizon when it can
     const pitch0 = Math.atan2(py - cy, Math.hypot(px - cx, pz - cz)), yaw0 = headingOf(px - cx - uz * side * 0.65, pz - cz + ux * side * 0.65), room = Math.atan(half * camera.aspect);
     const turn = wrapAngle(L.heading - yaw0) * trust * 0.5 + lead * 0.17, limit = room * lerp(0.34, 0.3, portrait), look = this.go(this.look, limit * Math.tanh((turn * (1 - fall)) / limit), 3.4);
-    const sky = clamp((4 * DEG - pitch0 - Math.atan(half)) / Math.atan(half), 0, 1), sit = this.go(this.sit, lerp(lerp(0.15 + 0.17 * sky, 0.02, low), 0.32 + 0.08 * sky, portrait) * (1 - 0.6 * fall) - 0.1 * air, 2.4);
+    const sky = clamp((4 * DEG - pitch0 - Math.atan(half)) / Math.atan(half), 0, 1), sit = this.go(this.sit, lerp(lerp(0.15 + 0.17 * sky, 0.02, low), 0.32 + 0.08 * sky, portrait) * (1 - 0.6 * fall) - 0.1 * air * (1 - 2.6 * low), lerp(2.4, 4, air * low));
     out.pos.set(cx, cy, cz); if (this.floor(out.pos, lerp(0.55, 0.28, low))) this.lift.shift(out.pos.y - cy);
     out.yaw = yaw0 + look; out.pitch = clamp(pitch0 + Math.atan(sit * half) + (calm ? 0 : kick * 0.1), -1.35, 0.9); out.roll = calm ? 0 : this.go(this.roll, ROLL * Math.tanh((s.crashed ? 0 : s.lean) * 1.25) * (1 - 0.7 * air), 4.2); out.fov = (2 * Math.atan(half)) / DEG;
   }
   /** Compression of the operator's legs when both land. */
   shock(dt, s, cut) {
-    const k = this.kick; if (cut) { this.flying = s.airborne; k.set(0); return this.drop.set(0); } if (s.airborne) this.vn = Math.max(0, -s.vel.dot(s.normal)); else if (this.flying && !s.crashed && s.airTime > 0.2) k.v -= clamp(this.vn, 0, 9) * 0.62; this.flying = s.airborne; k.to(0, 11, dt); return this.drop.to(k.x, 22, dt, k.v);
+    const k = this.kick; if (cut) { this.flying = s.airborne; k.set(0); return this.drop.set(0); } if (s.airborne) this.vn = Math.max(0, -s.vel.dot(s.normal)); else if (this.flying && !s.crashed && s.airTime > 0.2) k.v -= clamp(this.vn - 1.5, 0, 8) * 0.68; this.flying = s.airborne; k.to(0, 11, dt); return this.drop.to(k.x, 22, dt, k.v);
   }
   /** Out of the snow and out of whatever is solid. */
   floor(p, gap) { expel(this.ctx, p); const g = this.ctx.map.height(p.x, p.z) + gap; if (p.y >= g) return false; p.y = g; return true; }

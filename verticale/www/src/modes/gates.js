@@ -6,7 +6,7 @@
 import { DEG } from '../core/math.js';
 
 export const PENALTY = 2;          // s per missed gate
-export const MAX_ROW = 3;          // misses in a row before disqualification
+export const MAX_ROW = 3, PATIENCE = 5; // misses in a row before disqualification; with the help on
 const HIT_OUT = 0.14;              // m: a boot this far outside the pole still knocks it, and counts as a straddle (enfourchement)
 const FAR = 140;                   // m: a crossing of the infinite line further than this from the gate is another part of the mountain
 
@@ -38,6 +38,7 @@ export class Referee {
     this.gates = (course.gates ?? []).map(prepareGate); this.onGate = onGate ?? (() => {}); this.onHit = onHit ?? (() => {}); this.onFinish = onFinish ?? (() => {});
     const [x, z, h] = course.finish; this.finish = prepareGate({ x, z, heading: h ?? 0, width: course.finishWidth ?? 14 }); this.hit = { t: 0, lateral: 0, margin: 0 }; this.reset();
   }
+  /** Misses in a row that end the race. */ maxRow = MAX_ROW;
   reset() { this.next = 0; this.passed = 0; this.missed = 0; this.row = 0; this.penalty = 0; this.finished = false; this.disqualified = false; }
 
   /** Judges the path a -> b skied between race times t0 and t1. `reach` = {left, right}: how far the leaning body sticks out over each side, in metres. */
@@ -63,7 +64,7 @@ export class Referee {
   /** The finish only counts near the finish, not on a switchback that crosses its infinite line. */
   #nearEnd(x, z) { return this.next >= this.gates.length - 2 || Math.hypot(x - this.finish.x, z - this.finish.z) < this.finish.half + 12; }
   #judge(i, ok, t, straddle) {
-    this.next = i + 1; if (ok) { this.passed++; this.row = 0; } else { this.missed++; this.row++; this.penalty += PENALTY; if (this.row >= MAX_ROW) this.disqualified = true; }
+    this.next = i + 1; if (ok) { this.passed++; this.row = 0; } else { this.missed++; this.row++; this.penalty += PENALTY; if (this.row >= this.maxRow) this.disqualified = true; }
     this.onGate(i, ok, t, straddle);
   }
 }

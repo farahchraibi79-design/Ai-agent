@@ -1,0 +1,5 @@
+// Is going faster worth it, and what does it cost? The same good player, more and more reckless.   node tools/feel/risk.mjs
+import { play, phone, mean } from './play.mjs'; import { PLAYERS } from './human.mjs';
+const N = 4, LEVELS = { careful: { comfort: 14, tuck: 0, brakes: 1 }, normal: {}, reckless: { comfort: 60, brakes: 0, tuck: 1, swing: 0.2 } };
+console.log('| free skiing | player | km/h | top | falls/min | points/min |\n| --- | --- | --- | --- | --- | --- |');
+for (const [id, piste] of [['chamonix', 'mur'], ['chamonix', 'bosses'], ['kitzbuhel', 'sapins']]) { const G = await phone(id); for (const [k, o] of Object.entries(LEVELS)) { const R = []; for (let s = 1; s <= N; s++) R.push(await play(id, { mode: 'free', piste }, { ...PLAYERS.good, ...o }, { G, seconds: 80, seed: s })); const T = mean(R.map((r) => r.t)) / 60; console.log(`| ${id} ${piste} | ${k} | ${mean(R.map((r) => r.avg)).toFixed(0)} | ${mean(R.map((r) => r.top)).toFixed(0)} | ${(mean(R.map((r) => r.crashes.length)) / T).toFixed(1)} | ${(mean(R.map((r) => r.score)) / T).toFixed(0)} |`); } }

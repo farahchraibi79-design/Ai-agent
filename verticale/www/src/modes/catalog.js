@@ -34,11 +34,11 @@ export const SKI_SETS = [
   { id: 'descente', ski: 'descente', name: 'Descente', length: 218, waist: 69, radius: 50, text: 'Fait pour une seule chose : aller vite.', stats: { vitesse: 10, accroche: 8, maniabilite: 2, poudre: 2, sauts: 5 }, unlock: { level: 5 } },
 ];
 
-/** skill feeds the autopilot. xp = reward for a win. */
+/** skill feeds the autopilot. patience: s of lead after which he checks his speed and lets the player come back (absent: never). xp = reward for a win. */
 export const RIVALS = [
-  { id: 'facile', name: 'Lucas', title: 'Moniteur', skill: 0.72, outfit: 1, medal: 'bronze', xp: 60 },
-  { id: 'confirme', name: 'Matteo', title: 'Coureur régional', skill: 0.86, outfit: 2, medal: 'silver', xp: 110 },
-  { id: 'expert', name: 'Aksel', title: 'Coureur international', skill: 1, outfit: 3, medal: 'gold', xp: 180 },
+  { id: 'facile', name: 'Lucas', title: 'Moniteur', skill: 0.1, patience: 0.8, outfit: 1, medal: 'bronze', xp: 60 },
+  { id: 'confirme', name: 'Matteo', title: 'Coureur régional', skill: 0.42, patience: 5, outfit: 2, medal: 'silver', xp: 110 },
+  { id: 'expert', name: 'Aksel', title: 'Coureur international', skill: 0.9, outfit: 3, medal: 'gold', xp: 180 },
   { id: 'ghost', name: 'Votre fantôme', title: 'Votre meilleur temps', skill: null, outfit: null, medal: null, xp: 60 },
 ];
 

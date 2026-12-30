@@ -1,0 +1,34 @@
+/**
+ * Numbers behind the light of one time of day and weather on one mountain: air model, sky tables, key light, overcast levels, white balance and grading
+ * table. Pure function, run in a worker (core/jobs/light.js); world/sky.js only copies the result into lights, uniforms and textures.
+ */
+import { DEG } from '../../core/math.js';
+import { gradeTable } from '../../core/post/gradetable.js';
+import { Atmosphere, hemisphere, phaseMie, skyView } from './atmosphere.js';
+import { billows } from './billows.js';
+import { bakeFloodMap } from './flood.js';
+import { TIMES, WEATHER } from './presets.js';
+
+export const dirOf = (az, el) => [Math.sin(az * DEG) * Math.cos(el * DEG), Math.sin(el * DEG), -Math.cos(az * DEG) * Math.cos(el * DEG)];
+
+/** ground: { valley, lo, mid, hi } altitudes in m; az: azimuth of the sun (degrees); runs + bounds: for the floodlights. Colours are linear RGB arrays. */
+export function bakeLight({ time, weather, ground, az, json, bounds }) {
+  const T = TIMES[time] ?? TIMES.noon, w = WEATHER[weather] ?? WEATHER.clear, clear = weather === 'clear', night = !!T.night, sunDir = dirOf(az, T.el), h = ground.mid / 1000, base = ground.valley / 1000;
+  const tint = T.tint ?? [1, 1, 1], haze = { b: T.haze.b, h: T.haze.h, base: (ground.valley + T.haze.rise * 1000) / 1000 }, atm = new Atmosphere({ sunElevation: T.el * DEG, aerosol: T.aerosol, haze, sunIrradiance: tint.map((c) => c * T.sun) }), sun = atm.sun(h), view = skyView(atm, h, 48, 96, base);
+  const o = new Float64Array(6), look = (d, q) => { const c = d[0] * sunDir[0] + d[1] * sunDir[1] + d[2] * sunDir[2]; atm.sky(h, d[1], c, o, 16, base); const p = phaseMie(atm.g, c); for (let i = 0; i < 3; i++) q[i] = o[i] + o[3 + i] * p; };
+  const dome = hemisphere(look, 8), snow = 0.86, lit = Math.max(0.2, Math.sin(T.el * DEG)) * 0.34, bounce = dome.irr.map((s, i) => snow * (s + (sun[i] / Math.PI) * lit)), mean = dome.mean.map((m, i) => 0.7 * m + 0.3 * bounce[i]); // lit: average share of the slopes in the sun, seen from a slope in the shade
+  const air = { sun: sun.slice(), ray: [5.802e-3, 13.558e-3, 33.1e-3].map((v) => v * (T.air ?? 1.3)), amb: mean, mie: [3.996e-3 * T.aerosol, 4.44e-3 * T.aerosol, 1 / 1.2, atm.g], haze: [haze.b, haze.base, 1 / haze.h, 0] };
+
+  let key = sunDir.slice(), keyColor = sun.slice(), veil = null; const sky = dome.irr.slice(); if (night) { key = dirOf(az - 62, 47); keyColor = [1.0, 0.815, 0.585].map((c) => c * T.flood * Math.PI); }
+  if (!clear) { // the sun spreads into a bright veil, a soft key from high above keeps the relief readable. Levels are set from the exposure
+    const Y = 0.2126 * sun[0] + 0.7152 * sun[1] + 0.0722 * sun[2], hue = sun.map((c) => c / Y), white = [0.945, 0.99, 1.06], L = (w.level * (T.dim ?? 1)) / T.look.exposure, b = night ? [0.86, 0.9, 1.0].map((c) => c * L) : white.map((c, i) => L * (c * (1 - w.warm) + hue[i] * w.warm));
+    veil = { low: b.map((c) => c * 0.96), high: b.map((c) => c * 1.1), sun: (night ? [0.5, 0.6, 0.8] : hue).map((c) => c * L * w.glow), density: [3.912 / w.visibility, w.banks, Math.min(260, w.visibility * 0.8), w.swirl] };
+    for (let i = 0; i < 3; i++) { sky[i] = b[i] * w.ground; bounce[i] = b[i] * 0.9; if (!night) keyColor[i] = (0.35 * b[i] + 0.65 * hue[i] * L) * w.key * Math.PI; }
+    if (!night) { const l = Math.hypot(sunDir[0], sunDir[2]) || 1; key = [(sunDir[0] / l) * 0.62, 0.78, (sunDir[2] / l) * 0.62]; const m = Math.hypot(...key); key = key.map((v) => v / m); }
+  }
+  const far = [0, 0, 0]; look([Math.sqrt(1 - 0.0009), 0.03, 0], far);       // average colour of the distance
+  const g = { ...T.look.grade, ...(clear ? {} : { saturation: (T.look.grade.saturation ?? 1) * 0.94, contrast: 1.12 }), ...w.look?.grade };
+  // Camera white balance: half way to the colour of a white card in the key light.
+  const card = keyColor.map((c, i) => c / Math.PI + sky[i]), Y = 0.2126 * card[0] + 0.7152 * card[1] + 0.0722 * card[2]; g.wb = card.map((c) => (Y / Math.max(c, 1e-3)) ** (T.wb ?? 0.5));
+  return { sunDir, az, sun, sky, bounce, key, keyColor, veil, air, far: clear ? far : veil.low, view, look: { ...T.look, ...w.look, grade: g }, lut: gradeTable(g), flood: night && json ? bakeFloodMap(json, bounds) : null, billows: T.sea && clear && json ? billows() : null };
+}

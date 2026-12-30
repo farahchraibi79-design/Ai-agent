@@ -11,6 +11,18 @@ export function forest(map) {
   for (let i = 0; i < map.trees.count; i++) { map.tree(i, t); add(t.x, t.z, t.height); if (r() > 0.42) continue; const a = r() * 6.28, d = 2.4 + 5 * r(), x = t.x + Math.cos(a) * d, z = t.z + Math.sin(a) * d, h = 3.2 + 5 * r(); if (map.surface(x, z, S).piste < 0.03) add(x, z, h); }
   return O;
 }
+/** Someone who skis between the trunks without a piste: aims at the widest gap downhill. */
+export function woodsman(g) {
+  const { map, obstacles } = g.ctx, N = new THREE.Vector3(); let steer = 0, aim = 0, t = 0;
+  return (dt, i, s) => {
+    if ((t -= dt) <= 0) { t = 0.06; map.normal(s.pos.x, s.pos.z, N, 4); const down = Math.atan2(N.x, -N.z), h = Math.atan2(s.vel.x, -s.vel.z); let best = -1e9; for (let k = -6; k <= 6; k++) { const a = h + k * 0.12, u = Math.sin(a), w = -Math.cos(a); let room = 3; for (let d = 2; d <= 20; d += 1.5) obstacles.query(s.pos.x + u * d, s.pos.z + w * d, 2.6, (o, e) => { room = Math.min(room, e + d * 0.05); }); const v = Math.min(room, 1.9) * 3 - Math.abs(wrapAngle(a - down)) * 1.2 - Math.abs(k) * 0.12; if (v > best) { best = v; aim = k * 0.12; } } }
+    steer += (Math.max(-1, Math.min(1, aim * 2.4)) - steer) * Math.min(1, dt * 12); i.steer = steer; i.tuck = 0; i.jump = false; i.brake = s.speed > 9 ? 0.5 : 0;
+  };
+}
+/** A place inside a dense forest, away from the pistes, with a long way down. */
+export function deepWoods(map) {
+  const t = {}, S = {}; let best = null; for (let i = 0; i < map.trees.count; i += 97) { map.tree(i, t); let n = 0, ok = true; const a = Math.atan2(0, 0); for (let d = 0; d < 160 && ok; d += 20) { const N = map.normal(t.x, t.z, new THREE.Vector3(), 6), l = Math.hypot(N.x, N.z); if (l < 0.25 || l > 0.55 || map.surface(t.x, t.z, S).piste > 0.05 || map.nearWeight(t.x, t.z) < 1) ok = false; t.x += (N.x / (l || 1)) * 20; t.z += (N.z / (l || 1)) * 20; } if (!ok) continue; map.tree(i, t); best = { x: t.x + 1.5, z: t.z + 1.5, heading: a }; const N = map.normal(t.x, t.z, new THREE.Vector3(), 6); best.heading = Math.atan2(N.x, -N.z) / DEG; if (n++ >= 0) break; } return best;
+}
 const maps = new Map();
 export async function studio(id) {
   if (maps.has(id)) return maps.get(id); const g = await fakeGame(id, { trees: false }); g.ctx.obstacles = g.physics.obstacles = forest(g.ctx.map); g.settings.motion = false; maps.set(id, g); return g;

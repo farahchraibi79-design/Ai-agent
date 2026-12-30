@@ -4,7 +4,12 @@ import { GLTFLoader } from '../../../vendor/three/addons/loaders/GLTFLoader.js';
 
 const BASE = new URL('../../../assets/skier/', import.meta.url).href, cache = new Map();
 const once = (k, make) => { if (!cache.has(k)) cache.set(k, make().catch((e) => { cache.delete(k); throw e; })); return cache.get(k); };
-export const loadModel = (file) => once(file, () => new GLTFLoader().loadAsync(BASE + file).then((g) => g.scene));
+export const loadModel = (file) => once(file, () => new GLTFLoader().loadAsync(BASE + file).then((g) => { const h = g.scene.getObjectByName('hood'); if (h?.geometry) layHood(h.geometry); return g.scene; }));
+/** The draped hood sticks out in two horns beside the neck: they are laid down on the shoulders. Bind pose metres. */
+export function layHood(geo) {
+  const p = geo.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), a = Math.abs(x), t = Math.min(1, Math.max(0, (a - 0.115) / 0.12)), k = t * t * (3 - 2 * t); if (k > 0) p.setXYZ(i, Math.sign(x) * (a - 0.075 * k), y - 0.014 * k, z + 0.012 * k); }
+  p.needsUpdate = true; return geo;
+}
 /** normal: only x and y are kept (two channels, half the memory; the shader rebuilds z). max: largest side in pixels. */
 export const loadTexture = (file, { srgb = false, normal = false, aniso = 4, max = 4096 } = {}) => once(`${file}@${max}`, async () => {
   const t = await new THREE.TextureLoader().loadAsync(BASE + file), i = t.image; t.flipY = false; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = aniso; if (normal) t.format = THREE.RGFormat;

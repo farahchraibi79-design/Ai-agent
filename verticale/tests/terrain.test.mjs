@@ -52,7 +52,7 @@ test('LOD blocks tile the ground once and neighbours differ by one level at most
 });
 
 for (const id of listMaps().slice(0, 1)) test(`kickers of ${id} lie on the physics surface`, async () => {
-  const map = await loadHeadlessMap(id), mesh = buildKickers(map, (o) => new THREE.MeshBasicMaterial(o)); if (!mesh) return; const p = mesh.geometry.attributes.position, n = mesh.geometry.attributes.normal; let worst = 0, k = 0;
+  const map = await loadHeadlessMap(id), group = buildKickers(map, (o) => new THREE.MeshBasicMaterial(o)); if (!group) return; assert.equal(group.children.length, map.features.length); const mesh = group.children[0], p = mesh.geometry.attributes.position, n = mesh.geometry.attributes.normal; let worst = 0, k = 0;
   for (let i = 0; i < p.count; i++) if (n.getY(i) > 0.75) { const h = map.height(p.getX(i), p.getZ(i)), above = h - map.ground(p.getX(i), p.getZ(i)); if (above > 0.1) { worst = Math.max(worst, Math.abs(p.getY(i) - h)); k++; } }
   assert.ok(k > 100 && worst < 0.02, `${k} ${worst}`);
 });

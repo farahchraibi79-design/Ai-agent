@@ -1,31 +1,18 @@
 /** Sea of clouds filling the valley (morning): a displaced deck around the mountain that thins out against the slopes. */
 import * as THREE from 'three';
 import { AERIAL_PARS } from '../atmosphere.glsl.js';
+import { N, billows } from './billows.js';
 
-const N = 256;
-/** Tileable cauliflower relief: billowed gradient noise. RGBA8 = height, slope x, slope z, cavity. */
-function billows() {
-  const h = new Float32Array(N * N), rnd = (x, y, s) => { const v = Math.sin(x * 127.1 + y * 311.7 + s * 74.7) * 43758.5453; return v - Math.floor(v); };
-  for (let o = 0, f = 4, a = 1; o < 5; o++, f *= 2, a *= 0.52) {
-    const G = new Float32Array(f * f * 2); for (let i = 0; i < f * f; i++) { const t = rnd(i % f, (i / f) | 0, o) * 6.2832; G[i * 2] = Math.cos(t); G[i * 2 + 1] = Math.sin(t); }
-    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-      const x = (i / N) * f, y = (j / N) * f, xi = Math.floor(x), yi = Math.floor(y), u = x - xi, v = y - yi, su = u * u * u * (u * (u * 6 - 15) + 10), sv = v * v * v * (v * (v * 6 - 15) + 10);
-      const g = (dx, dy) => { const k = (((yi + dy) % f) * f + ((xi + dx) % f)) * 2; return G[k] * (u - dx) + G[k + 1] * (v - dy); };
-      const n = (g(0, 0) * (1 - su) + g(1, 0) * su) * (1 - sv) + (g(0, 1) * (1 - su) + g(1, 1) * su) * sv; h[j * N + i] += a * (o ? 1 - Math.min(1, Math.abs(n) * 2.6) : 0.5 + n * 1.4);
-    }
-  }
-  let lo = 1e9, hi = -1e9; for (const v of h) { lo = Math.min(lo, v); hi = Math.max(hi, v); } for (let i = 0; i < h.length; i++) h[i] = (h[i] - lo) / (hi - lo);
-  const D = new Uint8Array(N * N * 4), at = (i, j) => h[((j + N) % N) * N + ((i + N) % N)];
-  for (let j = 0, k = 0; j < N; j++) for (let i = 0; i < N; i++) { let m = 0; for (const [a, b] of [[5, 0], [-5, 0], [0, 5], [0, -5], [9, 9], [-9, -9], [9, -9], [-9, 9]]) m += at(i + a, j + b) / 8;
-    D[k++] = at(i, j) * 255; D[k++] = Math.min(255, Math.max(0, 127.5 + (at(i - 1, j) - at(i + 1, j)) * 900)); D[k++] = Math.min(255, Math.max(0, 127.5 + (at(i, j - 1) - at(i, j + 1)) * 900)); D[k++] = Math.min(255, Math.max(0, 128 + (at(i, j) - m) * 420)); }
-  const t = new THREE.DataTexture(D, N, N, THREE.RGBAFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return { texture: t, at };
+function noiseTexture({ D, h }) {
+  const t = new THREE.DataTexture(D, N, N, THREE.RGBAFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true;
+  return { texture: t, at: (i, j) => h[((j + N) % N) * N + ((i + N) % N)] };
 }
 
 export class CloudSea {
-  /** top: mean altitude of the deck (m). */
-  constructor(ctx, top, { sun, sky }) {
+  /** top: mean altitude of the deck (m); noise: result of billows(). */
+  constructor(ctx, top, { sun, sky, noise = billows() }) {
     const low = []; for (const p of ctx.map.json.pistes ?? []) for (let i = 0; i < p.points.length; i += 3) { const q = p.points[i]; if (ctx.map.ground(q[0], q[1]) < top + 110) low.push(q); } // the deck opens around the foot of the runs
-    const { map, u } = this.ctx = ctx, { texture, at } = this.noise = billows(), R = 104, S = 176, P = new Float32Array(R * S * 3), A = new Float32Array(R * S), I = [];
+    const { map, u } = this.ctx = ctx, { texture, at } = this.noise = noiseTexture(noise), R = 104, S = 176, P = new Float32Array(R * S * 3), A = new Float32Array(R * S), I = [];
     const big = (x, z, s) => { const a = ((x / s) % 1 + 1) % 1 * N, b = ((z / s) % 1 + 1) % 1 * N, i = a | 0, j = b | 0, p = a - i, q = b - j; return (at(i, j) * (1 - p) + at(i + 1, j) * p) * (1 - q) + (at(i, j + 1) * (1 - p) + at(i + 1, j + 1) * p) * q; };
     for (let r = 0, k = 0; r < R; r++) for (let s = 0; s < S; s++, k++) {
       const d = 60 * (1000 ** (r / (R - 1))), a = ((s + (r & 1) * 0.5) / S) * Math.PI * 2, x = Math.sin(a) * d, z = -Math.cos(a) * d, y = top + (big(x, z, 9000) - 0.5) * 150 + (big(x + 700, z, 2600) - 0.5) * 90;

@@ -45,7 +45,7 @@ export class DuelMode extends RaceMode {
     if (!this.tape) return; if (restarted) o.trail.on = false; this.tape.read(now - this.tapeAt - this.tape.offset); o.update(dt);
   }
   fixedUpdate(dt, s) {
-    super.fixedUpdate(dt, s); if (!this.other || this.ghostRun || (!this.clock && !this.over)) return; const r = this.other, v = r.state.vel; r.fixedUpdate(dt); r.keepOff(s, dt); this.#record(dt);
+    super.fixedUpdate(dt, s); if (!this.other || this.ghostRun || (!this.clock && !this.over)) return; const r = this.other, v = r.state.vel; r.wait = this.info.patience ? clamp((this.meter.delta - this.info.patience) * 0.16, 0, 0.42) : 0; r.fixedUpdate(dt); r.keepOff(s, dt); this.#record(dt);
     // The amateurs give a little and take a little; the professional does not.
     if (this.info.id !== 'expert' && !r.stopping && !this.over) { const k = clamp(this.meter.delta * 0.006, -0.012, 0.012) * -1; v.multiplyScalar(1 + k * dt * 2 * (r.state.speed > 5 ? 1 : 0)); }
   }

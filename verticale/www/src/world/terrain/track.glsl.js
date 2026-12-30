@@ -23,7 +23,12 @@ vec4 trackSurface( highp vec2 p, vec2 dx, vec2 dy, float dist ) {
   if ( w0 > 0.0 ) {
     vec2 uv = p * uTrack0.z, gx = dx * uTrack0.z, gy = dy * uTrack0.z; float e = uTrack0.w * uTrack0.z; vec2 c = textureGrad( tTrack0, uv, gx, gy ).rg;
     if ( abs( c.r ) + abs( c.g ) > 0.0004 ) {
+      
+#ifdef LOWQ
+      float r = 2.0 * textureGrad( tTrack0, uv + vec2( e, 0.0 ), gx, gy ).r - c.r, l = c.r, d = 2.0 * textureGrad( tTrack0, uv + vec2( 0.0, e ), gx, gy ).r - c.r, u = c.r;
+#else
       float l = textureGrad( tTrack0, uv - vec2( e, 0.0 ), gx, gy ).r, r = textureGrad( tTrack0, uv + vec2( e, 0.0 ), gx, gy ).r, u = textureGrad( tTrack0, uv - vec2( 0.0, e ), gx, gy ).r, d = textureGrad( tTrack0, uv + vec2( 0.0, e ), gx, gy ).r;
+#endif
       o = vec4( vec2( r - l, d - u ) / ( 2.0 * uTrack0.w ), c.r, abs( c.g ) ) * w0; loose = c.g * w0;
 #ifndef LOWQ
       if ( dist < 30.0 && c.r < -0.004 ) { // the lip of the groove shades its bottom
@@ -37,7 +42,12 @@ vec4 trackSurface( highp vec2 p, vec2 dx, vec2 dy, float dist ) {
   if ( w1 > 0.0 ) {
     vec2 uv = p * uTrack1.z, gx = dx * uTrack1.z, gy = dy * uTrack1.z; float e = uTrack1.w * uTrack1.z * 0.5; vec2 c = textureGrad( tTrack1, uv, gx, gy ).rg;
     if ( abs( c.r ) + abs( c.g ) > 0.0004 ) {
+      
+#ifdef LOWQ
+      float r = 2.0 * textureGrad( tTrack1, uv + vec2( e, 0.0 ), gx, gy ).r - c.r, l = c.r, d = 2.0 * textureGrad( tTrack1, uv + vec2( 0.0, e ), gx, gy ).r - c.r, u = c.r;
+#else
       float l = textureGrad( tTrack1, uv - vec2( e, 0.0 ), gx, gy ).r, r = textureGrad( tTrack1, uv + vec2( e, 0.0 ), gx, gy ).r, u = textureGrad( tTrack1, uv - vec2( 0.0, e ), gx, gy ).r, d = textureGrad( tTrack1, uv + vec2( 0.0, e ), gx, gy ).r;
+#endif
       o += vec4( vec2( r - l, d - u ) / uTrack1.w * 1.6, c.r * 1.5, abs( c.g ) ) * w1; loose += c.g * w1;
     }
   }

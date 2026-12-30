@@ -1,0 +1,11 @@
+// What a first visit downloads: boot, one mountain, a run, sound unlocked by a tap.  node tools/download.mjs ["map=chamonix&q=high"] [seconds in the run=6] [--files]
+import { createRequire } from 'node:module';
+import { serve } from './serve.mjs';
+let pw; try { pw = createRequire(import.meta.url)('playwright'); } catch { pw = createRequire('/opt/node22/lib/node_modules/')('playwright'); }
+const [query = 'q=high', seconds = 6] = process.argv.slice(2).filter((a) => !a.startsWith('--')), { server, url } = await serve(), browser = await pw.chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] }), page = await browser.newPage({ viewport: { width: 640, height: 360 } }), got = new Map();
+page.on('response', (r) => { const u = new URL(r.url()), n = Number(r.headers()['content-length'] ?? 0); if (u.origin === new URL(url).origin && r.status() === 200) { const k = u.pathname.slice(1) || 'index.html', o = got.get(k) ?? [0, 0]; got.set(k, [n, o[1] + 1]); } });
+await page.goto(`${url}?autostart=1&${query}`); await page.waitForFunction(() => globalThis.__game?.phase === 'run' && !globalThis.__game.demo, null, { timeout: 240000 }); await page.mouse.click(320, 180); await page.waitForTimeout(seconds * 1000);
+const dirs = {}; let total = 0, twice = 0; for (const [k, [n, c]] of got) { const d = k.startsWith('assets/') ? k.split('/').slice(0, 2 + (k.startsWith('assets/maps') ? 1 : 0)).join('/') : k.split('/')[0]; (dirs[d] ??= [0, 0])[0] += n; dirs[d][1]++; total += n; if (c > 1) twice += n * (c - 1); }
+for (const [d, [n, c]] of Object.entries(dirs).sort((a, b) => b[1][0] - a[1][0])) console.log(`${(n / 1e6).toFixed(2).padStart(7)} MB ${String(c).padStart(4)}  ${d}`); console.log(`${(total / 1e6).toFixed(2).padStart(7)} MB ${String(got.size).padStart(4)}  total${twice ? `, plus ${(twice / 1e6).toFixed(2)} MB asked twice (served by the browser cache on a real server)` : ''}`);
+if (process.argv.includes('--files')) for (const [k, [n]] of [...got].sort((a, b) => b[1][0] - a[1][0]).slice(0, 45)) console.log(`${(n / 1e3).toFixed(0).padStart(7)} kB  ${k}`);
+await browser.close(); server.close(); process.exit();

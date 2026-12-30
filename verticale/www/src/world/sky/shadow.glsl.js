@@ -12,10 +12,14 @@ uniform sampler2D uFloodMap; uniform vec4 uFloodBox;
 #endif
 float shadowTent( highp sampler2DShadow map, vec2 uv, vec2 size, float z ) { // 3x3 tent in four bilinear comparisons, no noise
   z = min( z, 1.0 ); // float depth buffers do not clamp the reference
+#ifdef LOWQ
+  return texture( map, vec3( uv, z ) );
+#else
   vec2 p = uv * size, b = floor( p + 0.5 ), s = p + 0.5 - b; b = ( b - 0.5 ) / size;
   vec2 w0 = 3.0 - 2.0 * s, w1 = 1.0 + 2.0 * s, o0 = ( ( 2.0 - s ) / w0 - 1.0 ) / size, o1 = ( s / w1 + 1.0 ) / size;
   return ( w0.x * w0.y * texture( map, vec3( b + o0, z ) ) + w1.x * w0.y * texture( map, vec3( b + vec2( o1.x, o0.y ), z ) )
     + w0.x * w1.y * texture( map, vec3( b + vec2( o0.x, o1.y ), z ) ) + w1.x * w1.y * texture( map, vec3( b + o1, z ) ) ) * 0.0625;
+#endif
 }
 float keyShadow( vec3 rel, vec3 n ) {
   vec3 p = ( uShadowView * vec4( rel, 1.0 ) ).xyz, q = mat3( uShadowView ) * n, a; vec2 c; float e, f, w = 1.0, s = 0.0, g = 0.0;

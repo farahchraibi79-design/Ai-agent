@@ -10,6 +10,7 @@ from PIL import Image
 from scipy.ndimage import gaussian_filter, map_coordinates
 
 N = 1024
+SHIP = 768
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "www", "assets", "snow")
 Y, X = np.mgrid[0:N, 0:N] / N
 wrap = dict(mode="wrap")
@@ -67,6 +68,12 @@ def warp(a, dx, dy):
     return map_coordinates(a, [(np.arange(N)[:, None] + dy + o) % N, (np.arange(N)[None, :] + dx + o) % N], order=1, mode="grid-wrap")
 
 
+def ship(im):
+    """Four periodic N x N planes one above the other -> SHIP x SHIP, the size the game uses (world/terrain/tiers.js)."""
+    pad = N // 8; planes = [np.pad(im[k * N:(k + 1) * N], pad, mode="wrap") for k in range(4)]; big = SHIP * (N + 2 * pad) // N; m = SHIP * pad // N
+    return Image.fromarray(np.vstack([np.asarray(Image.fromarray(p, "L").resize((big, big), Image.LANCZOS))[m:m + SHIP, m:m + SHIP] for p in planes]), "L")
+
+
 def save(name, tile, h, extra, clip=99.6, quality=80):
     """h in metres, tile in metres."""
     px = tile / N
@@ -76,7 +83,7 @@ def save(name, tile, h, extra, clip=99.6, quality=80):
     enc = lambda g: np.clip(127.5 + 127.5 * g / s, 0, 255)
     im = np.concatenate([enc(gx), enc(gy), np.clip((h - lo) / (hi - lo), 0, 1) * 255, np.clip(extra, 0, 1) * 255]).round().astype(np.uint8)
     path = os.path.join(OUT, name + ".webp")
-    Image.fromarray(im, "L").save(path, quality=quality, method=6)
+    ship(im).save(path, quality=quality, method=6)
     meta = json.load(open(os.path.join(OUT, "layers.json"))) if os.path.exists(os.path.join(OUT, "layers.json")) else {}
     meta[name] = dict(tile=tile, slope=round(s, 4), height=round(float(hi - lo), 5))
     json.dump(meta, open(os.path.join(OUT, "layers.json"), "w"), indent=1, sort_keys=True)
@@ -181,7 +188,7 @@ def macro():
     r = np.random.default_rng(55); a, b = field(r, 1, 40, -1.6), field(r, 1, 40, -1.6)
     c, d = field(r, 1, 300, -1.45), field(r, 3, 400, -1.05); q = lambda z, s: np.clip(127.5 + 127.5 * z / s, 0, 255)
     im = np.concatenate([q(a, 2.6), q(b, 2.6), q(c, 2.6), q(d, 2.6)]).round().astype(np.uint8)
-    Image.fromarray(im, "L").save(os.path.join(OUT, "macro.webp"), quality=84, method=6); print("macro", os.path.getsize(os.path.join(OUT, "macro.webp")) // 1024, "kB")
+    ship(im).save(os.path.join(OUT, "macro.webp"), quality=84, method=6); print("macro", os.path.getsize(os.path.join(OUT, "macro.webp")) // 1024, "kB")
 
 
 if __name__ == "__main__":

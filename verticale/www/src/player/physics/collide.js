@@ -23,10 +23,10 @@ export function collide(p) {
   if (o.kind === 'gate') { if (p.gateHit !== o) { p.gateHit = o; if (closing > 0) s.vel.multiplyScalar(1 - Math.min(0.012, 0.15 / (s.speed + 1))); } return null; }
   s.pos.x += hitNx * hitD; s.pos.z += hitNz * hitD; s.com.x += hitNx * hitD; s.com.z += hitNz * hitD;
   if (closing <= 0) return null;
-  const soft = o.kind === 'net', limit = soft ? 13 : o.kind === 'person' ? 6 : lerp(3.4, 5.4, p.assist), e = soft ? 1.05 : 1.25;   // 1 + restitution
+  const soft = o.kind === 'net', person = o.kind === 'person', limit = soft ? 13 : person ? lerp(6, 10, p.assist) : lerp(3.4, 5.4, p.assist), e = soft ? 1.05 : 1.25;   // 1 + restitution
   s.vel.x += hitNx * closing * e; s.vel.z += hitNz * closing * e;
   if (soft) s.vel.multiplyScalar(0.86);
   if (closing > limit && !s.crashed) return o.kind;
-  if (closing > 0.8 && !s.crashed) { s.wobble = Math.min(1, s.wobble + closing * 0.16); s.vel.multiplyScalar(1 - Math.min(0.3, closing * 0.05)); }
+  if (closing > 0.8 && !s.crashed) { s.wobble = Math.min(1, s.wobble + closing * (person ? 0.08 : 0.16)); s.vel.multiplyScalar(1 - Math.min(0.3, closing * 0.05)); }
   return null;
 }

@@ -24,7 +24,7 @@ export class Touch {
     for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) root.addEventListener(t, (e) => this.up(e));
     // iOS: without these a long press selects text or opens the magnifier, and a fast double tap zooms.
     for (const t of ['touchstart', 'touchmove', 'touchend', 'gesturestart', 'dblclick']) root.addEventListener(t, (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
-    addEventListener('blur', () => this.reset());
+    addEventListener('blur', () => this.reset()); this.input.reader = this;
   }
   build() {
     this.knob = el('i.knob'); this.ring = el('div.stick', null, el('i.v.up', null, icon('tuck')), el('i.v.down', null, icon('brake')), this.knob);
@@ -46,6 +46,7 @@ export class Touch {
   down(e) {
     if (!this.on) return; if (e.pointerType === 'mouse' && e.button !== 0) return; this.input.setSource('touch');
     try { this.root.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
+    for (const k of ['stick', 'act']) if (this[k] && (this[k].id === e.pointerId || this.pts.get(this[k].id) !== this[k])) this[k] = null;      // a finger whose end was never reported must not keep the controls
     const p = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, t: 0, still: 0, role: null, spent: false, jumping: false }; this.pts.set(p.id, p);
     if (this.scheme === 'buttons') { p.role = 'btn'; this.hit(p); return; }
     if (!this.stick && this.isStickSide(p.x) && !(this.air && this.pts.size === 1)) this.grabStick(p);
@@ -70,36 +71,43 @@ export class Touch {
   }
   place(n, x, y) { n.style.transform = `translate3d(${x}px,${y}px,0)`; }
 
-  update(dt, state) {
-    const t = this.input.touch; if (!this.on) return; const air = Boolean(state?.airborne);
-    if (air !== this.air) { this.air = air; flag(this.root, 'air', air); if (this.act) { if (air) { this.act.x0 = this.act.x; this.act.y0 = this.act.y; this.act.still = 0; } else if (!this.stick && !this.act.jumping) { const p = this.act; this.act = null; flag(this.jumpRing, 'on', false); this.grabStick(p); } else this.act.spent = true; } }
+  /**
+   * Read by Input.update() right before the physics, so a thumb acts on the very next picture. `air` = state of the last step.
+   * Quick moves pass almost untouched, the tremor of a resting thumb is smoothed away.
+   */
+  sample(dt) {
+    const t = this.input.touch; if (!this.on) return; const air = this.input.airborne;
+    if (air !== this.air) { this.air = air; if (this.act) { if (air) { this.act.x0 = this.act.x; this.act.y0 = this.act.y; this.act.still = 0; } else if (!this.stick && !this.act.jumping) { const p = this.act; this.act = null; this.grabStick(p); } else this.act.spent = true; } }
     for (const p of this.pts.values()) { p.t += dt; p.still += dt; }
     if (this.scheme === 'buttons') return this.updateButtons(dt, t, air);
-    // Joystick with a leash: the base follows a thumb that goes past the rim, so reversing the turn is immediate.
+    // Joystick with a leash: the base follows a thumb that goes past the rim, so reversing the turn is immediate. Each axis has its own, so a full turn may be braked.
     const s = this.stick, R = this.R; let tx = 0, ty = 0;
-    if (s) {
-      let dx = s.x - s.x0, dy = s.y - s.y0; const d = Math.hypot(dx, dy), max = R * 1.12;
-      if (d > max) { const k = (d - max) / d; s.x0 += dx * k; s.y0 += dy * k; dx -= dx * k; dy -= dy * k; this.place(this.ring, s.x0, s.y0); }
-      tx = dx / R; ty = dy / R; this.knob.style.transform = `translate3d(${dx.toFixed(1)}px,${dy.toFixed(1)}px,0)`;
-      if (!this.used && s.t > 0.6) { this.used = true; flag(this.root, 'used', true); }
-    }
-    const steer = this.scheme === 'tilt' ? 0 : curve(tx); this.sx = damp(this.sx, steer, s ? 24 : 10, dt); if (!s && Math.abs(this.sx) < 0.004) this.sx = 0;
-    if (settings.get('invert')) ty = -ty; const calm = 1 - 0.45 * clamp01(Math.abs(tx) - 0.35);     // a hard sideways push should not brake by accident
-    t.steer = this.sx; t.tuck = damp(t.tuck, smoothstep(0.38, 0.86, -ty * calm), 14, dt); t.brake = damp(t.brake, smoothstep(0.34, 0.92, ty * calm), 16, dt);
+    if (s) { const max = R * 1.12, dx = clamp(s.x - s.x0, -max, max), dy = clamp(s.y - s.y0, -max, max); s.x0 = s.x - dx; s.y0 = s.y - dy; tx = dx / R; ty = dy / R; }
+    const steer = this.scheme === 'tilt' ? 0 : curve(tx); this.sx = damp(this.sx, steer, s ? 26 + 150 * Math.min(1, Math.abs(steer - this.sx)) : 14, dt); if (!s && Math.abs(this.sx) < 0.004) this.sx = 0;
+    if (settings.get('invert')) ty = -ty; const pull = Math.atan2(Math.abs(ty), Math.abs(tx)), meant = smoothstep(0.3, 0.6, pull);     // the direction of the thumb tells a push from a slip: a hard turn never brakes by accident, a diagonal pull does both
+    t.steer = this.sx; t.tuck = damp(t.tuck, smoothstep(0.36, 0.84, -ty) * meant, 16, dt); t.brake = damp(t.brake, smoothstep(0.32, 0.84, ty) * meant, 22, dt);
     this.action(dt, t, air); t.active = this.pts.size > 0;
+  }
+  /** What is drawn under the thumbs; once per picture, after the simulation. */
+  update(dt) {
+    if (!this.on) return; flag(this.root, 'air', this.air); flag(this.ring, 'on', Boolean(this.stick) && this.scheme !== 'buttons'); flag(this.jumpRing, 'on', Boolean(this.act)); const s = this.stick;
+    if (s) { this.place(this.ring, s.x0, s.y0); this.knob.style.transform = `translate3d(${(s.x - s.x0).toFixed(1)}px,${(s.y - s.y0).toFixed(1)}px,0)`; if (!this.used && s.t > 0.6) { this.used = true; flag(this.root, 'used', true); } }
+    if (this.act && !this.air) this.fill.style.transform = `scale(${this.load.toFixed(3)})`;
   }
   action(dt, t, air) {
     const p = this.act; if (this.tap > 0) { this.tap -= dt; t.jump = true; } else t.jump = false;
     if (!p) { t.grab = null; this.load = 0; this.spin = damp(this.spin, 0, air ? 1.6 : 20, dt); this.flip = damp(this.flip, 0, air ? 1.6 : 20, dt); t.spin = air ? this.spin : 0; t.flip = air ? this.flip : 0; return; }
     const dx = p.x - p.x0, dy = p.y - p.y0;
     if (air) {
-      const k = 1 / (this.R * 0.95); this.spin = clamp(curve(dx * k, 0.16) * 1.25, -1, 1); this.flip = clamp(curve(dy * k, 0.16) * 1.25, -1, 1); if (Math.abs(this.spin) > 2 * Math.abs(this.flip)) this.flip = 0; else if (Math.abs(this.flip) > 2 * Math.abs(this.spin)) this.spin = 0;
-      t.spin = this.spin; t.flip = this.flip; t.grab = p.still > 0.18 ? (t.grab ?? GRAB_BY_STICK(this.sx, this.stick ? (this.stick.y - this.stick.y0) / this.R : 0)) : null; return;
+      this.swipe(dx, dy); t.spin = this.spin; t.flip = this.flip; t.grab = p.still > 0.18 ? (t.grab ?? GRAB_BY_STICK(this.sx, this.stick ? (this.stick.y - this.stick.y0) / this.R : 0)) : null; return;
     }
     t.spin = t.flip = 0; t.grab = null; if (p.spent) return;
     if (!p.jumping && !this.stick && Math.abs(dx) > 16 && Math.abs(dx) > Math.abs(dy)) { this.act = null; flag(this.jumpRing, 'on', false); this.grabStick(p); p.x0 = p.x - dx * 0.6; return; }
-    if (p.t > 0.1 && (Math.hypot(dx, dy) < 14 || p.jumping || this.stick)) { p.jumping = true; t.jump = true; const before = this.load; this.load = clamp01(this.load + dt / 0.55); this.fill.style.transform = `scale(${this.load.toFixed(3)})`; if (before < 1 && this.load === 1) this.ui.haptic('light', 0.5); }
+    if (p.t > 0.1 && (Math.hypot(dx, dy) < 14 || p.jumping || this.stick)) { p.jumping = true; t.jump = true; const before = this.load; this.load = clamp01(this.load + dt / 0.4); this.swipe(dx, dy); t.spin = this.spin; t.flip = this.flip;      // pulled aside while loaded, it winds up a spin: hold, flick, let go
+      if (before < 1 && this.load === 1) this.ui.haptic('light', 0.5); }
   }
+  /** Travel of the trick thumb -> spin and flip; a stroke is one or the other unless it is really diagonal. */
+  swipe(dx, dy) { const k = 1 / (this.R * 0.95); this.spin = clamp(curve(dx * k, 0.16) * 1.25, -1, 1); this.flip = clamp(curve(dy * k, 0.16) * 1.25, -1, 1); if (Math.abs(this.spin) > 2 * Math.abs(this.flip)) this.flip = 0; else if (Math.abs(this.flip) > 2 * Math.abs(this.spin)) this.spin = 0; }
   updateButtons(dt, t, air) {
     const h = this.held, x = (h.right ? 1 : 0) - (h.left ? 1 : 0), y = (h.brake ? 1 : 0) - (h.tuck ? 1 : 0); if (x * this.sx < 0) this.sx *= 0.35; this.sx = damp(this.sx, x, x ? 3.6 + 3 * settings.get('sensitivity') : 9, dt); if (!x && Math.abs(this.sx) < 0.01) this.sx = 0;
     t.steer = this.sx; t.tuck = !air && h.tuck ? 1 : 0; t.brake = !air && h.brake ? 1 : 0; t.jump = !air && Boolean(h.jump); t.spin = air ? x : 0; t.flip = air ? y : 0; t.grab = air && h.jump ? (t.grab ?? 'safety') : null; t.active = this.pts.size > 0;

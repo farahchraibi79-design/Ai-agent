@@ -106,6 +106,7 @@ def bake_near(name, s):
 
 if __name__ == "__main__":
     from finish import finish
+    from pack import pack
     ids = [a for a in sys.argv[1:] if a in SITES] or list(SITES)
     for name in ids:
         s = SITES[name]
@@ -114,3 +115,4 @@ if __name__ == "__main__":
         print(name)
         near = bake_near(name, s)
         finish(name, s, near, out)
+        pack(name)                                      # shipping formats

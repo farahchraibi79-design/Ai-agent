@@ -20,7 +20,7 @@ export class Labels {
         void main() { vec4 p = projectionMatrix * modelViewMatrix * vec4( position, 1.0 ); vU = uv; float up = 26.0 + aS.y * uView.w; vA = vec3( aS.x, aL.z, aL.y ); if ( aS.x < 0.01 || p.w < 0.0 ) { gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 ); return; }
           vec2 o = aL.z > 0.5 ? vec2( aL.x * 0.6, mix( 5.0, up, aL.y ) ) : vec2( aL.x * uView.z, up + 1.0 + aL.y * uView.z ); gl_Position = vec4( ( p.xy / p.w + o * uView.xy ) , 0.0, 1.0 ); }`,
       fragmentShader: `uniform sampler2D map; uniform float uGain; varying vec2 vU; varying vec3 vA; void main() { vec4 c = vA.y > 0.5 ? vec4( 1.0, 1.0, 1.0, 0.25 + 0.6 * vA.z ) : texture2D( map, vU ); gl_FragColor = vec4( c.rgb * uGain, c.a * vA.x ); }` }));
-    this.mesh.frustumCulled = false; this.mesh.renderOrder = 50; this.mesh.visible = false; ctx.scene.add(this.mesh); this.cursor = 0;
+    this.mesh.frustumCulled = false; this.mesh.renderOrder = 50; this.mesh.visible = false; this.mesh.userData.rare = true; ctx.scene.add(this.mesh); this.cursor = 0;
   }
   set(on) { this.on = on; if (this.mesh && on) this.mesh.visible = true; }
   /** Line of sight from the camera to the summit, marching the height maps. */

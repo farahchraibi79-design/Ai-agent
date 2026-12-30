@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { PerformanceObserver } from 'node:perf_hooks';
 import { game } from '../tools/headless-map.mjs';
 import { slope, run } from './support/slope.mjs';
+const { Vector3, Quaternion } = await import('three');
 
 const { SkierPhysics, SKIS } = await game('player/physics.js'), { Obstacles } = await game('core/map.js'), { rng } = await game('core/math.js'), { icePatch } = await game('player/physics/snow.js');
 const G = 9.81, KMH = 3.6, DEG = Math.PI / 180, dry = { ice: 0, slush: 0, fresh: 0.5 };
@@ -51,6 +52,7 @@ test('hockey stop distances are realistic and it is always possible to stop', ()
   const stop = (grade, v) => { const p = skier(grade); p.reset(0, 0, 180, v); const t = run(p, 30, { brake: 1 }, (s) => s.speed < 0.2); assert.ok(t < 29, `stops on ${grade * 100} %`); assert.ok(!p.state.crashed); return p.state.distance; };
   near(stop(0, 50 / KMH), 9, 22, 'flat, from 50 km/h'); near(stop(0.3, 50 / KMH), 12, 30, '30 %, from 50 km/h'); near(stop(0.5, 80 / KMH), 25, 75, '50 %, from 80 km/h'); near(stop(0.12, 4), 1, 9, 'snowplough');
   stop(0.8, 12);
+  for (const [v, steer] of [[4, 0], [9, 0.4], [14, -1]]) { const q = skier(0.32, { assist: 0.7 }); q.reset(0, 0, 180, v); run(q, 7, (t) => ({ steer: t > 0.6 ? steer : 0, brake: t > 0.5 ? 1 : 0 })); near(Math.abs(q.state.heading) / DEG, 75, 105, `stops across the hill from ${v} m/s, never facing up it`); }
   const p = skier(0.45); p.reset(0, 0, 180, 12); run(p, 8, { brake: 1 }); const z = p.state.pos.z; run(p, 5, {}); assert.ok(Math.abs(p.state.pos.z - z) < 0.3, 'stays put on the edges once stopped');
 });
 
@@ -63,11 +65,32 @@ test('restarts from standstill, on the flat and across the hill', () => {
   const flat = skier(0); flat.reset(0, 0, 0, 0); run(flat, 6, { tuck: 1 }); near(flat.state.speed, 3.5, 8, 'poling on the flat');
   const lazy = skier(0.01); lazy.reset(0, 0, 0, 0); run(lazy, 8, {}); assert.ok(lazy.state.speed > 1, 'shuffles by himself');
   const p = skier(0.3); p.reset(0, 0, 90, 0); run(p, 2.5, { brake: 1 }); assert.ok(p.state.speed < 0.2); let top = 0; run(p, 4, { steer: 1 }, (s) => { top = Math.max(top, s.speed); }); assert.ok(top > 2, `turns downhill and goes (${top.toFixed(1)} m/s)`);
-  run(p, 8, { steer: 1 }); assert.ok(p.state.speed < 0.8, 'a held turn ends stopped across the hill'); near(Math.abs(p.state.heading) / DEG, 60, 110, 'facing across');
+  run(p, 8, { steer: 1 }); near(p.state.speed, 0.5, 6.5, 'with help a held turn ends in a slow traverse'); near(Math.abs(p.state.heading) / DEG, 60, 125, 'facing across');
+  const raw = skier(0.35, { assist: 0 }); raw.reset(0, 0, 180, 13); let least = 99; run(raw, 6, { steer: 1 }, (s) => { least = Math.min(least, s.speed); }); assert.ok(least < 1.7, `without help it all but stops him (${least.toFixed(1)})`);
+});
+
+test('nobody stays stuck: stopped across the hill, letting go or touching the stick is enough to ski on', () => {
+  for (const heading of [90, -90, 60]) for (const grade of [0.12, 0.3, 0.6]) { const p = skier(grade, { assist: 0.7 }); p.reset(0, 0, heading, 0); let t0 = null; run(p, 8, (t) => ({ steer: t < 0.2 ? 0.3 : 0 }), (s, t) => { if (s.speed > 3 && t0 === null) t0 = t; }); assert.ok(t0 !== null && t0 < 5, `${heading} deg on ${grade * 100} %: ${t0}`); }
 });
 
 test('holding a turn comes round across the slope and slows down', () => {
-  const p = skier(0.35); p.reset(0, 0, 180, 13); let top = 0; run(p, 6, { steer: 1 }, (s) => { top = Math.max(top, s.speed); }); assert.ok(p.state.speed < 6, `slows to ${p.state.speed.toFixed(1)}`); assert.ok(top < 17);
+  const p = skier(0.35); p.reset(0, 0, 180, 13); let top = 0; run(p, 6, { steer: 1 }, (s) => { top = Math.max(top, s.speed); }); assert.ok(p.state.speed < 6.5, `slows to ${p.state.speed.toFixed(1)}`); assert.ok(top < 17);
+});
+
+test('snowplough: the tips stay apart, however wide', () => {
+  const p = skier(0.12), A = new Vector3(), B = new Vector3(); p.reset(0, 0, 180, 3.5); let wide = 0; run(p, 4, (t) => ({ brake: Math.min(1, t) * 0.7, steer: Math.sin(t * 3) * 0.5 }), (s) => { wide = Math.max(wide, s.wedge); const [l, r] = s.skis.map((k, i) => (i ? B : A).set(0, 0, -0.92).applyQuaternion(k.quat).add(k.pos)); if (s.wedge > 0.02 && !s.airborne) assert.ok(r.clone().sub(l).dot(p.R) > 0.03, `tips ${r.clone().sub(l).dot(p.R).toFixed(2)} m apart at ${(s.wedge / DEG).toFixed(0)} deg`); }); assert.ok(wide > 15 * DEG);
+});
+
+test('the skis never jump to another attitude: over a lip on a side slope, past the flank of a kicker, among moguls', () => {
+  const step = (p, seconds, input) => { const q = new Quaternion(), n = new Vector3(); let was = null, turn = 0, tilt = 0, air = 0; run(p, seconds, input, (s) => { if (was !== null && !s.crashed && was !== 2) { if (s.airborne || was === 1) turn = Math.max(turn, s.airborne ? q.angleTo(s.quat) : 0); else tilt = Math.max(tilt, n.angleTo(s.normal)); } if (s.airborne) air += 1 / 120; was = s.crashed ? 2 : s.airborne ? 1 : 0; q.copy(s.quat); n.copy(s.normal); }); return { turn: turn / DEG, tilt: tilt / DEG, air }; };
+  for (const heading of [180, 165, 150]) { const p = skier(0.35, { bump: (x, z) => (z > 40 ? -1.6 : 0) + 0.45 * x }); p.reset(-20, 0, heading, 14); const r = step(p, 7, {}); assert.ok(r.air > 0.25, 'flies'); assert.ok(r.turn < 4, `take-off at ${heading}: ${r.turn.toFixed(1)} deg in a step`); }
+  for (const x of [2.6, 3.1, 3.6]) for (const heading of [180, 160, 200, 110]) { const p = skier(0.2, { features: [{ ...KICKER, height: 2.2 }] }); p.reset(x - Math.sin(heading * DEG) * 30, 58 + Math.cos(heading * DEG) * 30, heading, 9); const r = step(p, 7, {}); assert.ok(r.tilt < 7 && r.turn < 8, `flank ${x} m, ${heading}: ground ${r.tilt.toFixed(1)}, air ${r.turn.toFixed(1)} deg in a step`); }
+  const bumps = skier(0.4, { surface: { mogul: 1 }, bump: (x, z) => 0.35 * Math.sin(x * 1.4) * Math.sin(z * 1.4) }); bumps.reset(0.6, 0, 180, 6); assert.ok(step(bumps, 8, (t) => ({ steer: Math.sin(t * 4.5), brake: 0.25 })).tilt < 7);
+});
+
+test('the ground is still felt sharply: the normal follows a ramp, a lip throws at its own angle', () => {
+  const p = skier(0.2, { features: [{ ...KICKER, height: 2, length: 10 }], bus: { emit: () => {} } }); p.reset(0, 20, 180, 12); let worst = 0, up = null; const n = new Vector3();
+  run(p, 6, {}, (s) => { if (!s.airborne && s.pos.z > 51.5 && s.pos.z < 59) { p.map.normal(s.pos.x, s.pos.z, n, 0.2); worst = Math.max(worst, n.angleTo(s.normal) / DEG); } if (s.airborne && s.pos.z > 59 && up === null) up = Math.atan2(s.vel.y, s.vel.z) / DEG; return up !== null; }); assert.ok(worst < 2.5, `lags ${worst.toFixed(1)} deg behind the ramp`); near(up, 7, 16, 'angle of the take-off (the lip rises at 11 deg)');
 });
 
 const KICKER = { type: 'kicker', x: 0, z: 60, heading: 180, length: 9, height: 1.8, width: 6 };
@@ -79,6 +102,11 @@ test('jump distance matches ballistics', () => {
     let y = from.y, z = from.z, vy = from.vy; const dt = 1e-3; while (y - 0.95 > 5000 - 0.25 * z) { vy -= G * dt; y += vy * dt; z += from.vz * dt; }
     near((landed - from.z) / (z - from.z), 0.9, 1.05, `flight length from ${v0} m/s`);
   }
+});
+
+test('timing a jump is forgiving: early waits for the lip, late still springs, well timed goes furthest', () => {
+  const fly = (off, assist) => { const ev = [], p = skier(0.2, { ski: 'freestyle', assist, features: [{ ...KICKER, height: 1.75, length: 12.5, width: 11 }], bus: { emit: (t, e) => ev.push({ t, ...e }) } }); p.reset(0, 0, 180, 13); const rel = off === null ? -1 : 60 + off * 14; run(p, 9, (t, s) => ({ jump: s.pos.z > rel - 9 && s.pos.z < rel }), () => ev.some((e) => e.t === 'land' && e.airTime > 0.3)); return ev.find((e) => e.t === 'land' && e.airTime > 0.3).airTime; };
+  const none = fly(null, 0.7), best = fly(-0.13, 0.7); assert.ok(best > none + 0.3, `${none} -> ${best}`); for (const off of [-0.38, -0.25, -0.08]) assert.ok(fly(off, 0.7) > best * 0.95, `released ${-off} s early`); for (const off of [0, 0.1, 0.2]) near(fly(off, 0.7) / best, 0.82, 0.97, `released ${off} s late`); assert.ok(fly(0.1, 0) < none + 0.05, 'the simulation forgives nothing');
 });
 
 test('a loaded pop jumps higher than riding straight off, a pop on the flat gives a short hop', () => {
@@ -109,8 +137,20 @@ test('gate poles do not stop the racer, a light brush with a tree only bumps', (
   const wood = new Obstacles(); wood.add({ x: 0.52, z: 25, r: 0.3, kind: 'tree' }); const c = skier(0.2, { obstacles: wood }); c.reset(0, 0, 180, 8); run(c, 5, {}); assert.ok(!c.state.crashed, 'glancing');
 });
 
-test('a fall slides to rest and the skier gets up', () => {
-  const events = [], p = skier(0.35, { bus: { emit: (t) => events.push(t) } }); p.reset(0, 0, 180, 18); run(p, 0.2, {}); p.crash('balance'); assert.ok(p.state.crashed); const z = p.state.pos.z; run(p, 14, {}, () => events.includes('recover')); assert.ok(events.includes('recover')); near(p.state.pos.z - z, 6, 90, 'slide length'); assert.ok(!p.state.crashed); run(p, 3, {}); assert.ok(p.state.speed > 1);
+test('a fall slides, and he is skiing again within two seconds and a half; a tap shortens it', () => {
+  const fall = (v, grade, tap) => { const events = [], p = skier(grade, { assist: 0.7, bus: { emit: (t) => events.push(t) } }); p.reset(0, 0, 180, v); run(p, 0.2, {}); p.crash('balance'); assert.ok(p.state.crashed); const z = p.state.pos.z; const t = run(p, 14, (t) => ({ jump: tap && t > 0.6 && t < 0.75 }), () => events.includes('recover')); assert.ok(events.includes('recover')); near(p.state.pos.z - z, 3, 60, 'slide length'); run(p, 1.5, {}); assert.ok(!p.state.crashed && p.state.speed > 2); return t; };
+  for (const grade of [0.2, 0.4, 0.6]) for (const v of [6, 14, 26]) assert.ok(fall(v, grade, false) < 2.5, `${v} m/s on ${grade * 100} %: ${fall(v, grade, false).toFixed(2)} s`); assert.ok(fall(8, 0.3, true) < fall(8, 0.3, false) - 0.25);
+  const p = skier(0.3); p.reset(0, 0, 180, 12); p.crash('avalanche'); run(p, 8, { jump: true }); assert.ok(p.state.crashed, 'nobody stands up under an avalanche');
+});
+
+test('braking inside linked turns costs speed, not the line', () => {
+  const go = (brake) => { const p = skier(0.35, { ski: 'geant', assist: 0.7 }); p.reset(0, 0, 180, 16); let slip = 0, width = 0; run(p, 7, (t) => ({ steer: Math.sin(t * 2.6) * 0.95, brake: t > 1 ? brake : 0 }), (s, t) => { if (t > 2) { slip = Math.max(slip, Math.abs(s.skid)); width = Math.max(width, Math.abs(s.pos.x)); } }); return { v: p.state.speed, slip, width }; };
+  const free = go(0), light = go(0.45); assert.ok(light.v < free.v - 1.5, `${free.v.toFixed(1)} -> ${light.v.toFixed(1)}`); assert.ok(light.slip < 0.5, `skid ${light.slip.toFixed(2)}`);
+});
+
+test('the help leans him a little towards a gate, gives way to an insisting thumb, and is absent from the simulation', () => {
+  const gate = { x: 5, z: 40, half: 2, fx: 0, fz: 1, rx: -1, rz: 0 }, ride = (assist, steer = 0) => { const p = skier(0.3, { assist }); p.reset(0, 0, 180, 12); p.way = { path: null, gates: [gate], next: () => (p.state.pos.z < 40 ? 0 : 1), keep: 0 }; let most = 0; run(p, 3.2, { steer }, (s) => { most = Math.max(most, Math.abs(p.nudge)); return s.pos.z >= 40; }); return { x: p.state.pos.x, most }; };
+  const raw = ride(0), helped = ride(0.7), away = ride(0.7, 0.9); assert.equal(raw.most, 0); assert.ok(Math.abs(raw.x) < 0.3); assert.ok(helped.x > 1.2 && helped.x < 5, `drifts ${helped.x.toFixed(1)} m towards it`); assert.ok(helped.most < 3, `gentle: ${helped.most.toFixed(1)} m/s2`); assert.ok(away.x < -3, 'his own turn wins');
 });
 
 test('moguls are absorbed or thrown from, never explode', () => {

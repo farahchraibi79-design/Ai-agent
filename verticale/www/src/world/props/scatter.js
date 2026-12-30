@@ -5,7 +5,7 @@ const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3
 /** Keeps small things out of the widest shadow cascade, where they would cover less than a texel. */
 export function nearShadowsOnly(mesh) {
   let n = 0; const before = mesh.onBeforeShadow, batched = mesh.isBatchedMesh;
-  mesh.onBeforeShadow = function (r, o, c, sc, g, m) { if (batched) before.call(this, r, o, c, sc, g, m); n = this.count; if (sc.right > 120) batched ? (this._multiDrawCount = 0) : (this.count = 0); };
+  mesh.onBeforeShadow = function (r, o, c, sc, g, m) { if (batched) { if (sc.right > 120) this._multiDrawCount = 0; else before.call(this, r, o, c, sc, g, m); return; } n = this.count; if (sc.right > 120) this.count = 0; };
   if (!batched) mesh.onAfterShadow = function () { this.count = n; }; return mesh;
 }
 
@@ -51,9 +51,9 @@ export class Scatter {
   }
   /** Re-sorts into the near / far draws when the camera has moved. */
   update(force = false) {
-    const c = this.ctx.camera.position; if (!force && this.last.distanceToSquared(c) < 9) return; this.last.copy(c); const n = this.meshes.map(() => 0), many = this.meshes.length > 1;
+    const cam = this.ctx.camera, c = cam.position, zoom = (Math.tan((cam.fov * Math.PI) / 360) / 0.577) ** 2; if (!force && this.last.distanceToSquared(c) < 9 * Math.max(1, 1 / zoom) && Math.abs(zoom - this.zoom) < 0.2 * this.zoom) return; this.last.copy(c); this.zoom = zoom; const n = this.count ??= this.meshes.map(() => 0), many = this.meshes.length > 1; n.fill(0);
     for (const it of this.items) {
-      const d = (it.x - c.x) ** 2 + (it.y - c.y) ** 2 + (it.z - c.z) ** 2; if (d > this.cull) { it.lodAt = -1; continue; }
+      const d = ((it.x - c.x) ** 2 + (it.y - c.y) ** 2 + (it.z - c.z) ** 2) * zoom; if (d > this.cull) { it.lodAt = -1; continue; }
       const l = many && d > this.lod ? 1 : 0, k = n[l]++, m = this.meshes[l]; it.lodAt = l; it.slot = k; m.instanceMatrix.array.set(it.m, k * 16); m.geometry.attributes.aCell.array.set(it.cell, k * 4);
     }
     this.meshes.forEach((m, l) => { m.count = n[l]; m.visible = n[l] > 0; m.instanceMatrix.needsUpdate = true; m.geometry.attributes.aCell.needsUpdate = true; });

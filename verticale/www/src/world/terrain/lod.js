@@ -30,7 +30,7 @@ export class Lod {
   /** Writes the visible blocks around (x, z) into `attr`; reach limits the distance (shadow casters). Returns the count. */
   select(x, z, attr, { cull = true, reach = Infinity } = {}) {
     this.cx = x; this.cz = z; this.out = attr.array; this.max = attr.array.length / 3; this.n = 0; this.cull = cull; this.reach = reach;
-    const S = this.coarsest * CELLS, [x0, z0, x1, z1] = this.rect, [ox, oz] = this.origin;
+    const S = this.coarsest * CELLS, x0 = this.rect[0], z0 = this.rect[1], x1 = this.rect[2], z1 = this.rect[3], ox = this.origin[0], oz = this.origin[1];
     for (let j = Math.floor((z0 - oz) / S); oz + j * S < z1; j++) for (let i = Math.floor((x0 - ox) / S); ox + i * S < x1; i++) this.#node(ox + i * S, oz + j * S, this.coarsest, cull);
     attr.clearUpdateRanges(); attr.addUpdateRange(0, this.n * 3); attr.needsUpdate = true; this.count = this.n; return this.n;
   }
@@ -38,7 +38,7 @@ export class Lod {
     const S = s * CELLS, r = this.rect; if (x >= r[2] || z >= r[3] || x + S <= r[0] || z + S <= r[1]) return;
     const dx = Math.max(x - this.cx, this.cx - x - S, 0), dz = Math.max(z - this.cz, this.cz - z - S, 0), d = Math.max(dx, dz); if (d > this.reach) return;
     if (test) {
-      const [lo, hi] = this.bounds(x, z, S, this.lohi), p = this.planes; let inside = true;
+      const q = this.bounds(x, z, S, this.lohi), lo = q[0], hi = q[1], p = this.planes; let inside = true;
       for (let i = 0; i < 20; i += 4) {
         const a = p[i], b = p[i + 1], c = p[i + 2], w = p[i + 3];
         if (a * (a > 0 ? x + S : x) + b * (b > 0 ? hi : lo) + c * (c > 0 ? z + S : z) + w < 0) return;

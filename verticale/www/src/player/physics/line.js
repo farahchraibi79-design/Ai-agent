@@ -13,8 +13,8 @@ const G = 9.81, DS = 1;                                  // sampling step, m
 const SWING = 0.2;                                       // s: over this time scale the feet turn tighter than the centre of mass (see `swing` in physics.js)
 /** By discipline, [skill 0, skill 1]: margin to the turning pole, m; share of the ski's lateral ability; brake gain; net deceleration, m/s2, he counts on. */
 export const RACE = {
-  sl: { margin: [1.2, 0.8], ability: [0.42, 0.96], check: 0.3, shed: [0.5, 0.5] },
-  gs: { margin: [1.9, 1.45], ability: [0.42, 1.05], check: 0.25, shed: [0.5, 0.6] },
+  sl: { margin: [1.2, 0.86], ability: [0.42, 0.96], check: 0.3, shed: [0.5, 0.5] },
+  gs: { margin: [1.9, 1.6], ability: [0.42, 1], check: 0.25, shed: [0.5, 0.6] },
   dh: { margin: [2.6, 2.2], ability: [0.45, 0.88], check: 0.2, shed: [0.2, -0.4] },
 };
 

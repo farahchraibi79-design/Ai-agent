@@ -4,6 +4,8 @@ A realistic 3D alpine ski game for iPhone/iPad, set on three **real** mountains 
 imagery). UI language: French. The game is plain ES modules + three.js r186 (WebGL2), **no build step, no bundler**: the
 same `www/` folder runs in a browser, in a claude.ai artifact and inside the iOS app (`ios/`, WKWebView + native haptics,
 motion, etc.).
+`www/vendor/three/{three.core,three.module}.js` and `GLTFLoader.js` are the files of the npm package `three@0.186.0`, minified (`esbuild --minify --format=esm`), otherwise untouched:
+read or debug with the originals of that package.
 
 Target look: an ultra-realistic broadcast of a World Cup race / a freeride film. Not cartoon, not low-poly.
 Target device: iPhone 13 or newer at 60 fps, landscape **and** portrait, touch first. Budget per frame at tier `high`:
@@ -13,7 +15,7 @@ Target device: iPhone 13 or newer at 60 fps, landscape **and** portrait, touch f
 
 | Path | Role |
 |---|---|
-| `www/src/main.js`, `game.js`, `core/{bus,storage,math,map,map.worker,materials,quality}.js` | core. Changes allowed but keep contracts; make small, surgical edits because others rely on them |
+| `www/src/main.js`, `game.js`, `core/{bus,storage,math,map,mapdecode,mountain,pool,textures,warmup,materials,quality}.js` | core. Changes allowed but keep contracts; make small, surgical edits because others rely on them |
 | `www/src/world/{terrain,tracks,relief,features}.js` + snow GLSL | terrain + snow |
 | `www/src/world/{sky,atmosphere.glsl}.js`, `core/post.js` | light, sky, weather, shadows, post |
 | `www/src/world/{vegetation,rocks}.js`, `assets/nature/` | trees, rocks |
@@ -48,8 +50,9 @@ audio, post, sky, terrain, tracks, vegetation, rocks, props, particles, player }
 * `ctx.focus`: position of the action (skier).
 * `ctx.quality`: a tier object from `core/quality.js`.
 * World systems (`sky terrain tracks vegetation rocks props particles`): `constructor(ctx)`, `async init()`,
-  `update(dt, state)`, `dispose()`. `init` order: sky, terrain, tracks, vegetation, rocks, props, particles.
-  `dispose` must free GPU memory: players switch mountains.
+  `update(dt, state)`, `dispose()`. All `init()` run **at the same time** (see "Loading"): create materials first, hand them to `ctx.warm(objects)`, then await
+  what you need from `ctx.load`. `ctx.map` is null until `ctx.load.map` has resolved. `dispose` must free GPU memory: players switch mountains.
+* `ctx.beforeRender`: array of `(renderer, camera)` called just before the scene is drawn, for whatever camera (do not set `scene.onBeforeRender`).
 
 ## Map (`ctx.map`, `core/map.js`)
 
@@ -59,19 +62,20 @@ Grids: `near` = 1 m Float32 heights (`data,w,h,res,x0,z0,normals(Uint8 xz),masks
 `outer` 240 m ±61 km. The GPU must use the same data so that skis touch the snow that is drawn.
 
 ### Files in `assets/maps/<id>/`
-* `map.json`: `id name peak region country lat lon`, `near{x0,z0,res:2,w,h,min,q,file,masks,aux}`, `far{…,color,masks}`,
+* `map.json`: `id name peak region country lat lon`, `near{x0,z0,res:2,w,h,min,q,file,masks,maskSize,sky}`, `far{…,color,masks}`,
   `outer{…}`, `trees{file,count}`, `pistes[{id,name,level:'verte'|'bleue'|'rouge'|'noire',points:[[x,z,width]]}]`,
   `courses[{id,name,discipline:'sl'|'gs'|'dh'|'park'|'free',piste,start:[x,z,heading°],finish:[x,z,heading°],gates:[{x,z,heading,width,color:'rouge'|'bleu',turn:1|-1}],medals:{gold,silver,bronze}}]`
   (gate `x,z` = centre of the passage, `width` = opening, line of poles ⟂ heading; `turn` +1 = the racer turns right
   there, around the *turning pole*, which stands at the right-hand end of the opening; -1 mirrored),
   `features[{type:'kicker',x,z,heading,length,height,width}]`, `lifts[{type:'chair'|'gondola',from:[x,z],to:[x,z]}]`,
   `buildings[{type:'chalet'|'restaurant'|'station'|'hut',x,z,heading}]`, `pois[{name,elev,x,z}]`, `attribution[]`.
-* `*_h.bin`: quantised (`h = min + q*n`), plane-predicted, zigzag varint, gzip. See `tools/geo/common.py: write_heights`.
-* `near_masks.png` RGB = piste, mogul, rock. `near_aux.png` RGB = piste direction x,z (0..255 ↔ -1..1), sky visibility (AO).
-* `far_color.jpg` sRGB ground albedo (de-lit). `far_masks.png` RGB = snow, rock, forest.
+* `*_h.bin`: quantised (`h = min + q*n`), predicted from six neighbours, rANS (`core/heightcodec.js`, encoder `tools/geo/heights.mjs`; the gzip files of `tools/geo/common.py` are read too).
+* `near_masks.bin`: piste, mogul, rock, 32 levels, same codec, three planes one above the other (`maskSize` = [w, h] of one). `near_sky.webp`: sky visibility (AO).
+* `far_color.webp` sRGB ground albedo (de-lit). `far_masks.webp` RGB = snow, rock, forest (lossless).
+* `python tools/geo/pack.py` turns the output of a bake into these files (`tools/geo/bake.py` calls it).
 * `trees.bin`: per tree Int16 x*10, Int16 z*10, Uint8 height*10, Uint8 seed.
 * Optional fields: `pistes[].length`, `pistes[].drop` (m), `lifts[].name`. Height samples sit exactly at `x0 + i*res`; texel `i` of every mask, colour and aux image covers
-  `[x0 + i*res, x0 + (i+1)*res)` (its own `res` when the image is smaller than the grid). `near_aux` B already includes the shade of the real forest canopy.
+  `[x0 + i*res, x0 + (i+1)*res)` (its own `res` when the image is smaller than the grid). `near_sky` already includes the shade of the real forest canopy.
 * `tools/geo/bake.py [ids]` rebuilds the maps from open data (layout in `tools/geo/sites.py`), `tools/geo/check.py` validates them. A bake writes rough medal times: run `node tools/calibrate.mjs` after it, then
   `node tools/geo/ride.mjs "map=chamonix&course=dh1"` (autopilot in the real game, props included) and `node tools/ui/bake.mjs` (menu data).
 
@@ -85,14 +89,16 @@ patched material. The terrain owner fills it (textures added to `ctx.u`), the sk
 
 ### Terrain and snow
 * Near ground: quadtree of instanced 16x16 blocks (`world/terrain/lod.js`, 12.5 cm cells at the skis), displaced in the vertex shader from
-  the same grids as `map.height` (equal within a millimetre). Beyond: one static error-driven mesh (`rtin.js`). Both are culled in
-  `scene.onBeforeRender` for whatever camera draws the scene. Tiers: `TERRAIN_TIERS` in `world/terrain.js`, overridable with `ctx.quality.terrain`.
+  the same grids as `map.height` (16 bits above the base of each 32 m tile, equal within a millimetre). Beyond: one static error-driven mesh (`rtin.js`). Both are culled in
+  `ctx.beforeRender` for whatever camera draws the scene. Levels of detail follow the size in the picture: `uZoom` < 1 with a long lens. Tiers: `world/terrain/tiers.js`, overridable with `ctx.quality.terrain`.
 * For other shaders: `HEIGHT_PARS` (`world/terrain/height.glsl.js`, `terrainHeight(vec2 xz)`) + uniforms `ctx.terrain.heightUniforms`.
 * `ctx.terrain.condition.value` (Vector4: corduroy, fresh snow, wear 0..1) can be changed at any time.
 * `ctx.tracks.addSegment(a, b, width m, depth 0..1, side, {skid, powder, metres}?)`, `addMark(x, z, radius, metres)` (landing, fall, hole),
   `clear()`. The player's own marks are recorded from `state.skis`, `land`, `pole` and `crashed`; do not add them twice.
 * Relief is added by `applyRelief()` (`world/relief.js`) while loading; moguls and corduroy follow the frame of the pistes (`world/terrain/pisteframe.js`).
-* Detail textures: `tools/snow/gen_textures.py` -> `assets/snow/`.
+* Detail textures: `tools/snow/gen_textures.py` -> `assets/snow/`. Far ground: texture array, layer 0 colour + snow, then slope, rock, forest (`farGround()` in the shader hides the ASTC layout).
+* Shadow casters: each near cascade has its own coarse grid; the widest cascade holds no ground (the sun map does that) and no skier who is already in a nearer one (`world/sky/casters.js`; it also gives them one depth material without a picture: the shared one of three.js would keep the painted skis of a skier who has left in GPU memory).
+* `LOWQ` (tier low) in the terrain shader: one shadow comparison instead of four, two reads for the slope of a track instead of four, one layer of wind instead of two.
 
 ### Forest and rocks
 `world/nature/scatter.js`: instances live in one float texture; every view (camera, each shadow cascade) owns an index texture filled in
@@ -100,6 +106,22 @@ patched material. The terrain owner fills it (textures added to `ctx.u`), the sk
 elevations); undergrowth (saplings, bushes, stumps, logs) and rocks have their own sets. `ctx.vegetation.shake(x, z, strength 0..1)` swings the
 nearest tree and drops its snow (called by itself on a `crash` with cause `tree` and when the skier brushes the boughs). Assets are baked by
 `tools/nature/{branches,trees,rocks}.py` (bpy + Cycles; needs `pip install OpenEXR`), see the usage line of each script.
+
+## Loading
+Nothing waits for something it does not need. `core/early.js` (first module of the page) guesses the mountain and starts `openMountain(id, quality)` while the rest
+of the code arrives; `index.html` lists every module (`node tools/preload.mjs` after adding or renaming a file, checked by `tests/boot.test.mjs`).
+* `core/pool.js`: up to 4 workers, `run(task, data, {transfer, lane, last, urgent, on})`; the jobs are pure functions in `core/jobs/*`. Heavy work belongs there.
+* `core/mountain.js`: everything a mountain gives, as promises: `json meta map shape mesh lateral nature shade layers(astc)`; `ctx.load` = these + `lit` (the sky is
+  ready), `sunDir`. The near grid stays in its worker until the forest, the rocks, the old tracks and the jumps are placed on it.
+* `core/bytes.js`: every binary file (.bin, .glb) and every picture read by a worker is fetched by `bytes()` / `unpacked()` (gzip is recognised by its first bytes, whatever the name). `core/gltf.js` sends three's own `GLTFLoader.load()` there too.
+* `core/textures.js`: `shared()` / `packed()` / `drawn()` return the THREE texture at once (materials can compile) and fill it from a worker. With `encode: 'rgb' | 'rgba'`
+  it is packed in ASTC 4x4 there (`core/jobs/astc.js`, SIMD version `astc.wasm` built by `tools/wasm/build.sh`): a quarter of the memory. `?tex=plain` switches it off.
+* `core/warmup.js`: `ctx.warm(objects)` requests the programs of new materials, shadow pass included, as soon as they exist; the loading screen goes away once all are
+  ready and everything has been drawn once. Programs stay for the session. A mode that brings its own materials should call it too.
+* The same mountain at another time or in another weather only rebuilds sky, props and particles (`Terrain.relight()` recomputes the shadows of the mountains).
+* Measures: `?perf=1` prints one line `[verticale] load ...` (name start+duration, `(w)` = in a worker). `node tools/download.mjs` (weight of a first visit, 25 MB at most),
+  `node tools/gpumem.mjs [query] [--all] [--switch]` (GPU memory by system), `node tools/frame.mjs [query] [--objects]` (calls and triangles by pass),
+  `node tools/reads.mjs [query]` (fragments and texture reads per pixel, by system), `node tools/glcheck.mjs` (samplers left unset, GL errors: run it after any shader change, WebKit is stricter than Chrome).
 
 ## Player state (`game.physics.state` = `ctx.player`)
 
@@ -121,13 +143,16 @@ balance, `push` 0..1 poling/skating effort and `pushPhase` 0..1 of its cycle, `w
 being loaded, `carve` 0..1 how clean the turn is, `curve` 1/m signed
 curvature of the path (+ = right), `surface.ice`, `landIn` s until touchdown, `turnCap` 1/m tightest turn available now, `ski` = the SKIS entry, `crashKind`.
 Per ski: `quat` is the real attitude of the ski, edge roll and snowplough angle included; `edge` repeats the roll; `load` is its share of `state.load`.
+`rise` 0..1 getting up after a fall (`riseTo` = the heading he will take): he does it while still sliding, 1.7 to 2.4 s after the fall, sooner on a tap.
+`physics.way = { path, gates, next(), keep }` tells the help (`player/physics/help.js`) what the run is: it leans the skier a little into the next gate, back to the piste, round a trunk. Modes set it in
+`Mode.way()`; null = no help (rivals, tests). Everything the help does fades with `assist` and is absent at 0. `physics.check` 0..1 = he is checking his speed by himself.
 Autopilot: `createAutopilot(getState, course, piste, {skill 0..1, style:'race'|'free'|'park', seed})` returns `pilot(dt, input)`, to call once per physics
-step; `pilot.path`, `pilot.progress`, `pilot.finished`. Medal times come from it: run `node tools/calibrate.mjs` after any change of a course or of the
+step; `pilot.path`, `pilot.progress`, `pilot.finished`. Medals come from simulated people (`tools/feel/`, see `docs/FEEL.md`): run `node tools/calibrate.mjs` after any change of a course or of the
 physics. `tools/headless-map.mjs` loads the real mountains in Node (tests, tools).
 Signs: `skid` + = skis pointing right of the velocity, `air.yaw`/`spin` + = clockwise seen from above (to the right), `air.pitch`/`flip` + = nose up (backflip), `air.roll` + = leaning right.
 Obstacle fields: `r` radius m, `top` = height above the ground in m (absent = infinitely tall), `kind`.
 
-Input state: `{steer -1..1, tuck 0..1, brake 0..1, jump bool (hold to load, release to pop), spin -1..1, flip -1..1, grab}`.
+Input state: `{steer -1..1, tuck 0..1, brake 0..1, jump bool (hold to load, release to pop; spin/flip given while loading wind the trick up), spin -1..1, flip -1..1, grab, hand bool (a thumb rests on the screen)}`.
 
 ## Props (`ctx.props`)
 `setCourse(course|null)`, `hitGate(i, side -1|1, speed m/s)`, `startWand(open)` (also follows `run:countdown` / `run:go`; `openGate()` = `startWand(true)`), `setLabels(bool)` peak

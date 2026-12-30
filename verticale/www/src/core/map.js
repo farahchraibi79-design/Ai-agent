@@ -1,28 +1,10 @@
 /**
  * A loaded mountain: height grids, masks and every spatial query the game makes. World units are metres.
  * near  1 m grid actually skied on   far  ~32 m grid, +-16 km   outer  240 m grid, +-61 km
+ * Loading: core/mountain.js. No three.js and no DOM here: the loading worker plants the forest on the same class.
  */
 import { featureOffset, prepareFeature } from '../world/features.js';
 import { clamp, smoothstep } from './math.js';
-
-const BASE = new URL('../../assets/maps/', import.meta.url).href;
-
-export async function loadMap(id, onProgress = () => {}) {
-  const dir = `${BASE}${id}/`;
-  const json = await (await fetch(`${dir}map.json`)).json();
-  const worker = new Worker(new URL('./map.worker.js', import.meta.url), { type: 'module' });
-  let done = 0; const total = 4, tick = (v) => { onProgress(++done / total); return v; };
-  const jobs = new Map(); let n = 0;
-  worker.onmessage = ({ data }) => { const j = jobs.get(data.id); jobs.delete(data.id); data.error ? j.no(new Error(data.error)) : j.ok(data); };
-  worker.onerror = (e) => { for (const j of jobs.values()) j.no(new Error(e.message || 'map worker failed')); };
-  const run = (job) => new Promise((ok, no) => { jobs.set(++n, { ok, no }); worker.postMessage({ ...job, id: n }); });
-  const grid = (g, kind) => run({ kind, url: dir + g.file, w: g.w, h: g.h, min: g.min, q: g.q, x0: g.x0, z0: g.z0, res: g.res, masks: g.masks && dir + g.masks, pistes: g.masks && json.pistes }).then(tick);
-  try {
-    const [near, far, outer, trees] = await Promise.all([grid(json.near, 'near'), grid(json.far, 'far'), grid(json.outer, 'outer'),
-      fetch(dir + json.trees.file).then((r) => r.arrayBuffer()).then(tick)]);
-    return new GameMap(dir, json, { ...json.near, ...near }, { ...json.far, ...far }, { ...json.outer, ...outer }, trees);
-  } finally { worker.terminate(); }
-}
 
 /** Bilinear sample of a grid; clamps at the border. */
 function bilinear(g, x, z) {
@@ -68,23 +50,38 @@ export class GameMap {
   #cubic(x, z) {
     const g = this.near, d = g.data, w = g.w, u = (x - g.x0) / g.res, v = (z - g.z0) / g.res, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j;
     const a0 = a * (-0.5 + a * (1 - 0.5 * a)), a1 = 1 + a * a * (1.5 * a - 2.5), a2 = a * (0.5 + a * (2 - 1.5 * a)), a3 = a * a * (0.5 * a - 0.5);
-    const row = (k) => d[k - 1] * a0 + d[k] * a1 + d[k + 1] * a2 + d[k + 2] * a3, k = j * w + i;
-    return row(k - w) * b * (-0.5 + b * (1 - 0.5 * b)) + row(k) * (1 + b * b * (1.5 * b - 2.5)) + row(k + w) * b * (0.5 + b * (2 - 1.5 * b)) + row(k + 2 * w) * b * b * (0.5 * b - 0.5);
+    const b0 = b * (-0.5 + b * (1 - 0.5 * b)), b1 = 1 + b * b * (1.5 * b - 2.5), b2 = b * (0.5 + b * (2 - 1.5 * b)), b3 = b * b * (0.5 * b - 0.5), k = j * w + i, p = k - w, q = k + w, r = q + w;
+    return (d[p - 1] * a0 + d[p] * a1 + d[p + 1] * a2 + d[p + 2] * a3) * b0 + (d[k - 1] * a0 + d[k] * a1 + d[k + 1] * a2 + d[k + 2] * a3) * b1
+      + (d[q - 1] * a0 + d[q] * a1 + d[q + 1] * a2 + d[q + 2] * a3) * b2 + (d[r - 1] * a0 + d[r] * a1 + d[r + 1] * a2 + d[r + 2] * a3) * b3;
   }
 }
 
+const KINDS = ['tree', 'rock'], cellKey = (x, z, cell) => Math.floor(x / cell) * 73856093 ^ Math.floor(z / cell) * 19349663;
 /** Uniform hash of vertical capsules (trees, rocks, poles, buildings). kind: 'tree'|'rock'|'gate'|'post'|'building'|'net'|'person'. */
 export class Obstacles {
-  constructor(cell = 8) { this.cell = cell; this.map = new Map(); }
-  add(o) { const k = this.#key(o.x, o.z); (this.map.get(k) ?? this.map.set(k, []).get(k)).push(o); return o; }   // {x,z,r,top?,kind,hit?}
+  constructor(cell = 8) { this.cell = cell; this.map = new Map(); this.sets = []; /** When it is an array, what is added is also written there. */ this.log = null; }
+  add(o) { const k = this.#key(o.x, o.z); (this.map.get(k) ?? this.map.set(k, []).get(k)).push(o); this.log?.push(o); return o; }   // {x,z,r,top?,kind,hit?}
   remove(o) { const a = this.map.get(this.#key(o.x, o.z)), i = a?.indexOf(o) ?? -1; if (i >= 0) a.splice(i, 1); }
+  /** Thousands at once, from ObstacleList.pack(): an object only exists once somebody comes near its cell. */
+  bulk(set) { const at = new Map(); for (let i = 0; i < set.keys.length; i++) at.set(set.keys[i], i); this.sets.push({ ...set, at }); }
+  #wake(k) { for (const s of this.sets) { const i = s.at.get(k); if (i === undefined) continue; s.at.delete(k); const a = this.map.get(k) ?? this.map.set(k, []).get(k), d = s.data; for (let n = s.start[i]; n < s.start[i + 1]; n++) a.push({ x: d[n * 4], z: d[n * 4 + 1], r: d[n * 4 + 2], top: d[n * 4 + 3], kind: KINDS[s.kinds[n]] }); } }
   /** Calls fn(o, distance) for every obstacle whose surface lies within r of (x,z). */
   query(x, z, r, fn) {
-    const c = this.cell, R = r + 4;
+    const c = this.cell, R = r + 4, sets = this.sets.length;
     for (let i = Math.floor((x - R) / c); i <= Math.floor((x + R) / c); i++) for (let j = Math.floor((z - R) / c); j <= Math.floor((z + R) / c); j++) {
-      const a = this.map.get(i * 73856093 ^ j * 19349663); if (!a) continue;
+      const k = i * 73856093 ^ j * 19349663; if (sets) this.#wake(k); const a = this.map.get(k); if (!a) continue;
       for (const o of a) { const d = Math.hypot(o.x - x, o.z - z) - o.r; if (d <= r) fn(o, d); }
     }
   }
-  #key(x, z) { return Math.floor(x / this.cell) * 73856093 ^ Math.floor(z / this.cell) * 19349663; }
+  #key(x, z) { return cellKey(x, z, this.cell); }
+}
+/** Collects obstacles in a worker (same add() as Obstacles); pack() sorts them by cell for Obstacles.bulk(). */
+export class ObstacleList {
+  constructor(cell = 8) { this.cell = cell; this.list = []; }
+  add(o) { this.list.push(o); return o; }
+  pack() {
+    const l = this.list, n = l.length, key = new Int32Array(n), order = new Uint32Array(n), data = new Float32Array(n * 4), kinds = new Uint8Array(n), keys = [], start = []; for (let i = 0; i < n; i++) { key[i] = cellKey(l[i].x, l[i].z, this.cell); order[i] = i; } order.sort((a, b) => key[a] - key[b] || a - b);
+    for (let i = 0; i < n; i++) { const o = l[order[i]], k = key[order[i]]; if (!i || k !== keys[keys.length - 1]) { keys.push(k); start.push(i); } data[i * 4] = o.x; data[i * 4 + 1] = o.z; data[i * 4 + 2] = o.r; data[i * 4 + 3] = o.top; kinds[i] = KINDS.indexOf(o.kind); } start.push(n);
+    const value = { keys: Int32Array.from(keys), start: Uint32Array.from(start), data, kinds }; return { value, transfer: Object.values(value).map((a) => a.buffer) };
+  }
 }

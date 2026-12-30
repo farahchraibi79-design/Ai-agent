@@ -18,7 +18,7 @@ export class CameraRig {
   constructor(ctx) {
     this.ctx = ctx; this.mode = 'chase'; this.pos = new THREE.Vector3(); this.dir = new THREE.Vector3(0, 0, -1); this.snap = true; this.cuts = 0; this.asked = false; this.last = new THREE.Vector3(1e9, 0, 0);
     /** Compass yaw, pitch up, roll to the right (rad), vertical field of view (deg), near plane (m). */ this.view = { pos: new THREE.Vector3(), yaw: 0, pitch: 0, roll: 0, fov: 60, near: NEAR };
-    this.chase = new Chase(ctx); this.helmet = new Helmet(ctx); this.orbit = new Orbit(ctx); this.tv = new Television(ctx, new Chase(ctx)); this.crane = false;
+    this.chase = new Chase(ctx); this.helmet = new Helmet(ctx); this.orbit = new Orbit(ctx); this.tv = new Television(ctx, new Chase(ctx)); this.crane = false; this.time = 0;
   }
   /** Chase and low melt into each other, the finish crane takes over from them in one move, everything else is a cut. */
   setMode(mode) {
@@ -35,8 +35,10 @@ export class CameraRig {
     if (this.mode === 'fpv') this.#firstPerson(true);
     const V = this.view, op = this[OPERATORS[this.mode]]; V.near = NEAR;
     if (this.snap) { const from = this.crane && this.pos.distanceTo(s.com) < 14 ? V : null; this.snap = this.crane = false; if (from) op.cut(s, V, from); else { this.cuts++; op.cut(s, V); } } else { const n = this.tv.cuts; op.update(dt, s, V); if (this.tv.cuts !== n) this.cuts++; }
-    const cam = this.ctx.camera; cam.position.copy(V.pos); cam.quaternion.setFromEuler(E.set(V.pitch, -V.yaw, -V.roll, 'YXZ')); if (cam.fov !== V.fov || cam.near !== V.near) { cam.fov = V.fov; cam.near = V.near; cam.updateProjectionMatrix(); }
-    this.pos.copy(V.pos); this.dir.set(Math.sin(V.yaw) * Math.cos(V.pitch), Math.sin(V.pitch), -Math.cos(V.yaw) * Math.cos(V.pitch));
+    // the mountain trembles under an avalanche (fx.impact); a light, smooth rumble that he feels more than he sees
+    const quake = this.mode === 'tv' || this.mode === 'orbit' || op.calm ? 0 : Math.min(1, this.ctx.game?.fx?.impact ?? 0) * 0.0045; this.time += dt; const T = this.time, yaw = V.yaw + quake * Math.sin(T * 41) * Math.sin(T * 5.3), pitch = V.pitch + quake * Math.sin(T * 53 + 1) * Math.cos(T * 6.1);
+    const cam = this.ctx.camera; cam.position.copy(V.pos); cam.quaternion.setFromEuler(E.set(pitch, -yaw, -V.roll, 'YXZ')); if (cam.fov !== V.fov || cam.near !== V.near) { cam.fov = V.fov; cam.near = V.near; cam.updateProjectionMatrix(); }
+    this.pos.copy(V.pos); this.dir.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
   }
 }
 const OPERATORS = { chase: 'chase', low: 'chase', fpv: 'helmet', tv: 'tv', orbit: 'orbit' };

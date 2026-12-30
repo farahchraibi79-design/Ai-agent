@@ -1,0 +1,40 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{margin:0;background:#000}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"/vendor/three/three.module.js","three/addons/":"/vendor/three/addons/"}}</script></head><body><script>window.VIEWS = { side: [90, 7, 0.9, 24], left: [-90, 7, 0.9, 24], front: [0, 7, 1.0, 24], chase: [180, 6.5, 2.2, 26], q: [35, 7, 1.2, 24], ql: [-35, 7, 1.2, 24], back: [180, 7, 1.0, 24], ownside: [90, 7, 0.9, 24, 0.8, 1], ownfront: [0, 7, 1.0, 24, 0.8, 1], ownback: [180, 7, 1.2, 24, 0.8, 1] };</script><canvas id="sheet"></canvas>
+<script type="module">
+// Plays a recorded run (scenes.mjs) through the real Skier on a patch of the real snow and draws a contact sheet. Driven by sequence.mjs.
+import * as THREE from 'three';
+import { Materials } from '/src/core/materials.js';
+import { Post } from '/src/core/post.js';
+import { Sky } from '/src/world/sky.js';
+import { Skier } from '/src/player/skier.js';
+import { createSkierState, SKIS } from '/src/player/physics.js';
+import { TIERS } from '/src/core/quality.js';
+import { Bus } from '/src/core/bus.js';
+import { game as _ } from '/studio-uniforms.js';
+import { unpack } from '/scenes-pack.js';
+const VIEWS = window.VIEWS, D = await (await fetch('/scene.json')).json(), P = D.opt, W = P.w, H = P.h, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, preserveDrawingBuffer: true }); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(30, W / H, 0.05, 90000), u = _(THREE), bus = new Bus();
+const G = D.ground, at = (x, z) => { const f = Math.min(G.w - 1.001, Math.max(0, (x - G.x0) / G.res)), g = Math.min(G.h - 1.001, Math.max(0, (z - G.z0) / G.res)), i = Math.floor(f), j = Math.floor(g), a = f - i, b = g - j, k = j * G.w + i, d = G.data; return (d[k] * (1 - a) + d[k + 1] * a) * (1 - b) + (d[k + G.w] * (1 - a) + d[k + G.w + 1] * a) * b; };
+const map = { height: at, normal: (x, z, out, e = 0.35) => out.set(at(x - e, z) - at(x + e, z), 2 * e, at(x, z - e) - at(x, z + e)).normalize(), surface: (x, z, o) => Object.assign(o, { piste: 1, mogul: 0, rock: 0 }) };
+const obstacles = { query: (x, z, r, fn) => { for (const o of D.gates) if ((o.x - x) ** 2 + (o.z - z) ** 2 < (r + o.r) ** 2) fn(o); } };
+const game = { ctx: null, mode: { holding: false, course: D.course }, replay: null, recorder: { clock: 0, offset: 0 } }, ctx = { game, params: new URLSearchParams(), renderer, scene, camera, u, bus, quality: { ...TIERS.high, scale: 1, maxDpr: 1 }, materials: new Materials(u), env: { time: P.time ?? 'noon', weather: 'clear', sunDir: new THREE.Vector3(0, 1, 0) }, focus: new THREE.Vector3(), beforeRender: [], map, obstacles, storage: { get: (k, d) => d } }; game.ctx = ctx; scene.onBeforeRender = (r, _s, cam) => { for (const f of ctx.beforeRender) f(r, cam); };
+const flatland = { json: { pistes: [], lat: 46 }, bounds: { x0: -500, z0: -500, x1: 500, z1: 500 }, height: () => 2000, farHeight: () => 1000, normal: (x, z, o) => o.set(0, 1, 0) }; // the sky only wants to know how high he stands
+ctx.post = new Post(ctx); renderer.setPixelRatio(1); renderer.setSize(W, H, false); ctx.post.setSize(W, H, 1); ctx.sky = new Sky(Object.create(ctx, { map: { value: null }, load: { value: { map: Promise.resolve(flatland), sunKnown() {} } } })); await ctx.sky.init();
+{ const g = new THREE.PlaneGeometry(1, 1, G.w - 1, G.h - 1), p = g.attributes.position; for (let j = 0; j < G.h; j++) for (let i = 0; i < G.w; i++) p.setXYZ(j * G.w + i, G.x0 + i * G.res, G.data[j * G.w + i] - D.base, G.z0 + j * G.res); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, ctx.materials.patch(new THREE.MeshStandardMaterial({ color: 0xdfe6f0, roughness: 0.8 }))); m.position.y = D.base; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
+const red = ctx.materials.patch(new THREE.MeshStandardMaterial({ color: 0xc01818, roughness: 0.5 })); for (const o of D.gates) { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1.8, 8), red); m.position.set(o.x, at(o.x, o.z) + 0.9, o.z); m.castShadow = true; scene.add(m); }
+if (D.wand) { const [x, z, h] = D.course.start, a = h * Math.PI / 180, m = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.02, 0.02), red); m.position.set(x + Math.sin(a) * 0.42, at(x, z) + 0.44, z - Math.cos(a) * 0.42); m.rotation.y = -a; scene.add(m); }
+const skier = new Skier(ctx, { outfit: P.outfit ?? 0, lod: P.lod ?? 0, ski: D.frames[0].s.skiId }); game.skier = skier; await skier.init();
+const s = createSkierState(); game.physics = { state: s }; ctx.player = s; const mid = D.shots[Math.floor(D.shots.length / 2)], mf = D.frames[mid].s, mean = D.heading, sheet = document.getElementById('sheet'), g = sheet.getContext('2d'), cols = P.cols, rows = Math.ceil(D.shots.length / cols); sheet.width = W * cols; sheet.height = H * rows * P.views.length;
+g.font = '12px sans-serif'; let n = 0, X = new THREE.Vector3(), cpu = 0;
+for (let k = 0; k < D.frames.length; k++) {
+  const f = D.frames[k]; unpack(f.s, s); s.ski = SKIS[f.s.skiId]; game.mode.holding = f.hold; game.recorder.clock = f.t; if (f.finish) skier.celebrate?.(f.finish); for (const [t, p] of f.events) bus.emit(t, p); const c0 = performance.now(); skier.update(1 / 60, s); cpu += performance.now() - c0; if (!D.shots.includes(k)) continue;
+  P.views.forEach((v, r) => {
+    const o = typeof v === 'string' ? VIEWS[v] : v, [a, dist, up, fov = 26, aim = 0.8, own = 0] = o, dir = (own ? s.heading : mean) + a * Math.PI / 180, c = s.com, x = c.x + Math.sin(dir) * dist, z = c.z - Math.cos(dir) * dist; camera.fov = fov; camera.updateProjectionMatrix(); X.set(c.x, 0, c.z); const foot = at(c.x, c.z), y = Math.max(foot + (s.airborne ? c.y - 0.9 - foot : 0) + up, at(x, z) + 0.2); camera.position.set(x, y, z); camera.lookAt(c.x, (s.airborne ? c.y - 0.9 : foot) + aim, c.z);
+    ctx.focus.copy(s.pos); ctx.sky.update(0, s); if (ctx.sky.shadows) ctx.sky.shadows.dirty = true; ctx.post.snap = true; ctx.post.render(scene, camera, 1 / 60, { speed: 0, impact: 0, focus: null, fade: 0 });
+    const px = (n % cols) * W, py = (Math.floor(n / cols) + r * rows) * H; g.drawImage(cv, px, py); g.fillStyle = '#000'; g.fillText(`${f.t.toFixed(2)} ${(s.speed * 3.6).toFixed(0)}km/h L${(s.lean * 57.3).toFixed(0)} E${(s.edge * 57.3).toFixed(0)}${s.airborne ? ' air' : ''}${s.pole.side ? ' p' + s.pole.side : ''}`, px + 4, py + 13);
+  }); n++;
+}
+globalThis.__INFO = { shots: n, ms: +(cpu / D.frames.length).toFixed(3) }; globalThis.__READY = true;
+</script></body></html>

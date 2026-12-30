@@ -1,5 +1,8 @@
 import { Game } from './game.js';
 import { UI } from './ui/ui.js';
+import { note, report } from './core/perf.js';
+import { hasAstc } from './core/textures.js';
+note('modules', 0, performance.now());
 
 const params = new URLSearchParams(location.search);
 let game = null;
@@ -8,12 +11,14 @@ globalThis.__game = game;
 
 if (game && params.has('shot')) shot().catch((e) => { console.error(e.stack ?? e); });
 else if (game) {
-  game.ui = new UI(game, document.getElementById('ui')); await game.ui.boot(); requestAnimationFrame(game.loop);
+  game.ui = new UI(game, document.getElementById('ui')); await game.ui.boot(); requestAnimationFrame(game.loop); if (!params.has('autostart')) tell('menu');
   if (params.has('autostart')) { // used by the iOS build check: go straight into a run skied by the autopilot
     const p = (k, d) => params.get(k) ?? d; game.ui.close(); game.ui.stage.end();
-    await game.startRun({ mode: p('mode', 'free'), course: p('course'), piste: p('piste'), autopilot: true, skipCountdown: true, camera: p('camera', 'chase') });
+    await game.startRun({ mode: p('mode', 'free'), course: p('course'), piste: p('piste'), autopilot: true, skipCountdown: true, camera: p('camera', 'chase') }); requestAnimationFrame(() => setTimeout(() => tell('run'), 0));
   }
 }
+
+function tell(what) { const { world, ctx } = game; report(`${world?.id}/${ctx.quality.tier} to ${what}`, { programs: ctx.renderer.info.programs.length, files: performance.getEntriesByType('resource').length, tex: hasAstc(ctx.renderer) ? 'astc' : 'pictures' }); }
 
 /** Deterministic capture used by tools/shot.mjs: simulate `t` seconds without rendering, then draw. See docs/ARCHITECTURE.md. */
 async function shot() {

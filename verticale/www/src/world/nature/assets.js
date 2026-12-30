@@ -1,29 +1,22 @@
-/** Loads the baked nature assets (tools/nature): atlases split into opaque colour + grey alpha so that no browser premultiplies them, and quantised GLB meshes. */
+/** The baked nature assets (tools/nature), shared by every mountain: texture atlases and quantised GLB meshes. */
 import * as THREE from 'three';
 import { GLTFLoader } from '../../../vendor/three/addons/loaders/GLTFLoader.js';
+import { file } from '../../core/mountain.js';
+import { shared } from '../../core/textures.js';
 
-const BASE = new URL('../../../assets/nature/', import.meta.url).href;
-
-async function pixels(name) {
-  const r = await fetch(BASE + name); if (!r.ok) throw new Error(`${r.status} ${name}`);
-  const bmp = await createImageBitmap(await r.blob()), c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
-  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0); bmp.close?.(); const d = g.getImageData(0, 0, c.width, c.height); c.width = c.height = 0; return d;
-}
-function texture(d, { srgb = false, anisotropy = 1, repeat = false } = {}) {
-  const t = new THREE.DataTexture(new Uint8Array(d.data.buffer), d.width, d.height, THREE.RGBAFormat); if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-  t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = anisotropy; if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping; t.needsUpdate = true; return t;
-}
-/** Colour from `<name>_rgb.webp`, alpha from the grey `<name>_a.webp` (optional), normal xy + mask from `<name>_n.webp`. */
-export async function atlas(name, { alpha = true, ...opt } = {}) {
-  const [c, a, n] = await Promise.all([pixels(`${name}_rgb.webp`), alpha ? pixels(`${name}_a.webp`) : null, pixels(`${name}_n.webp`)]);
-  if (a) { const s = a.data, d = c.data; for (let i = 3; i < d.length; i += 4) d[i] = s[i - 3]; }
-  return { color: texture(c, { srgb: true, ...opt }), normal: texture(n, opt) };
+/** Colour from `<name>_rgb.webp`, alpha from the grey `<name>_a.webp` (optional), normal xy + mask from `<name>_n.webp`. size: width of the colour picture, 0 = as it is. */
+export function atlas(renderer, name, { alpha = true, size = 0, anisotropy = 1 } = {}) {
+  const color = shared(renderer, `nature/${name}`, { srgb: true, anisotropy, encode: alpha ? 'rgba' : 'rgb', picture: { kind: 'rgba', size, urls: [`nature/${name}_rgb.webp`, ...(alpha ? [`nature/${name}_a.webp`] : [])] } }), normal = shared(renderer, `nature/${name}_n`, { anisotropy, picture: { kind: 'rgba', size: size / 2, urls: [`nature/${name}_n.webp`] } });
+  return { color, normal, ready: Promise.all([color.ready, normal.ready]) };
 }
 /** Tileable detail texture. */
-atlas.detail = async (file) => texture(await pixels(file), { repeat: true, anisotropy: 2 });
-/** name -> { geometry (metres, colour attribute renamed aData), info (node extras) } */
-export async function meshes(file) {
-  const gltf = await new GLTFLoader().loadAsync(BASE + file), out = {};
+atlas.detail = (renderer, name) => shared(renderer, `nature/${name}`, { repeat: true, anisotropy: 2, picture: { kind: 'rgba', urls: [`nature/${name}.webp`] } });
+
+const parsed = new Map();
+/** name -> { geometry (metres, colour attribute renamed aData), info (node extras) }, parsed once per session */
+export function meshes(name) { let p = parsed.get(name); if (!p) { parsed.set(name, (p = parse(name))); p.catch(() => parsed.delete(name)); } return p; }
+async function parse(name) {
+  const gltf = await new GLTFLoader().parseAsync(await file(`nature/${name}`), ''), out = {};
   gltf.scene.traverse((o) => {
     if (!o.isMesh) return; const g = o.geometry, p = g.attributes.position, s = o.scale.x, P = new Float32Array(p.count * 3);
     for (let i = 0; i < p.count; i++) { P[i * 3] = p.getX(i) * s; P[i * 3 + 1] = p.getY(i) * s; P[i * 3 + 2] = p.getZ(i) * s; }

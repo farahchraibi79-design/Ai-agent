@@ -1,6 +1,6 @@
 /**
  * Long-range sun visibility: mountains (and, past the shadow cascades, the forest) shadowing the ground. Built by
- * terrain/build.worker.js, consumed by the directional light of every material. terrainSun(world xz) -> 0 shadow .. 1 lit.
+ * terrain/build.js (sunMap, in a worker), consumed by the directional light of every material. terrainSun(world xz) -> 0 shadow .. 1 lit.
  * uSunMap layer 0 = near map (r mountains, g forest), layer 1 = far map. uSunFade: camera distances over which the forest
  * shadows of the map replace the ones of the cascades (the shadow owner may set it).
  */
