@@ -2,6 +2,8 @@
  * What does a picture cost on this device? Loaded only with ?bench=1 (the iOS build check; bench=1,after,n): stops the run after 20 s and draws the same picture again and
  * again, whole, then with one thing missing, waiting for the GPU each time. Prints one line: [verticale] bench {...}, times in ms per picture.
  */
+import { storage } from './storage.js';
+
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 export async function bench(game, after = 20, n = 10) {
@@ -22,5 +24,6 @@ export async function bench(game, after = 20, n = 10) {
   for (const [o] of seen) o.visible = false; out.empty = await cost(); for (const [o] of seen) o.visible = true;
   out.sceneOnly = await cost(() => { r.setRenderTarget(null); r.autoClear = true; r.render(scene, camera); }); r.setRenderTarget(null);
   console.info(`[verticale] bench ${JSON.stringify(out)}`); try { globalThis.webkit.messageHandlers.verticale.postMessage({ type: 'ci', event: 'bench', ...out }); } catch { /* browser */ }
+  storage.set('bench', { tier: out.tier, picture: out.picture, at: Date.now() });  // the check then looks for it in the native copy
   globalThis.__BENCH = out; return out;
 }

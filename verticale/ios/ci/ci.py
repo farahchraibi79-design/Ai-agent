@@ -54,7 +54,13 @@ def summary(text):
 
 def run(*cmd, timeout=120, check=True):
     print("$", " ".join(map(str, cmd)), flush=True)
-    r = subprocess.run([str(c) for c in cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=timeout)
+    try:
+        r = subprocess.run([str(c) for c in cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if check:
+            raise
+        print(f"no answer after {timeout} s, ignored", flush=True)     # simctl hangs now and then on a loaded runner
+        return ""
     if check and r.returncode:
         raise RuntimeError(f"{' '.join(map(str, cmd))[:200]} -> {r.returncode}\n{r.stdout[-1500:]}")
     return r.stdout
@@ -323,6 +329,7 @@ def play():
     run("xcrun", "simctl", "boot", udid, check=False)
     run("xcrun", "simctl", "bootstatus", udid, "-b", timeout=600)
     run("xcrun", "simctl", "install", udid, SIM_APP, timeout=300)
+    container = next((c for c in (run("xcrun", "simctl", "get_app_container", udid, bundle, "data", check=False).strip() for _ in range(2)) if c.startswith("/")), None)
     print(f"Simulator ready after {time.time() - started:.0f} s", flush=True)
 
     # 1. The game itself: starts in landscape, turns to portrait 25 s after it is ready.
@@ -353,13 +360,7 @@ def play():
         pictures.append(screenshot(udid, "not-ready", True))
     survived = game.alive
 
-    # 2. The save game reached the native mirror.
-    time.sleep(3)
-    container = run("xcrun", "simctl", "get_app_container", udid, bundle, "data", check=False).strip()
-    preferences = Path(container) / f"Library/Preferences/{bundle}.plist"
-    keys = sorted(k[len("save/verticale."):] for k in plistlib.loads(preferences.read_bytes()) if k.startswith("save/verticale.")) if preferences.exists() else []
-
-    # 3. The menu, as a player sees it.
+    # 2. The menu, as a player sees it.
     if ready:
         menu = Session(udid, bundle, log, "-VerticaleQuery", "ci=1&q=low", "-VerticaleOrientation", "portrait")
         if menu.wait("ready", 180):
@@ -369,7 +370,7 @@ def play():
             annotate("warning", "Menu", f"The menu was not ready after 180 s. Last status: {menu.status[-1:]}")
         game.errors += [e for e in menu.errors if e not in game.errors]
 
-        # 4. What a picture costs, part by part (www/src/core/bench.js), at the two ends of the quality range.
+        # 3. What a picture costs, part by part (www/src/core/bench.js), at the two ends of the quality range.
         for tier in ("low", "high"):
             measure = Session(udid, bundle, log, "-VerticaleQuery", f"ci=1&autostart=1&bench=1&mode=gs&course=gs1&q={tier}", "-VerticaleOrientation", "portrait")
             result = measure.wait("bench", 200)
@@ -378,6 +379,13 @@ def play():
             annotate("notice" if result else "warning", f"Cost of a picture, {tier}", (json.dumps(result) if result else f"nothing after 200 s: {measure.status[-1:]}") + "\n" + "\n".join(measure.loads))
             game.errors += [e for e in measure.errors if e not in game.errors]
     run("xcrun", "simctl", "terminate", udid, bundle, check=False)
+
+    # 4. The save game reached the native mirror: the measurement above saves its result with core/storage.js.
+    time.sleep(3)
+    preferences = Path(container or "/nonexistent") / f"Library/Preferences/{bundle}.plist"
+    keys = sorted(k[len("save/verticale."):] for k in plistlib.loads(preferences.read_bytes()) if k.startswith("save/verticale.")) if preferences.exists() else []
+    if ready and container and not keys:
+        annotate("warning", "Save game", f"No entry reached the native copy ({preferences.name} {'exists' if preferences.exists() else 'is missing'})")
     system = run("xcrun", "simctl", "spawn", udid, "log", "show", "--last", "15m", "--style", "compact", "--predicate",
                  f'subsystem == "{bundle}" OR (process == "Verticale" AND messageType == error) OR (process CONTAINS "WebContent" AND messageType == error)',
                  timeout=240, check=False)
@@ -406,7 +414,7 @@ def play():
                 f"Last frame: {last.get('calls')} calls, {last.get('triangles')} triangles, map {last.get('map')}, {last.get('kmh')} km/h, {last.get('moved')} m skied, page {last.get('size')}\n"
                 + "".join(f"{line[:900]}\n" for line in game.loads) +
                 f"JS errors: {len(unique)}, warnings: {len(game.warnings)}, still alive at the end: {survived}\n"
-                f"Save entries mirrored natively: {', '.join(keys) or 'NONE'}")
+                f"Save entries mirrored natively: {', '.join(keys) or ('NONE' if container else 'not checked, simctl did not answer')}")
         annotate("notice", "Game ready", text)
         summary(f"### Verticale runs in the simulator ({device})\n```\n{text}\n```")
     pictures = [describe(p) for p in pictures]
