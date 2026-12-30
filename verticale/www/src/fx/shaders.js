@@ -29,9 +29,9 @@ ${SHADOW_PARS}
 void airTo( vec3 p ) { vec3 v = p - cameraPosition; vAirS = applyAerial( vec3( 0.0 ), v ); vAirT = applyAerial( vec3( 1.0 ), v ) - vAirS; }
 float keyAt( vec3 p ) { return keyVisibility( p - cameraPosition, uSnowSunDir ); }`;
 
-/** Light reaching a cloud of snow. uSnowSun / uSnowAmb are radiances of a white sunlit / shaded snow patch. */
+/** Light reaching a cloud of snow. uSnowSun / uSnowAmb / uSnowLow are radiances of a white card in the sun / in the shade, read from the environment map that lights the ground. */
 const LIGHT = /* glsl */`
-uniform vec3 uSnowSun, uSnowAmb, uSnowBounce;
+uniform vec3 uSnowSun, uSnowAmb, uSnowLow, uSnowBounce;      // shade: what falls on top of the snow, and on the sides and from below
 varying vec4 vSun;      // sun direction in the sprite's frame (x right, y up, z towards the eye), w = forward lobe
 varying float vLit;     // visibility of the key light
 varying vec3 vAirT, vAirS;`;
@@ -52,9 +52,9 @@ export const PLUME_VERTEX = /* glsl */`
 attribute vec4 iA; // birth place, birth time
 attribute vec4 iB; // birth velocity, life
 attribute vec4 iC; // size at birth, size at death, drag (1/s), stretch along the motion
-attribute vec4 iD; // tile + random, opacity, spin (rad/s), kind + share of sunlight lost in the plume (0 plume, 1 clings to the ground, 2 solid, 3 shadow on the snow)
-uniform float uNow, uNear, uLocalSun; uniform vec3 uAir, uCamVel, uBody;
-varying vec2 vUv; varying vec3 vFx; // opacity, erosion, glitter
+attribute vec4 iD; // tile + random, opacity, spin (rad/s), kind + share of the sunlight that reaches this depth of the plume (0 plume, 1 clings to the ground, 2 solid, 3 shadow on the snow)
+uniform float uNow, uNear, uLocalSun, uPixelSize; uniform vec3 uAir, uCamVel, uBody;
+varying vec2 vUv; varying vec4 vFx; // opacity, threshold of the dissolve map, its softness, glitter (-1: shadow)
 varying float vAbove, vShade;
 ${GROUND}
 ${LIGHT}
@@ -62,29 +62,35 @@ ${PHASE}
 ${WORLD}
 void main() {
   float age = uNow - iA.w, t = age / iB.w;
-  gl_Position = vec4( 0.0, 0.0, 2.0, 1.0 ); vUv = vec2( 0.0 ); vFx = vec3( 0.0 ); vAbove = 0.0; vShade = 0.0; vSun = vec4( 0.0 ); vLit = 0.0;
+  gl_Position = vec4( 0.0, 0.0, 2.0, 1.0 ); vUv = vec2( 0.0 ); vFx = vec4( 0.0 ); vAbove = 0.0; vShade = 0.0; vSun = vec4( 0.0 ); vLit = 0.0;
   vAirT = vec3( 1.0 ); vAirS = vec3( 0.0 );
   if ( age < 0.0 || t >= 1.0 ) return;
-  float tile = floor( iD.x ), rnd = fract( iD.x ), k = iC.z, kind = floor( iD.w ), lost = fract( iD.w );
+  float tile = floor( iD.x ), rnd = fract( iD.x ), k = iC.z, kind = floor( iD.w );
 
-  // Exact flight under gravity with linear drag towards the air's velocity.
+  // Exact flight under gravity with linear drag towards the air's velocity (particles.js #arrange does the same sum to sort).
   vec3 drift = uAir * min( 1.0, k * 0.25 ) - vec3( 0.0, 9.81 / k, 0.0 ), rel = iB.xyz - drift; float decay = exp( - k * age );
   vec3 c = iA.xyz + drift * age + rel * ( 1.0 - decay ) / k, vel = drift + rel * decay;
-  float size = mix( iC.x, iC.y, kind == 2.0 ? 0.0 : 1.0 - exp( - 2.6 * t ) * ( 1.0 - t ) );
+  float size = mix( iC.x, iC.y, kind == 2.0 ? 0.0 : ( 1.0 - exp( - 3.0 * t ) ) * 1.052 );
 
   // Turbulence shared by neighbours: the cloud folds as a whole.
-  float swirl = min( age, 1.6 ) * min( 1.0, k * 0.16 );
+  float swirl = kind == 2.0 ? 0.0 : min( age, 1.6 ) * min( 1.0, k * 0.16 );
   vec3 q = iA.xyz * 1.3 + vec3( uNow * 0.7, rnd * 1.5, - uNow * 0.5 );
   c += swirl * vec3( 0.20 * sin( q.z * 1.7 + q.y ) + 0.09 * sin( q.x * 4.1 ), 0.13 * sin( q.x * 2.1 + q.z ) + 0.08 * sin( q.z * 3.7 ), 0.20 * sin( q.x * 1.9 - q.y ) + 0.09 * sin( q.z * 4.3 ) );
 
+  // A puff does not dim, it is eaten away: the threshold climbs through the dissolve map until nothing is left. Grains go one by one, powder in rags.
+  bool grain = tile > 7.5 && tile < 11.5, rag = ! grain && tile > 3.5; float worn = pow( t, grain ? 1.8 : 1.35 );
+  float faint = 1.0 - iD.y;                                                  // thin snow has soft edges, packed snow crisp ones
+  vec3 wear = kind == 2.0 ? vec3( 0.30, 0.30, 0.25 ) : grain ? vec3( 0.03 + 0.90 * worn, 0.32 + 0.30 * faint, 1.0 ) : rag ? vec3( 0.95 * worn, 0.62 + 0.45 * faint - 0.30 * t, 0.25 ) : vec3( 0.93 * worn, 0.42 + 0.75 * faint - 0.25 * t, 0.25 );
+
   float g = groundH( c.xz ), h = c.y - g, op = iD.y;
+  vec2 cell = vec2( mod( tile, 4.0 ), 3.0 - floor( tile * 0.25 ) ) + 0.5;
   if ( kind == 3.0 ) {                                                      // shadow of the plume, thrown along the sun ray onto the snow
     if ( g < - 1e4 || uSnowSunDir.y < 0.09 ) return;
     c.xz -= uSnowSunDir.xz * max( h, 0.0 ) / max( uSnowSunDir.y + 0.25, 0.3 ); vec2 s = normalize( uSnowSunDir.xz + 1e-4 );
     c.xz += ( s * position.y * min( 2.2, 0.6 + 0.35 / uSnowSunDir.y ) + vec2( s.y, - s.x ) * position.x ) * size * 0.5;
     c.y = groundH( c.xz ) + 0.03; vec4 mvPosition = viewMatrix * vec4( c, 1.0 );
-    vLit = keyAt( c ) * uLocalSun; op *= vLit * smoothstep( 0.0, 0.12, t ) * ( 1.0 - smoothstep( 0.45, 1.0, t ) ) * smoothstep( uNear * 0.5, uNear * 2.0, - mvPosition.z ); if ( op < 0.004 ) return;
-    vUv = ( vec2( mod( tile, 4.0 ), 3.0 - floor( tile * 0.25 ) ) + 0.5 + position.xy * 0.5 ) * 0.25; vFx = vec3( op, 0.0, - 1.0 ); vAbove = 1.0;
+    vLit = keyAt( c ) * uLocalSun; op *= vLit * smoothstep( 0.0, 0.10, t ) * ( 1.0 - smoothstep( 0.6, 1.0, t ) ) * smoothstep( uNear * 0.5, uNear * 2.0, - mvPosition.z ); if ( op < 0.004 ) return;
+    vUv = ( cell + position.xy * 0.5 ) * 0.25; vFx = vec4( op, wear.x * 0.7, 0.7, - 1.0 ); vAbove = 1.0;
     gl_Position = projectionMatrix * vec4( mvPosition.xyz * 0.997, 1.0 ); airTo( c );
     return;
   }
@@ -92,10 +98,10 @@ void main() {
   else { float rest = kind == 1.0 ? size * 0.32 : size * 0.12; if ( g > - 1e4 && h < rest ) { op *= smoothstep( - 1.1, 0.0, h ); c.y = g + rest; } }
 
   vec4 mv = viewMatrix * vec4( c, 1.0 ); float dist = - mv.z;
-  op *= smoothstep( uNear * 0.35, uNear + size * 0.6, dist ) * smoothstep( 0.0, 0.06, t + 0.03 ) * ( 1.0 - smoothstep( 0.55, 1.0, t ) );
+  op *= smoothstep( uNear * 0.35, uNear + size * 0.6, dist ) * smoothstep( 0.0, 0.05, t + 0.03 ) * ( 1.0 - smoothstep( 0.86, 1.0, t ) );
   // The skier stays readable: snow between him and the camera is thinned along the line of sight.
   vec3 toBody = uBody - cameraPosition, toC = c - cameraPosition; float far = length( toBody ), s0 = dot( toC, toBody ) / max( far, 1e-3 );
-  if ( kind != 2.0 && s0 < far + 0.2 && far < 16.0 ) op *= mix( 0.30, 1.0, smoothstep( 0.25, 1.15 + 0.35 * size, length( toC - toBody * ( s0 / max( far, 1e-3 ) ) ) ) );
+  if ( kind != 2.0 && s0 < far + 0.2 && far < 16.0 ) op *= mix( 0.30, 1.0, smoothstep( 0.25, 1.0 + 0.35 * size, length( toC - toBody * ( s0 / max( far, 1e-3 ) ) ) ) );
   if ( op < 0.004 ) return;
 
   // Sprite axes in view space: along the apparent motion when stretched, otherwise turned at random.
@@ -107,47 +113,50 @@ void main() {
   }
   if ( kind == 1.0 ) { ay = vec2( 0.0, 1.0 ); stretch.y = 0.62; }
   vec2 ax = vec2( ay.y, - ay.x ), corner = position.xy * stretch * size * 0.5;
-  mv.xy += ax * corner.x + ay * corner.y;
+  if ( kind == 2.0 ) corner *= max( 1.0, uPixelSize * 2.2 * dist / size );      // a grain never gets thinner than a pixel, it gets paler
+  mv.xy += ax * corner.x + ay * corner.y; if ( kind == 2.0 ) op *= min( 1.0, size / ( uPixelSize * 2.2 * dist ) );
 
   vec3 world = c + ( vec4( ( ax * corner.x + ay * corner.y ), 0.0, 0.0 ) * viewMatrix ).xyz;
-  float gc = groundH( world.xz ); vAbove = kind == 2.0 ? 1.0 : gc < - 1e4 ? 1.0 : ( world.y - gc ) / ( 0.10 + size * 0.22 );
+  float gc = groundH( world.xz ); vAbove = kind == 2.0 ? 1.0 : gc < - 1e4 ? 1.0 : ( world.y - gc ) / ( 0.06 + size * 0.20 );
 
   vec3 L = mat3( viewMatrix ) * uSnowSunDir; vSun.xyz = vec3( dot( L.xy, ax ), dot( L.xy, ay ), L.z );
   vSun.w = forwardLobe( dot( normalize( c - cameraPosition ), uSnowSunDir ) );
   vLit = keyAt( c ) * ( g > - 1e4 ? uLocalSun : 1.0 );
-  vUv = ( vec2( mod( tile, 4.0 ), 3.0 - floor( tile * 0.25 ) ) + 0.5 + position.xy * vec2( rnd > 0.5 && kind == 0.0 ? - 0.5 : 0.5, 0.5 ) ) * 0.25;
-  if ( rnd > 0.5 && kind == 0.0 ) vSun.x = - vSun.x;
-  vShade = 1.0 - lost * ( 1.0 - 0.7 * t ); vFx = vec3( op, kind == 2.0 ? 0.0 : 0.62 * t * t, tile > 7.5 && tile < 11.5 ? 1.0 : 0.25 );
+  bool flip = rnd > 0.5 && kind == 0.0; vUv = ( cell + position.xy * vec2( flip ? - 0.5 : 0.5, 0.5 ) ) * 0.25; if ( flip ) vSun.x = - vSun.x;
+  vShade = fract( iD.w ) * 1.0101; vFx = vec4( op, wear );
   gl_Position = projectionMatrix * mv;
   airTo( c );
 }`;
 
 export const PLUME_FRAGMENT = /* glsl */`
 #include <common>
-uniform sampler2D uMapA, uMapB; uniform float uNow, uFlat;
-varying vec2 vUv; varying vec3 vFx; varying float vAbove, vShade;
+uniform sampler2D uMapA, uMapB; uniform float uNow;
+varying vec2 vUv; varying vec4 vFx; varying float vAbove, vShade;
 ${LIGHT}
 void main() {
-  vec3 b = texture2D( uMapB, vUv, vFx.z > 0.9 ? - 1.0 : 0.0 ).rgb; float raw = b.z;
-  float op = smoothstep( vFx.y * 0.8, vFx.y * 0.8 + 1.0 - 0.45 * vFx.y, raw ) * vFx.x * clamp( vAbove, 0.0, 1.0 );   // thin parts dissolve first
-  if ( op < 0.002 ) discard;
+  vec3 b = texture2D( uMapB, vUv, vFx.w > 0.9 ? - 0.8 : 0.0 ).rgb; float raw = b.z;
+  float op = smoothstep( vFx.y, vFx.y + vFx.z, raw ) * vFx.x * clamp( vAbove, 0.0, 1.0 );
+  if ( op < 0.003 ) discard;
   vec3 col;
-  if ( vFx.z < - 0.5 ) col = uSnowAmb * 0.82;
+  if ( vFx.w < - 0.5 ) col = uSnowAmb * 0.86;
   else {
-    vec3 a = texture2D( uMapA, vUv ).rgb, w = vSun.xyz * vSun.xyz;
-    float side = w.x * ( vSun.x > 0.0 ? a.x : a.y ) + w.y * ( vSun.y > 0.0 ? a.z : b.x ) + w.z * ( vSun.z > 0.0 ? 1.0 - 0.18 * raw : b.y );
-    side = 0.40 + 0.66 * side;                                              // snow hardly absorbs: light leaks deep into the cloud
-    float thin = 1.0 - 0.72 * raw, spark = fract( sin( dot( floor( vUv * 620.0 ), vec2( 12.9898, 78.233 ) ) + floor( uNow * 24.0 ) * 0.37 ) * 43758.5453 );
-    float sun = side * ( 0.83 + 0.25 * thin ) + vSun.w * ( 0.30 + b.y ) * thin * 0.75 + vFx.z * step( 0.955, spark ) * ( 0.5 + 1.6 * vSun.w ) * raw;
-    col = uSnowSun * mix( vec3( 0.86, 0.97, 1.16 ), vec3( 1.0 ), vShade * min( side, 1.0 ) ) * ( vLit * vShade * sun ) + uSnowAmb * ( mix( 0.62 + 0.55 * a.z, 0.16 + 0.98 * a.z, uFlat ) * mix( 1.0, vShade, 0.25 + 0.75 * uFlat ) ) + uSnowBounce * ( vLit * b.x );
+    vec3 a = texture2D( uMapA, vUv ).rgb, w = vSun.xyz * vSun.xyz; float open = ( a.x + a.y + a.z + b.x ) * 0.25;                              // open: how far this spot is from the heart of the puff
+    float side = w.x * ( vSun.x > 0.0 ? a.x : a.y ) + w.y * ( vSun.y > 0.0 ? a.z : b.x ) + w.z * ( vSun.z > 0.0 ? min( 1.0, 0.32 + 0.95 * open ) : b.y );
+    float thin = 1.0 - 0.75 * raw, spark = fract( sin( dot( floor( vUv * 620.0 ), vec2( 12.9898, 78.233 ) ) + floor( uNow * 24.0 ) * 0.37 ) * 43758.5453 );
+    float sun = ( 0.10 + 0.98 * side ) * vShade + vSun.w * ( 0.30 + b.y ) * thin * 0.75 * ( 0.35 + 0.65 * vShade ) + vFx.w * step( 0.955, spark ) * ( 0.4 + 1.6 * vSun.w ) * raw * vShade;
+    col = uSnowSun * ( vLit * sun ) + mix( uSnowLow, uSnowAmb, 0.35 + 0.5 * a.z ) * ( ( 0.62 + 0.42 * open ) * mix( 0.72, 1.0, vShade ) ) + uSnowBounce * ( vLit * b.x );
   }
 ${OUTPUT}
 }`;
 
+/**
+ * Falling snow: every flake is one small quad of its own, in three boxes wrapped around the camera (close, middle, far), so that there is no sprite to see an edge of.
+ * A flake is a soft ellipse from where it is to where it was when the shutter opened, never longer than three and a half times its width.
+ */
 export const FLAKE_VERTEX = /* glsl */`
 #include <common>
 attribute vec4 iR;      // four uniform randoms
-uniform float uNow, uShutter, uCrystal, uSheets, uPixel, uAmount; uniform vec3 uDrift, uFlakeVel, uCamVel;
+uniform float uNow, uShutter, uCrystal, uCount, uPixel, uAmount; uniform vec3 uDrift, uFlakeVel, uCamVel;
 varying vec2 vUv; varying vec3 vFx;
 ${LIGHT}
 ${PHASE}
@@ -155,60 +164,43 @@ ${WORLD}
 void main() {
   gl_Position = vec4( 0.0, 0.0, 2.0, 1.0 ); vUv = vec2( 0.0 ); vFx = vec3( 0.0 ); vSun = vec4( 0.0 ); vLit = 0.0;
   vAirT = vec3( 1.0 ); vAirS = vec3( 0.0 );
-  vSun.x = mix( 0.60, 1.12, iR.x );                                       // a flake against a bright slope is a grey speck, against the forest a white one
-  float id = float( gl_InstanceID ); bool sheet = id < uSheets;
-  vec3 box = sheet ? vec3( 74.0, 34.0, 74.0 ) : uCrystal > 0.5 ? vec3( 26.0, 9.0, 26.0 ) : vec3( 18.0, 11.0, 18.0 );
+  float layer = float( gl_InstanceID % 20 ); layer = layer < 6.0 ? 0.0 : layer < 14.0 ? 1.0 : 2.0;    // 6 close, 8 in the middle, 6 far out of 20
+  vec3 box = uCrystal > 0.5 ? vec3( 26.0, 9.0, 26.0 ) : layer < 0.5 ? vec3( 9.0, 7.0, 9.0 ) : layer < 1.5 ? vec3( 21.0, 13.0, 21.0 ) : vec3( 52.0, 26.0, 52.0 );
   float fall = ( uCrystal > 0.5 ? 0.25 : 1.0 ) * ( 0.75 + 0.6 * iR.w );
   vec3 flutter = vec3( sin( uNow * ( 1.1 + iR.x ) + iR.y * 40.0 ), 0.0, cos( uNow * ( 0.9 + iR.z ) + iR.x * 40.0 ) ) * ( uCrystal > 0.5 ? 0.12 : 0.22 );
   vec3 p = iR.xyz * box + uDrift * ( 0.85 + 0.3 * iR.w ) - vec3( 0.0, fall * uNow, 0.0 ) + flutter;
   p = cameraPosition + ( fract( ( p - cameraPosition ) / box ) - 0.5 ) * box;
-  vec3 e = abs( p - cameraPosition ) / ( box * 0.5 ); float edge = 1.0 - smoothstep( 0.7, 1.0, max( e.x, max( e.y, e.z ) ) );
-  vec4 a = viewMatrix * vec4( p, 1.0 ); if ( a.z > - 0.35 || edge <= 0.0 ) return;
+  vec3 e = abs( p - cameraPosition ) / ( box * 0.5 ); float edge = 1.0 - smoothstep( 0.55, 1.0, max( e.x, max( e.y, e.z ) ) );
+  vec4 a = viewMatrix * vec4( p, 1.0 ); if ( a.z > - 0.45 || edge <= 0.0 ) return;
   vec3 rel = mat3( viewMatrix ) * ( uFlakeVel - vec3( 0.0, fall, 0.0 ) - uCamVel );
-  float op = edge * uAmount, dist = - a.z;
-  vSun.w = forwardLobe( dot( normalize( p - cameraPosition ), uSnowSunDir ) ); vLit = keyAt( p );
-  if ( sheet ) {                                                          // far flakes, many per sprite
-    if ( dist < 5.0 ) return;
-    vSun.x = mix( 0.74, 1.0, iR.x ); float s = 1.6 + 2.2 * iR.w, ang = atan( rel.x, rel.y ); mat2 r = mat2( cos( ang ), - sin( ang ), sin( ang ), cos( ang ) );
-    a.xy += r * ( position.xy * vec2( 1.0, 1.0 + min( 1.6, length( rel.xy ) * uShutter * 0.9 ) ) * s );
-    float tile = 8.0 + floor( iR.x * 3.99 );
-    vUv = ( vec2( tile - 8.0, 1.0 ) + 0.5 + position.xy * 0.5 ) * 0.25; vFx = vec3( op * 0.42 * smoothstep( 5.0, 12.0, dist ), 1.0, 0.0 );
-    gl_Position = projectionMatrix * a; airTo( p );
-    return;
-  }
-  // One flake: a capsule from where it is to where it was when the shutter opened.
-  vec4 b = a; b.xyz -= rel * uShutter; b.z = min( b.z, - 0.3 );
-  vec4 ca = projectionMatrix * a, cb = projectionMatrix * b; float aspect = projectionMatrix[1][1] / projectionMatrix[0][0];
-  vec2 sa = ca.xy / ca.w, sb = cb.xy / cb.w, d = ( sa - sb ) * vec2( aspect, 1.0 ); float len = length( d );
-  vec2 dir = len > 1e-5 ? d / len : vec2( 0.0, 1.0 );
-  float radius = uCrystal > 0.5 ? 0.0020 + 0.002 * iR.w : 0.0068 + 0.013 * iR.w * iR.w * iR.w * iR.w;
-  bool head = position.y > 0.0; vec4 cc = head ? ca : cb;
-  float r0 = radius * projectionMatrix[1][1] / dist, r = max( r0, uPixel );
-  vec2 o = ( vec2( dir.y, - dir.x ) * position.x + dir * position.y ) * max( radius * projectionMatrix[1][1] / ( head ? - a.z : - b.z ), uPixel );
-  cc.xy += vec2( o.x / aspect, o.y ) * cc.w; gl_Position = cc;
-  float spread = ( r0 / r ) * ( r0 / r );                                 // sub-pixel flakes keep their energy
-  float smear = r / ( r + 0.5 * len );
-  op *= mix( 1.0, spread, 0.4 ) * pow( smear, 0.40 ) * smoothstep( 0.35, 1.1, dist ) * 2.4;
+  float op = edge * uAmount, dist = - a.z, focal = projectionMatrix[1][1], aspect = focal / projectionMatrix[0][0], w3 = iR.w * iR.w * iR.w;
+  vec4 ca = projectionMatrix * a;
+  // Width on the picture: the flake (1 to 9 mm across), its blur when it is close to the lens, and never less than a pixel: what is smaller gets paler.
+  float r0 = ( uCrystal > 0.5 ? 0.0016 : 0.0016 + 0.0030 * iR.x + 0.0030 * w3 ) * focal / dist, blur = 0.0060 * max( 0.0, 1.0 / dist - 0.35 ), r = max( r0 + blur, uPixel * ( 0.85 + 0.45 * iR.y ) ), cover = r0 / r;
+  vec4 b = a; b.xyz -= rel * uShutter; b.z = min( b.z, - 0.3 ); vec4 cb = projectionMatrix * b;
+  vec2 d = ( ca.xy / ca.w - cb.xy / cb.w ) * vec2( aspect, 1.0 ); float len = length( d ); vec2 dir = len > 1e-5 ? d / len : vec2( 0.0, 1.0 );
+  float half_ = min( len * 0.5, uCrystal > 0.5 ? 0.0 : r * 2.5 ), l = r + half_;
+  op *= mix( 1.0, cover * cover, layer > 1.5 ? 0.62 : 0.80 ) * ( r / mix( r, l, 0.75 ) ) * ( 1.0 - smoothstep( 0.0042, 0.0080, r ) );
+  op *= mix( 1.35, 0.95, blur / r );
+  vSun.x = mix( 0.80, 1.12, iR.z );                                       // a flake against a bright slope is a grey speck, against the forest a white one
   if ( uCrystal > 0.5 ) {                                                 // plates flash when a face lines up with the sun
     float f = sin( uNow * ( 1.5 + 5.0 * iR.x ) + iR.z * 60.0 ); f = pow( max( f, 0.0 ), 26.0 );
-    op = edge * uAmount * f * smoothstep( 0.35, 1.5, dist ) * mix( 1.0, spread, 0.35 ); vSun.w = 1.5 + 6.0 * vSun.w;
+    op = edge * uAmount * f * smoothstep( 0.8, 2.5, dist ) * mix( 1.0, cover * cover, 0.35 );
   }
-  if ( op < 0.003 ) gl_Position = vec4( 0.0, 0.0, 2.0, 1.0 );
-  vUv = vec2( position.x, head ? 1.0 : - 1.0 ); vFx = vec3( min( op, 1.0 ), 0.0, len / max( r, 1e-5 ) );
+  if ( op < 0.004 ) return;
+  vec2 o = ( vec2( dir.y, - dir.x ) * position.x * r + dir * position.y * l ) * 1.6; ca.xy += ( vec2( o.x / aspect, o.y ) - dir * vec2( 1.0 / aspect, 1.0 ) * half_ ) * ca.w; gl_Position = ca;
+  vSun.w = forwardLobe( dot( normalize( p - cameraPosition ), uSnowSunDir ) ) * ( uCrystal > 0.5 ? 6.0 : 1.0 ) + ( uCrystal > 0.5 ? 1.5 : 0.0 ); vLit = keyAt( p );
+  vUv = position.xy * 1.6; vFx = vec3( min( op, 1.0 ), 0.0, 0.0 );
   airTo( p );
 }`;
 
 export const FLAKE_FRAGMENT = /* glsl */`
 #include <common>
-uniform sampler2D uMapB;
 varying vec2 vUv; varying vec3 vFx;
 ${LIGHT}
 void main() {
-  float op;
-  if ( vFx.y > 0.5 ) op = texture2D( uMapB, vUv ).b * vFx.x;
-  else { float l = 0.5 * vFx.z + 1.0, y = max( abs( vUv.y ) * l - 0.5 * vFx.z, 0.0 ); float r2 = vUv.x * vUv.x + y * y; op = vFx.x * exp( - 2.6 * r2 ) * smoothstep( 1.0, 0.6, r2 ); }
-  if ( op < 0.003 ) discard;
-  vec3 col = ( uSnowSun * vLit * ( 0.55 + 1.1 * vSun.w ) + uSnowAmb ) * vSun.x;
+  float r2 = dot( vUv, vUv ), op = vFx.x * ( exp( - 2.2 * r2 ) - 0.0036 ); if ( op < 0.003 ) discard;
+  vec3 col = ( uSnowSun * vLit * ( 0.55 + 1.1 * vSun.w ) + mix( uSnowAmb, uSnowLow, 0.4 ) ) * vSun.x;
 ${OUTPUT}
 }`;
 
@@ -251,6 +243,17 @@ varying vec2 vUv; varying vec3 vFx;
 ${LIGHT}
 void main() {
   float op = min( texture2D( uMapB, vUv ).b * vFx.x * 2.6, 0.85 ); if ( op < 0.003 ) discard;
-  vec3 col = uSnowSun * vLit * ( mix( 0.26, 1.30, smoothstep( 0.10, 0.85, vFx.y ) ) + 0.9 * vSun.w ) + uSnowAmb * mix( 0.9, 1.3, vFx.y );   // the base of a snow snake sits in its own shade
+  vec3 col = uSnowSun * vLit * ( mix( 0.26, 1.30, smoothstep( 0.10, 0.85, vFx.y ) ) + 0.9 * vSun.w ) + mix( uSnowLow, uSnowAmb, 0.4 ) * mix( 0.85, 1.12, vFx.y );   // the base of a snow snake sits in its own shade
 ${OUTPUT}
+}`;
+
+
+/** Environment map -> bytes: four directions times three channels in a row of 12 pixels, 24 bits per value, 8 = full scale. */
+export const PROBE_FRAGMENT = /* glsl */`
+#include <common>
+#include <cube_uv_reflection_fragment>
+uniform sampler2D envMap; uniform vec3 uDirs[ 4 ];
+void main() {
+  int i = int( gl_FragCoord.x ), k = i / 3; vec3 d = k == 0 ? uDirs[ 0 ] : k == 1 ? uDirs[ 1 ] : k == 2 ? uDirs[ 2 ] : uDirs[ 3 ], c = textureCubeUV( envMap, d, 1.0 ).rgb;
+  float v = clamp( ( i % 3 == 0 ? c.r : i % 3 == 1 ? c.g : c.b ) / 8.0, 0.0, 0.9999 ) * 255.0, a = floor( v ), b = floor( fract( v ) * 255.0 ); gl_FragColor = vec4( a, b, floor( fract( fract( v ) * 255.0 ) * 255.0 ), 255.0 ) / 255.0;
 }`;

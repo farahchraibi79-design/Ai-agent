@@ -1,7 +1,7 @@
 // GPU memory of a running game, by owner. Counts what the page really allocates (texStorage/texImage, renderbufferStorage, bufferData), then finds out
 // which system holds each texture, target and array.
 //   node tools/gpumem.mjs ["map=chamonix&course=gs1&q=high"] [width=844] [height=390] [dpr=3] [--all] [--switch]
-// --all lists every allocation above 0.5 MB, --switch also loads the other mountains and comes back, to look for leaks.
+// --all lists every allocation above 0.5 MB; --switch goes twice round the three mountains and fails when graphics memory or JavaScript memory keeps growing.
 import { createRequire } from 'node:module';
 import { serve } from './serve.mjs';
 let pw; try { pw = createRequire(import.meta.url)('playwright'); } catch { pw = createRequire('/opt/node22/lib/node_modules/')('playwright'); }
@@ -44,17 +44,22 @@ function census(all) {
   for (const [t, v] of G.tex) add('textures', t, v); for (const [r, v] of G.rb) add('targets', r, v); for (const [b, v] of G.buf) add('buffers', b, v);
   let cpu = 0; const seen = new Set(); for (const [b] of arrays) if (!seen.has(b)) { seen.add(b); cpu += b.byteLength; }
   const total = Object.values(sum).reduce((p, c) => p + c.total, 0), canvas = ctx.renderer.domElement.width * ctx.renderer.domElement.height; // the browser keeps two or three pictures of the canvas
-  return { sum, total, canvas: [ctx.renderer.domElement.width, ctx.renderer.domElement.height, canvas * 4 * 3], held: cpu, tier: ctx.quality.tier, list: list.sort((a, b) => b[4] - a[4]).filter((x) => x[4] > (all ? 0.5e6 : 4e6)) };
+  globalThis.gc?.(); return { sum, total, heap: performance.memory?.usedJSHeapSize ?? 0, canvas: [ctx.renderer.domElement.width, ctx.renderer.domElement.height, canvas * 4 * 3], held: cpu, tier: ctx.quality.tier, list: list.sort((a, b) => b[4] - a[4]).filter((x) => x[4] > (all ? 0.5e6 : 4e6)) };
 }
 
-const mb = (v) => (v / 1048576).toFixed(1).padStart(7), { server, url } = await serve(), browser = await pw.chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const mb = (v) => (v / 1048576).toFixed(1).padStart(7), { server, url } = await serve(), browser = await pw.chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-precise-memory-info', '--js-flags=--expose-gc'] });
 const page = await browser.newPage({ viewport: { width: +w, height: +h }, deviceScaleFactor: +dpr }); page.on('pageerror', (e) => console.log('PAGEERROR', e.message)); page.on('console', (m) => { if (m.type() === 'error') console.log(m.text().slice(0, 500)); }); await page.addInitScript(spy);
 await page.goto(`${url}?shot=1&frames=2&t=3&${query}`); await page.waitForFunction(() => window.__READY === true, null, { timeout: 180000, polling: 250 });
 const report = async (title) => {
   const r = await page.evaluate(census, flags.includes('--all')); console.log(`\n${title} [${r.tier}]  canvas ${r.canvas[0]}x${r.canvas[1]}\n${''.padEnd(12)}textures targets buffers   total MB`);
-  for (const [k, s] of Object.entries(r.sum).sort((a, b) => b[1].total - a[1].total)) console.log(k.padEnd(12) + [s.textures, s.targets, s.buffers, s.total].map(mb).join(' ')); console.log('total'.padEnd(36) + mb(r.total) + `   + canvas about ${mb(r.canvas[2]).trim()}   arrays still held by the page ${mb(r.held).trim()}`);
-  for (const x of r.list) console.log(`  ${mb(x[4])}  ${x[0].padEnd(11)}${x[1].padEnd(9)}${x[3].padEnd(24)}${x[2]}`); return r.total;
+  for (const [k, s] of Object.entries(r.sum).sort((a, b) => b[1].total - a[1].total)) console.log(k.padEnd(12) + [s.textures, s.targets, s.buffers, s.total].map(mb).join(' ')); console.log('total'.padEnd(36) + mb(r.total) + `   + canvas about ${mb(r.canvas[2]).trim()}   arrays still held by the page ${mb(r.held).trim()}   JavaScript heap ${mb(r.heap).trim()}`);
+  for (const x of r.list) console.log(`  ${mb(x[4])}  ${x[0].padEnd(11)}${x[1].padEnd(9)}${x[3].padEnd(24)}${x[2]}`); return r;
 };
 await report(query);
-if (flags.includes('--switch')) { const ids = ['zermatt', 'kitzbuhel', 'chamonix'], load = (id) => page.evaluate(async (id) => { const g = globalThis.__game; await g.loadWorld(id, { time: 'afternoon', weather: 'clear' }); await g.startRun({ mode: 'free', autopilot: true, skipCountdown: true }); for (let i = 0; i < 30; i++) g.simulate(1 / 60); g.render(1 / 60); }, id); for (let k = 0; k < 2; k++) for (const id of ids) { await load(id); await report(`round ${k + 1}: ${id}`); } }
-await browser.close(); server.close(); process.exit();
+let bad = 0;
+if (flags.includes('--switch')) {
+  const load = (id) => page.evaluate(async (id) => { const g = globalThis.__game; await g.loadWorld(id, { time: 'afternoon', weather: 'clear' }); await g.startRun({ mode: 'free', autopilot: true, skipCountdown: true }); for (let i = 0; i < 30; i++) g.simulate(1 / 60); g.render(1 / 60); }, id), was = {};
+  for (let k = 0; k < 2; k++) for (const id of ['zermatt', 'kitzbuhel', 'chamonix']) { await load(id); const r = await report(`round ${k + 1}: ${id}`), w = was[id]; if (w) for (const n of ['total', 'heap']) if (r[n] - w[n] > 12e6) { bad++; console.log(`LEAK ${id}: ${n} ${mb(w[n])} -> ${mb(r[n])} MB`); } was[id] = r; }
+  console.log(bad ? `\n${bad} leak(s)` : '\nno leak');
+}
+await browser.close(); server.close(); process.exit(bad ? 1 : 0);

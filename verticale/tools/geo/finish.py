@@ -15,7 +15,7 @@ FAR0, FAR_RES, FAR_N, PAD = -16384, 16, 2048, 64
 ATTRIBUTION = [
     "Contient des données Copernicus Sentinel modifiées (2021-2023)",
     "Relief d’horizon : © DLR e.V. 2010-2014 et © Airbus Defence and Space GmbH 2014-2018, fourni par l’Union européenne et l’ESA (Copernicus DEM GLO-30), tous droits réservés",
-    "Forêt : cartes de hauteur de canopée © Meta et World Resources Institute (CC BY 4.0)",
+    "Forêt : cartes de hauteur de canopée © Meta et World Resources Institute (CC BY 4.0), données modifiées pour le jeu",
 ]
 
 
@@ -228,7 +228,7 @@ def finish(name, s, near, out):
     save_png(f"{tmp}/near_aux.png", [texel_centres(n["dir"][0]) * .5 + .5, texel_centres(n["dir"][1]) * .5 + .5, texel_centres(sky)], 64)
 
     doc = dict(id=name, **{k: s[k] for k in ("name", "peak", "region", "country", "lat", "lon")}, near=meta_near, far=meta_far, outer=meta_outer, trees=dict(file="trees.bin", count=len(tx)),
-               pistes=[dict(id=p.id, name=p.spec["name"], level=p.spec["level"], length=round(float(p.line.L)), drop=round(float(p.h[0] - p.h[-1])), points=polyline(p)) for p in n["pistes"]],
+               pistes=[dict(id=p.id, name=p.spec["name"], level=p.spec["level"], length=round(float(p.line.L)), drop=round(float(p.h[0] - p.h[-1])), **({"moguls": list(p.spec["mogul"])} if "mogul" in p.spec else {}), points=polyline(p)) for p in n["pistes"]],
                courses=courses, features=features, lifts=[dict(type=k, name=t, **{"from": list(a), "to": list(b)}) for k, a, b, t in lifts], buildings=buildings, pois=pois(s, F8), attribution=s["dem_credit"] + ATTRIBUTION)
     write_json(f"{tmp}/map.json", doc)
     total = 0

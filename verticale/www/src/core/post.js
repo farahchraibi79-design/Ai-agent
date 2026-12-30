@@ -34,8 +34,10 @@ export class Post {
     this.mips = []; if (q.bloom) { let x = W, y = H; for (let i = 0; i < 6 && Math.min(x, y) > 12; i++) { x = Math.max(1, x >> 1); y = Math.max(1, y >> 1); this.mips.push(target(x, y)); } this.shaftRt = target(Math.max(1, W >> 2), Math.max(1, H >> 2)); }
     this.#defines();
   }
-  #free() { this.rt?.dispose(); if (this.sharp) { this.sharp.depthTexture.dispose(); this.sharp.dispose(); this.blurred.dispose(); this.sharp = this.blurred = null; } this.mips?.forEach((m) => m.dispose()); this.shaftRt?.dispose(); this.rt = this.shaftRt = null; this.mips = []; }
+  #free() { this.rt?.dispose(); this.trim(); this.mips?.forEach((m) => m.dispose()); this.shaftRt?.dispose(); this.rt = this.shaftRt = null; this.mips = []; }
   /** Targets of the photo lens (depth of field), only created when a picture asks for it. */
+  /** The targets of a photograph out of focus go; #lens() makes new ones. */
+  trim() { if (!this.sharp) return; this.sharp.depthTexture.dispose(); this.sharp.dispose(); this.blurred.dispose(); this.sharp = this.blurred = null; }
   #lens() {
     if (!this.sharp) { const o = { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }; this.sharp = new THREE.WebGLRenderTarget(this.w, this.h, { ...o, samples: this.ctx.quality.msaa, depthTexture: new THREE.DepthTexture(this.w, this.h, THREE.UnsignedIntType) }); this.blurred = new THREE.WebGLRenderTarget(this.w, this.h, { ...o, depthBuffer: false }); }
     return this.sharp;

@@ -9,7 +9,7 @@
  *   native.haptic(kind, intensity)   one tap: 'light'|'medium'|'heavy'|'success'|'error'|'selection', intensity 0..1
  *   native.edge(intensity, sharpness)  continuous vibration of the ski edge. Call it every frame while skiing (0..1 each, sharpness: 0 = soft snow,
  *                                      1 = ice); 0 stops it. Throttled here; the app also stops it by itself 0.5 s after the last call.
- *   native.setPlaying(on)            true from the start of a run to its end: keeps the screen on and makes the system edge swipes need two swipes.
+ *   native.setPlaying(on)            true from the start of a run to its end: keeps the screen on (in a browser too) and makes the system edge swipes need two swipes.
  *   native.keepAwake(on)             only the screen (menus, replay)
  *   native.lockOrientation(on)       freezes portrait/landscape; done automatically while tilt steering is active
  *   native.submitScore(board, value) Game Center leaderboard, integer value (times: hundredths of a second)
@@ -50,6 +50,14 @@ const ask = (m) => new Promise((ok) => { const id = ++asked; waiting.set(id, ok)
 // Game audio must mix with the player's music and obey the silent switch (Audio Session API, Safari 16.4+ and WKWebView).
 try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch { /* not supported */ }
 
+// Browser: the screen must not dim while he steers by tilting or watches a replay (Screen Wake Lock, Safari 16.4+). The lock is lost each time the page is hidden.
+const awake = { run: false, menu: false, lock: null, asking: false };
+async function watch() {
+  const want = () => (awake.run || awake.menu) && !document.hidden; if (awake.asking || want() === Boolean(awake.lock)) return; awake.asking = true;
+  try { if (want()) { const l = (awake.lock = await navigator.wakeLock?.request('screen') ?? null); l?.addEventListener('release', () => { if (awake.lock === l) awake.lock = null; }); } else { const l = awake.lock; awake.lock = null; await l?.release(); } } catch { /* refused: low battery, a frame without the right */ }
+  awake.asking = false; if (awake.lock && !want()) watch();
+}
+
 const edge = { at: -1e9, i: 0, s: 0 };
 const web = { listening: false, zero: 0, range: 26, roll: 0, seen: false, onSeen: null };
 
@@ -65,8 +73,8 @@ export const native = {
     if (i === 0 ? edge.i === 0 : dt < 30 || (dt < 200 && Math.abs(i - edge.i) + 0.5 * Math.abs(s - edge.s) < 0.025)) return;
     if (post({ type: 'edge', intensity: i, sharpness: s })) { edge.at = now; edge.i = i; edge.s = s; }
   },
-  keepAwake(on) { post({ type: 'awake', on: Boolean(on) }); },
-  setPlaying(on) { if (!on) this.edge(0); post({ type: 'playing', on: Boolean(on) }); },
+  keepAwake(on) { awake.menu = Boolean(on); if (!post({ type: 'awake', on: Boolean(on) })) watch(); },
+  setPlaying(on) { if (!on) this.edge(0); awake.run = Boolean(on); if (!post({ type: 'playing', on: Boolean(on) })) watch(); },
   lockOrientation(on) { post({ type: 'orientation', lock: Boolean(on) }); },
 
   submitScore(board, value) { if (Number.isFinite(value)) post({ type: 'score', board: String(board), value: Math.round(value) }); },
@@ -135,4 +143,4 @@ host?.connect((type, data) => {
   else if (type === 'gamecenter') { native.gameCenter = data; fire('gamecenter', data); }
   else if (type === 'memory') fire('memory');
 });
-if (!native.isApp) globalThis.document?.addEventListener('visibilitychange', () => setAway(document.hidden, { reason: 'hidden' }));
+if (!native.isApp) globalThis.document?.addEventListener('visibilitychange', () => { setAway(document.hidden, { reason: 'hidden' }); watch(); });

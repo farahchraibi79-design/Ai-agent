@@ -1,6 +1,10 @@
 """The three mountains: where they are, which scenes to use, and how the resort is laid out. Metres in the world frame
 (x east, z south, origin at lat/lon), angles in degrees. Piste and course names are fictional, peaks and elevations are real."""
 
+# Wording asked by the region with its CC BY 4.0 data; the licences also ask to say that the data were changed.
+_AOSTA = "Dati estratti dal Modello Digitale del Terreno (DTM) della Regione Autonoma Valle d’Aosta (CC BY 4.0)"
+_MODIFIED = ". Données assemblées par Mapterhorn, modifiées pour le jeu"
+
 SITES = {
     "chamonix": dict(
         name="Chamonix", peak="Mont Blanc", region="Haute-Savoie", country="France", lat=45.93, lon=6.853,
@@ -32,10 +36,10 @@ SITES = {
         pois=[("Mont Blanc", 4806, 45.8326, 6.8652), ("Aiguille du Midi", 3842, 45.8790, 6.8874), ("Aiguille Verte", 4122, 45.9347, 6.9701), ("Mont Dolent", 3823, 45.9219, 7.0461),
               ("Grandes Jorasses", 4208, 45.8687, 6.9881), ("Dôme du Goûter", 4304, 45.8425, 6.8432), ("Aiguille de Bionnassay", 4052, 45.8357, 6.8189), ("Mont Blanc du Tacul", 4248, 45.8567, 6.8878),
               ("Mont Maudit", 4465, 45.8478, 6.8755), ("Dent du Géant", 4013, 45.8625, 6.9517), ("Aiguille du Dru", 3754, 45.9329, 6.9553), ("Aiguille de Blaitière", 3522, 45.8993, 6.9131),
-              ("Aiguille du Grépon", 3482, 45.9026, 6.9190), ("Aiguille du Chardonnet", 3824, 45.9689, 7.0020), ("Aiguille d'Argentière", 3901, 45.9576, 7.0195), ("Les Droites", 4000, 45.9307, 6.9900),
+              ("Aiguille du Grépon", 3482, 45.9026, 6.9190), ("Aiguille du Chardonnet", 3824, 45.9689, 7.0020), ("Aiguille d’Argentière", 3901, 45.9576, 7.0195), ("Les Droites", 4000, 45.9307, 6.9900),
               ("Les Courtes", 3856, 45.9274, 7.0033), ("Le Brévent", 2525, 45.9339, 6.8378), ("Aiguille du Plan", 3673, 45.8920, 6.9075), ("Mont Buet", 3096, 46.0247, 6.8528), ("Aiguille du Belvédère", 2965, 45.9878, 6.8738),
-              ("Pointe d'Anterne", 2733, 45.9920, 6.7777), ("Aiguille des Grands Montets", 3295, 45.9482, 6.9605), ("L'Index", 2595, 45.9678, 6.8696), ("Mont Joly", 2525, 45.8260, 6.6929), ("Aiguille du Tour", 3540, 45.9953, 7.0112)],
-        dem_credit=["Relief : © IGN, RGE ALTI et LiDAR HD (Licence Ouverte 2.0), © swisstopo, Regione Autonoma Valle d’Aosta (CC BY 4.0), assemblés par Mapterhorn"]),
+              ("Pointe d’Anterne", 2733, 45.9920, 6.7777), ("Aiguille des Grands Montets", 3295, 45.9482, 6.9605), ("L’Index", 2595, 45.9678, 6.8696), ("Mont Joly", 2525, 45.8260, 6.6929), ("Aiguille du Tour", 3540, 45.9953, 7.0112)],
+        dem_credit=["Relief : © IGN, RGE ALTI (2025) et LiDAR HD (2026), Licence Ouverte 2.0 ; © swisstopo ; " + _AOSTA + _MODIFIED]),
 
     "zermatt": dict(
         name="Zermatt", peak="Cervin", region="Valais", country="Suisse", lat=46.018, lon=7.783,
@@ -68,8 +72,8 @@ SITES = {
               ("Pollux", 4092, 45.9269, 7.7853), ("Dent Blanche", 4357, 46.0342, 7.6119), ("Ober Gabelhorn", 4063, 46.0386, 7.6681), ("Zinalrothorn", 4221, 46.0647, 7.6903), ("Weisshorn", 4506, 46.1014, 7.7164),
               ("Dom", 4545, 46.0939, 7.8589), ("Täschhorn", 4491, 46.0836, 7.8572), ("Rimpfischhorn", 4199, 46.0231, 7.8842), ("Strahlhorn", 4190, 46.0133, 7.9017), ("Allalinhorn", 4027, 46.0461, 7.8947),
               ("Alphubel", 4206, 46.0631, 7.8639), ("Unterrothorn", 3103, 46.0209, 7.7977), ("Oberrothorn", 3414, 46.0276, 7.8128), ("Gornergrat", 3135, 45.9833, 7.7850),
-              ("Petit Cervin", 3883, 45.9384, 7.7299), ("Dent d'Hérens", 4171, 45.9700, 7.6050), ("Mettelhorn", 3406, 46.0556, 7.7416)],
-        dem_credit=["Relief : © swisstopo swissALTI3D, Regione Piemonte et Regione Autonoma Valle d’Aosta (CC BY 4.0), assemblés par Mapterhorn"]),
+              ("Petit Cervin", 3883, 45.9384, 7.7299), ("Dent d’Hérens", 4171, 45.9700, 7.6050), ("Mettelhorn", 3406, 46.0556, 7.7416)],
+        dem_credit=["Relief : © swisstopo, swissALTI3D ; Regione Piemonte (CC BY 4.0) ; " + _AOSTA + _MODIFIED]),
 
     "kitzbuhel": dict(
         name="Kitzbühel", peak="Hahnenkamm", region="Tyrol", country="Autriche", lat=47.436, lon=12.378,
@@ -91,7 +95,7 @@ SITES = {
             dict(id="gs1", name="Géant du Gansberg", discipline="gs", piste="gansberg", start=14),
             dict(id="sl1", name="Slalom du Gansberg", discipline="sl", piste="gansberg", start=620),
             dict(id="dh1", name="Descente de la Crête", discipline="dh", piste="crete", start=14),
-            dict(id="park1", name="Snowpark du Versant", discipline="park", piste="adret", start=25),
+            dict(id="park1", name="Snowpark de l’Adret", discipline="park", piste="adret", start=25),
         ],
         lifts=[("gondola", (760, -585), (-560, 1010), "Télécabine de la Crête"), ("chair", (765, -480), (-605, -45), "Télésiège du Gansberg"), ("chair", (540, 1130), (-450, 1085), "Télésiège du Soleil")],
         buildings=[("restaurant", -470, 1060), ("hut", -680, 1035),
@@ -100,5 +104,5 @@ SITES = {
               ("Maukspitze", 2231, 47.5589, 12.3564), ("Regalmspitze", 2253, 47.5565, 12.3389), ("Sonneck", 2260, 47.5617, 12.2836), ("Scheffauer", 2111, 47.5573, 12.2419), ("Kitzbüheler Horn", 1996, 47.4761, 12.4298),
               ("Steinbergkogel", 1972, 47.4022, 12.3672), ("Pengelstein", 1938, 47.3910, 12.3487), ("Schwarzkogel", 2030, 47.3684, 12.3438), ("Gaisberg", 1767, 47.4278, 12.2879), ("Hohe Salve", 1828, 47.4649, 12.2037),
               ("Grosser Rettenstein", 2366, 47.3326, 12.2966), ("Geissstein", 2363, 47.3374, 12.4951), ("Gamshag", 2178, 47.3644, 12.4678), ("Bischof", 2127, 47.4053, 12.5118), ("Wildseeloder", 2118, 47.4319, 12.5314)],
-        dem_credit=["Relief : © BEV, geoland.at, Land Salzburg, Bayerische Vermessungsverwaltung (CC BY 4.0), assemblés par Mapterhorn"]),
+        dem_credit=["Relief : © BEV, geoland.at, Land Salzburg, Bayerische Vermessungsverwaltung (CC BY 4.0)" + _MODIFIED]),
 }

@@ -23,15 +23,16 @@ export function farNodes(far, outer) {
 }
 
 const RINGS = [900, 5000];
-/** Far and outer meshes split in sectors around the middle of the near map, in three rings (metres from its border), so that few of them are in the picture; vertices are world positions. */
-export function meshes(far, outer, nodes, rect, sectors, detail, eyeTop) {
+/** fast: core/jobs/ground.js.
+ * Far and outer meshes split in sectors around the middle of the near map, in three rings (metres from its border), so that few of them are in the picture; vertices are world positions. */
+export function meshes(far, outer, nodes, rect, sectors, detail, eyeTop, fast = null) {
   const out = Array.from({ length: sectors * 3 }, () => ({ pos: [], idx: [], lo: 1e9, hi: -1e9 })), mx = (rect[0] + rect[2]) / 2, mz = (rect[1] + rect[3]) / 2;
   const out1 = (v, a, b) => (v < a ? a - v : v > b ? v - b : 0), dist = (x, z) => { const a = out1(x, rect[0], rect[2]), b = out1(z, rect[1], rect[3]); return Math.sqrt(a * a + b * b); };
-  const build = (g, data, tol, keep, sink) => {
+  const build = (g, data, tol, keep, sink, box) => {
     let size = 2; while (size < Math.max(g.w, g.h)) size *= 2; size++;
     const H = new Float32Array(size * size); for (let j = 0, k = 0; j < size; j++) for (let i = 0; i < size; i++, k++) H[k] = data[Math.min(j, g.h - 1) * g.w + Math.min(i, g.w - 1)];
-    const { verts, tris } = rtin(size, H, tol, keep), nv = verts.length / 2, X = new Float32Array(nv), Y = new Float32Array(nv), Z = new Float32Array(nv), sector = new Uint8Array(tris.length / 3); let kept = 0;
-    for (let v = 0; v < nv; v++) { const i = verts[v * 2], j = verts[v * 2 + 1]; X[v] = g.x0 + g.res * Math.min(i, g.w - 1); Z[v] = g.z0 + g.res * Math.min(j, g.h - 1); Y[v] = H[j * size + i]; }
+    const quick = fast?.rtin(size, H, g === far ? 0 : 1, g, detail, rect, box), { verts, tris } = quick ?? rtin(size, H, tol, keep), nv = quick ? verts.length : verts.length / 2, X = new Float32Array(nv), Y = new Float32Array(nv), Z = new Float32Array(nv), sector = new Uint8Array(tris.length / 3); let kept = 0;
+    for (let v = 0; v < nv; v++) { const i = quick ? verts[v] % size : verts[v * 2], j = quick ? (verts[v] / size) | 0 : verts[v * 2 + 1]; X[v] = g.x0 + g.res * Math.min(i, g.w - 1); Z[v] = g.z0 + g.res * Math.min(j, g.h - 1); Y[v] = H[j * size + i]; }
     for (let t = 0; t < sector.length; t++) {
       const a = tris[t * 3], b = tris[t * 3 + 1], c = tris[t * 3 + 2], ux = X[b] - X[a], uy = Y[b] - Y[a], uz = Z[b] - Z[a], vx = X[c] - X[a], vy = Y[c] - Y[a], vz = Z[c] - Z[a]; let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; }
       // The player never leaves the near map: faces turned away from every point he can reach are dropped.
@@ -45,10 +46,10 @@ export function meshes(far, outer, nodes, rect, sectors, detail, eyeTop) {
   };
   const f = far, in1 = (x, z, m) => x > rect[0] + m && x < rect[2] - m && z > rect[1] + m && z < rect[3] - m;
   const n1 = build(f, nodes, (i, j) => { const x = f.x0 + i * f.res, z = f.z0 + j * f.res; if (in1(x, z, 2 * f.res)) return 1e9; const d = dist(x, z); return d < 2.5 * f.res ? 1e-6 : Math.max(1, d * detail); },
-    (i, j) => !in1(f.x0 + i * f.res, f.z0 + j * f.res, f.res), () => 0);
+    (i, j) => !in1(f.x0 + i * f.res, f.z0 + j * f.res, f.res), () => 0, rect);
   const o = outer, X0 = f.x0, X1 = f.x0 + f.w * f.res, Z0 = f.z0, Z1 = f.z0 + f.h * f.res, inFar = (x, z, m) => x > X0 + m && x < X1 - m && z > Z0 + m && z < Z1 - m;
   const n2 = build(o, o.data, (i, j) => { const x = o.x0 + i * o.res, z = o.z0 + j * o.res; return inFar(x, z, 1200) ? 1e9 : Math.max(4, dist(x, z) * detail); },
-    (i, j) => !inFar(o.x0 + i * o.res, o.z0 + j * o.res, 700), (x, z) => (inFar(x, z, 1) ? 60 : 0));
+    (i, j) => !inFar(o.x0 + i * o.res, o.z0 + j * o.res, 700), (x, z) => (inFar(x, z, 1) ? 60 : 0), [X0, Z0, X1, Z1]);
   // One pair of buffers for all; the sectors of a ring follow each other, so that what is in the picture is drawn in a few ranges.
   const pos = new Float32Array(out.reduce((n, S) => n + S.pos.length, 0)), idx = new Uint32Array(out.reduce((n, S) => n + S.idx.length, 0)); let p = 0, q = 0;
   return { tris: [n1, n2], pos, idx, sectors: out.map((S) => {

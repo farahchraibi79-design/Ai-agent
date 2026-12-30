@@ -2,12 +2,12 @@
 export const MODES = [
   { id: 'free', name: 'Descente libre', short: 'Libre', text: 'Toute la montagne, sans chrono. Enchaînez les virages, prenez de la vitesse, jouez avec le terrain.', scored: true, unlock: null },
   { id: 'gs', name: 'Géant', short: 'Géant', text: 'De grands virages coupés entre des portes espacées. L’école de la trajectoire.', unlock: null },
-  { id: 'sl', name: 'Slalom', short: 'Slalom', text: 'Des portes serrées, un rythme fou. Une porte manquée coûte deux secondes.', unlock: { level: 2 } },
-  { id: 'dh', name: 'Descente', short: 'Descente', text: 'Plus de cent à l’heure, position de recherche de vitesse, aucun droit à l’erreur.', unlock: { level: 3 } },
+  { id: 'sl', name: 'Slalom', short: 'Slalom', text: 'Des portes serrées, un rythme fou. Les virages se touchent, les jambes ne se reposent jamais.', unlock: { level: 2 } },
+  { id: 'dh', name: 'Descente', short: 'Descente', text: 'Plus de cent à l’heure, en position de recherche de vitesse. La ligne se choisit longtemps avant la porte.', unlock: { level: 3 } },
   { id: 'park', name: 'Freestyle', short: 'Freestyle', text: 'Des sauts, des rotations, des grabs. La réception fait la note.', scored: true, unlock: null },
   { id: 'avalanche', name: 'Avalanche', short: 'Avalanche', text: 'La plaque vient de casser au-dessus de vous. Il faut gagner la vallée avant elle.', unlock: { level: 2 } },
   { id: 'duel', name: 'Duel', short: 'Duel', text: 'Le même tracé, au même instant, contre un rival ou contre votre meilleur temps.', unlock: { level: 2 } },
-  { id: 'school', name: 'École de ski', short: 'École', text: 'Cinq exercices pour glisser, tourner, couper, freiner et sauter.', unlock: null },
+  { id: 'school', name: 'École de ski', short: 'École', text: 'Cinq exercices courts sur la pente la plus douce de la montagne : glisser, tourner, couper, freiner, sauter.', unlock: null },
 ];
 
 export const DISCIPLINES = {
@@ -19,9 +19,9 @@ export const DISCIPLINES = {
 };
 
 export const MOUNTAINS = [
-  { id: 'chamonix', name: 'Chamonix', peak: 'Mont Blanc', altitude: 4806, country: 'France', tagline: 'Le Brévent, face au toit de l’Europe.', drop: 1400, unlock: null },
-  { id: 'zermatt', name: 'Zermatt', peak: 'Cervin', altitude: 4478, country: 'Suisse', tagline: 'La neige des glaciers sous la pyramide du Cervin.', drop: 1300, unlock: { level: 2 } },
-  { id: 'kitzbuhel', name: 'Kitzbühel', peak: 'Hahnenkamm', altitude: 1712, country: 'Autriche', tagline: 'La montagne des descendeurs.', drop: 900, unlock: { level: 3 } },
+  { id: 'chamonix', name: 'Chamonix', peak: 'Mont Blanc', altitude: 4806, country: 'France', tagline: 'Le Brévent, face au toit de l’Europe.', unlock: null },
+  { id: 'zermatt', name: 'Zermatt', peak: 'Cervin', altitude: 4478, country: 'Suisse', tagline: 'La neige des glaciers sous la pyramide du Cervin.', unlock: { level: 2 } },
+  { id: 'kitzbuhel', name: 'Kitzbühel', peak: 'Hahnenkamm', altitude: 1712, country: 'Autriche', tagline: 'La montagne des descendeurs.', unlock: { level: 3 } },
 ];
 
 /** `ski` is the key of the physics SKIS table. stats 0..10. */
@@ -48,6 +48,11 @@ export const SCORE_MEDALS = { park: { gold: 7000, silver: 3800, bronze: 1500 }, 
 export const TIMES = [{ id: 'morning', name: 'Matin' }, { id: 'noon', name: 'Midi' }, { id: 'afternoon', name: 'Après-midi' }, { id: 'sunset', name: 'Coucher de soleil' }, { id: 'night', name: 'Nocturne' }];
 export const WEATHERS = [{ id: 'clear', name: 'Grand beau' }, { id: 'snow', name: 'Neige' }, { id: 'fog', name: 'Jour blanc' }];
 export const LEVEL_TITLES = ['Débutant', 'Skieur du dimanche', 'Skieur régulier', 'Bon skieur', 'Très bon skieur', 'Expert', 'Compétiteur', 'Ouvreur', 'Champion', 'Légende'];
+
+/** Exercises of the ski school, in order (modes/school.js). */
+export const LESSON_IDS = ['glide', 'turn', 'carve', 'brake', 'jump'];
+/** « Grand beau » means blue sky: at night the same weather has another name. */
+export const weatherName = (weather, time) => (weather === 'clear' && time === 'night' ? 'Ciel étoilé' : WEATHERS.find((w) => w.id === weather)?.name ?? '');
 
 export const find = (list, id) => list.find((e) => e.id === id) ?? null;
 export const isRace = (mode) => mode === 'sl' || mode === 'gs' || mode === 'dh';

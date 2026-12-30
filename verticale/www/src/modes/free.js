@@ -4,6 +4,7 @@ import { Path } from './path.js';
 import { StyleScorer } from './scoring.js';
 import { Traffic } from './companion.js';
 import { freeMedals } from './catalog.js';
+import { freeLength, joined } from './courses.js';
 import { clamp, DEG } from '../core/math.js';
 
 export const LEVELS = { verte: 'Piste verte', bleue: 'Piste bleue', rouge: 'Piste rouge', noire: 'Piste noire' };
@@ -13,7 +14,7 @@ export class FreeMode extends Mode {
     super(game, opts, 'free'); const list = this.map.json.pistes, c = opts.course && this.map.json.courses?.find((e) => e.id === opts.course && e.discipline === 'free'); this.route = c || null; // a named itinerary: its own start, finish and medals
     this.piste = list.find((p) => p.id === (opts.piste ?? c?.piste)) ?? list[0]; this.path = Path.smooth(this.piste.points, 5); this.title = this.piste.name; this.defaultSki = 'allmountain';
     this.where = { s: 0, lateral: 0, width: 0, heading: 0, dist: 0, index: 0 }; this.pisteOut = { name: this.piste.name, level: this.piste.level, on: true }; this.others = list.length > 1 ? list.map((p) => ({ p, path: new Path(p.points) })) : null; this.t = 0;
-    this.length = this.path.length; this.first = this.piste; this.planned = this.length; if (c) { this.title = c.name; this.course = c; const a = this.path.project(c.start[0], c.start[1]).s, b = this.path.project(c.finish[0], c.finish[1]).s; if (b > a + 100) { this.opts = { ...opts, from: Math.max(6, a) }; this.length = Math.min(this.length, b + 12); } }
+    this.length = this.path.length; this.first = this.piste; this.planned = freeLength(this.map.json, this.piste); if (c) { this.title = c.name; this.course = c; const a = this.path.project(c.start[0], c.start[1]).s, b = this.path.project(c.finish[0], c.finish[1]).s; if (b > a + 100) { this.opts = { ...opts, from: Math.max(6, a) }; this.length = Math.min(this.length, b + 12); } }
   }
   enter() {
     super.enter(); const g = this.game, P = { x: 0, z: 0, heading: 0, width: 0 }; this.path.at(this.opts.from ?? 6, P); this.place(P.x, P.z, P.heading / DEG, this.opts.skipCountdown || g.demo ? 5 : 6.5);    // already gliding: the first gesture must turn him at once
@@ -35,8 +36,7 @@ export class FreeMode extends Mode {
   }
   /** At the bottom of a piste that joins another one, the descent goes on. */
   #continues(s) {
-    if (this.route || !this.others) return false; let best = null, room = 260;
-    for (const o of this.others) { if (o.p === this.piste) continue; const h = o.path.project(s.pos.x, s.pos.z), left = o.path.length - h.s; if (h.dist < 45 && left > room) { room = left; best = o; } } if (!best) return false; this.planned += room; this.#enterPiste(best.p, s); return true;
+    if (this.route || !this.others) return false; const n = joined(this.others, this.piste, s.pos.x, s.pos.z); if (!n) return false; this.#enterPiste(n.p, s); return true;
   }
   /** Which piste is this? Follows the skier when he changes run. */
   #where(s) { if (!this.others) return; const cur = this.others.find((o) => o.p === this.piste); if (cur && cur.path.project(s.pos.x, s.pos.z).dist < 45) return; let best = null, bd = 32; for (const o of this.others) { const d = o.path.project(s.pos.x, s.pos.z).dist; if (d < bd) { bd = d; best = o; } } if (best && best !== cur) this.#enterPiste(best.p, s); }
@@ -46,7 +46,12 @@ export class FreeMode extends Mode {
     const b = this.map.bounds, d = Math.min(s.pos.x - b.x0, b.x1 - s.pos.x, s.pos.z - b.z0, b.z1 - s.pos.z); if (d < 170 && d >= 60 && !this.warned) { this.warned = true; this.say('Fin du domaine, faites demi-tour', 'bad', 3); } if (d > 220) this.warned = false; if (d < 60) this.comeBack();
     this.still = s.speed < 0.5 && !s.crashed ? (this.still ?? 0) + dt : 0; if (this.still > 9) { this.still = 0; this.comeBack('Retour sur la piste'); }
   }
-  comeBack(text = 'Retour dans le domaine') { const g = this.game, w = this.path.project(g.physics.state.pos.x, g.physics.state.pos.z, -1, this.where), P = { x: 0, z: 0, heading: 0, width: 0 }; this.path.at(clamp(w.s, 5, this.length - 60), P); g.fade?.(() => { g.physics.reset(P.x, P.z, P.heading / DEG, 4); this.ctx.particles?.clear?.(); g.rig.snap = true; }); this.say(text, 'info', 2.4); }
+  comeBack(text = 'Retour dans le domaine') { const s = this.game.physics.state, w = this.path.project(s.pos.x, s.pos.z, -1, this.where); this.goBack(clamp(w.s, 5, this.length - 60), 4, text); }
+  /** Puts the skier back on the piste behind a cut. Only once: the reason to come back stays true until the cut has run. */
+  goBack(at, speed, text) {
+    if (this.returning) return; this.returning = true; const g = this.game, P = { x: 0, z: 0, heading: 0, width: 0 }; this.path.at(at, P); this.say(text, 'info', 2.4);
+    g.fade?.(() => { this.returning = false; g.physics.reset(P.x, P.z, P.heading / DEG, speed); this.where.index = -1; this.ctx.particles?.clear?.(); g.rig.snap = true; });
+  }
 
   scoreResults(extra = {}) { const S = this.style; return { scored: true, score: Math.round(S.score), parts: S.breakdown(), tricks: [...S.tricks].sort((a, b) => b.points - a.points).slice(0, 8), medals: this.route?.medals ?? freeMedals(this.planned), turns: S.count, bestCombo: S.combo.best, course: this.route?.id ?? this.first.id, name: this.route?.name ?? this.first.name, key: this.route ? `${this.map.id}/${this.route.id}` : `${this.map.id}/free-${this.first.id}`, ...extra }; }
   finishNow() { this.finish(this.scoreResults({ stopped: true }), 0.05); }

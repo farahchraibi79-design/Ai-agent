@@ -74,6 +74,8 @@ export class Props {
     const c = camera.position; for (const l of this.lifts) l.update(dt, all ? 0 : this.frame, c); this.groomer?.update(dt, c); this.batch.update(all); this.people.update(all); for (const s of this.scatters) s.update(all); for (const s of this.postSets ?? []) s.update(all); for (const s of this.course?.sets ?? []) s.update(all);
     this.course?.update(dt, state); this.#displays(); this.labels?.update(dt);
   }
+  /** Windows, lamps and signs of another time of day (Game.relight). */
+  relight(time) { this.glow?.value.copy(glowLevels(time)); }
   dispose() {
     this.gone = true; this.setCourse(null); for (const f of this.off) f(); for (const s of [...this.scatters, ...(this.postSets ?? [])]) s.dispose(); this.batch?.dispose(); this.people?.dispose(); this.yard?.wires.dispose(); this.yard?.halos.dispose(); this.yard?.puffs.dispose(); this.labels?.dispose();
     this.group.traverse((o) => o.geometry?.dispose()); this.mats?.net.map.dispose(); for (const m of Object.values(this.mats ?? {})) m.dispose(); for (const o of this.added ?? []) this.ctx.obstacles.remove(o); this.ctx.scene.remove(this.group); this.batch = null; this.yard = null;

@@ -1,12 +1,14 @@
 import { Game } from './game.js';
 import { UI } from './ui/ui.js';
 import { note, report } from './core/perf.js';
+import { guard } from './core/quality.js';
 import { hasAstc } from './core/textures.js';
 note('modules', 0, performance.now());
 
 const params = new URLSearchParams(location.search);
 let game = null;
-try { game = new Game(document.getElementById('view'), params); } catch (e) { console.error(e); globalThis.__bootFail?.(e); }
+if (guard.tired) globalThis.__bootFail?.({ text: 'L’appareil manque de mémoire graphique. Fermez d’autres apps, puis réessayez.' });      // three losses in two minutes
+else try { game = new Game(document.getElementById('view'), params); } catch (e) { console.error(e); globalThis.__bootFail?.(e); }
 globalThis.__game = game;
 
 if (game && params.has('shot')) shot().catch((e) => { console.error(e.stack ?? e); });

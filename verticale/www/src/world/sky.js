@@ -31,6 +31,9 @@ export function bestAzimuth(map, el, [a, b]) {
   return best;
 }
 
+/** Pictures and data that a sky downloads (under assets/). */
+export const skyFiles = (time, weather) => { const T = TIMES[time] ?? TIMES.noon; return weather !== 'clear' ? [] : [`sky/${T.clouds.file}.webp`, ...(T.night ? ['sky/stars.bin'] : [])]; };
+
 export class Sky {
   constructor(ctx) { this.ctx = ctx; }
   async init() {

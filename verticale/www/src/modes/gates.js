@@ -7,6 +7,10 @@ import { DEG } from '../core/math.js';
 
 export const PENALTY = 2;          // s per missed gate
 export const MAX_ROW = 3, PATIENCE = 5; // misses in a row before disqualification; with the help on
+/** Misses in a row that end a race for this strength of the help, and the rule in words, for the screen where the race is chosen. */
+export const rowLimit = (assist = 1) => (assist >= 0.5 ? PATIENCE : MAX_ROW);
+export const WORDS = { 2: 'deux', 3: 'trois', 4: 'quatre', 5: 'cinq' };
+export const raceRule = (assist) => `Une porte manquée coûte ${WORDS[PENALTY]} secondes. ${WORDS[rowLimit(assist)].replace(/^./, (c) => c.toUpperCase())} portes manquées de suite, et c’est la disqualification.`;
 const HIT_OUT = 0.14;              // m: a boot this far outside the pole still knocks it, and counts as a straddle (enfourchement)
 const FAR = 140;                   // m: a crossing of the infinite line further than this from the gate is another part of the mountain
 
@@ -28,8 +32,11 @@ export function cross(g, ax, az, bx, bz, out) {
 export function splitGates(n) { const k = n >= 30 ? 3 : n >= 12 ? 2 : n >= 5 ? 1 : 0; return Array.from({ length: k }, (_, i) => Math.round((n * (i + 1)) / (k + 1)) - 1); }
 
 /**
- * Time a medal-pace racer needs to reach the fraction f of a course: standing start, then a steady pace. Used until a record provides real splits.
+ * Times at which a run worth `total` seconds passes the gates `list`. course.pace holds, for every gate, the share of the race time already gone
+ * (in ten-thousandths), measured on the very runs that set the gold medal (tools/calibrate.mjs). null when the course has none.
  */
+export function paceSplits(course, list, total) { const p = course.pace; return Array.isArray(p) && p.length === course.gates.length ? list.map((i) => (p[i] / 1e4) * total) : null; }
+/** The same guessed from the distance (fraction f of the course): standing start, then a steady pace. Only for a course set on the spot, which nobody has skied. */
 export function paceTime(f, total) { const lag = Math.min(0.03, 1.8 / Math.max(total, 1)); return total * (f * (1 - lag) + lag * (1 - Math.exp(-f / 0.04))); }
 
 export class Referee {

@@ -70,17 +70,21 @@ function moguls(a, s) {
   return h1 * (0.55 * dome + 0.45 * edge) - 0.42;
 }
 
+/** What the loop over the grid reads: the tiles, the column of the masks under each column of the grid, a slow modulation. */
+export function reliefTables({ w, h, res, x0, z0 }, { width: mw }) {
+  tiles ??= buildTiles(); const cols = new Int32Array(w), colf = new Float32Array(w), sx = mw / w; for (let i = 0; i < w; i++) { const u = Math.max(0, Math.min(mw - 1.001, (i + 0.5) * sx - 0.5)); cols[i] = u | 0; colf[i] = u - cols[i]; }
+  // So that the 512 m tiles never read as repeating: two scales sampled on a 16 m lattice.
+  const lw = Math.ceil(w * res / 16) + 2, lh = Math.ceil(h * res / 16) + 2, slow = new Float32Array(lw * lh);
+  for (let j = 0, k = 0; j < lh; j++) for (let i = 0; i < lw; i++, k++) slow[k] = 0.85 + 0.55 * gnoise((x0 / 16 + i) * 0.083, (z0 / 16 + j) * 0.083, 4096, 11);
+  return { ...tiles, cols, colf, slow, lw };
+}
+
 /**
  * Adds the relief in place. g = { w, h, res, x0, z0 } describes `data` (metres), masks = { width, height, data: RGBA } with
  * R piste, G mogul, B rock, pistes = map.json pistes (the frame moguls are aligned with).
  */
 export function applyRelief(data, g, masks, pistes) {
-  const { w, h, res, x0, z0 } = g, m = masks.data, mw = masks.width, mh = masks.height; tiles ??= buildTiles(); const { soft, hard } = tiles;
-  const cols = new Int32Array(w), colf = new Float32Array(w), sx = mw / w, sy = mh / h, rowm = new Float32Array(w * 3); let any = false;
-  for (let i = 0; i < w; i++) { const u = Math.max(0, Math.min(mw - 1.001, (i + 0.5) * sx - 0.5)); cols[i] = u | 0; colf[i] = u - cols[i]; }
-  // Slow modulation so that the 512 m tiles never read as repeating: two scales sampled on a 16 m lattice.
-  const lw = Math.ceil(w * res / 16) + 2, lh = Math.ceil(h * res / 16) + 2, slow = new Float32Array(lw * lh);
-  for (let j = 0, k = 0; j < lh; j++) for (let i = 0; i < lw; i++, k++) slow[k] = 0.85 + 0.55 * gnoise((x0 / 16 + i) * 0.083, (z0 / 16 + j) * 0.083, 4096, 11);
+  const { w, h, res, x0, z0 } = g, m = masks.data, mw = masks.width, mh = masks.height, { soft, hard, cols, colf, slow, lw } = reliefTables(g, masks), sy = mh / h; let any = false;
   for (let j = 0, k = 0; j < h; j++) {
     const v = Math.max(0, Math.min(mh - 1.001, (j + 0.5) * sy - 0.5)), r = v | 0, f = v - r, f1 = 1 - f, o0 = r * mw, o1 = o0 + mw, z = z0 + j * res;
     const lj = j * res / 16, j1 = lj | 0, fj = lj - j1, fj1 = 1 - fj, zi = Math.round(z), row = (zi & M) * N;
@@ -101,7 +105,8 @@ export function applyRelief(data, g, masks, pistes) {
   if (any) addMoguls(data, g, masks, pistes);
 }
 
-function addMoguls(data, { w, h, res, x0, z0 }, masks, pistes) {
+/** Second part of applyRelief(), when the masks have moguls. */
+export function addMoguls(data, { w, h, res, x0, z0 }, masks, pistes) {
   const frame = pisteFrame(pistes, 120), m = masks.data, mw = masks.width, mh = masks.height, B = 8, c = [{}, {}, {}, {}], at = (x, y) => m[(Math.min(mh - 1, y) * mw + Math.min(mw - 1, x)) * 4 + 1];
   // s and v vary almost linearly, so they are evaluated on 8 m block corners and interpolated.
   for (let j = 0; j < h - 1; j += B) for (let i = 0; i < w - 1; i += B) {

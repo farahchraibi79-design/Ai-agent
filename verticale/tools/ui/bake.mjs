@@ -1,15 +1,17 @@
 // Bakes what the menus show of a mountain before its 3D world is loaded, from the same data and code as the game:
 //   www/assets/ui/relief-<id>.webp   shaded relief with contour lines, forest and pistes (north up; covers profiles.json `area`)
-//   www/assets/ui/profiles.json      elevation profile of every piste and course, area of the relief picture, viewpoint of the home screen
-// Run again after any change of assets/maps: node tools/ui/bake.mjs [id…]   (needs ffmpeg with libwebp)
+//   www/assets/ui/profiles.json      elevation profile of every piste and course, part of a piste skied by the avalanche and the school (`runs`), height of the
+//                                    whole ski area (`drop`, m), area of the relief picture, viewpoint of the home screen
+// Run again after any change of assets/maps: node tools/ui/bake.mjs [id…] [--data]   (needs ffmpeg with libwebp; --data: only the figures, pictures and viewpoint stay)
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { loadHeadlessMap, listMaps } from '../headless-map.mjs';
-import { linePoints, resample } from '../../www/src/ui/lines.js';
+import { linePoints, part, partKey, resample } from '../../www/src/ui/lines.js';
+import { escapes } from '../../www/src/modes/courses.js';
 
 const OUT = fileURLToPath(new URL('../../www/assets/ui/', import.meta.url)), MAX = 1400;
-const ids = process.argv.slice(2).length ? process.argv.slice(2) : listMaps(), file = `${OUT}profiles.json`, profiles = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+const args = process.argv.slice(2), named = args.filter((a) => !a.startsWith('--')), data = args.includes('--data'), ids = named.length ? named : listMaps(), file = `${OUT}profiles.json`, profiles = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
 /** Light from the upper left of the picture once the map is turned with the fall line downwards: relief then reads as relief, not as its negative. */
 const light = (j) => { let x = 0, z = 0; for (const p of j.pistes) { const a = p.points[0], b = p.points[p.points.length - 1], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; x += (b[0] - a[0]) / l; z += (b[1] - a[1]) / l; } const a = Math.atan2(-z, -x) - 0.75; return [Math.cos(a) * 0.72, 0.6, Math.sin(a) * 0.72].map((v, _, q) => v / Math.hypot(...q)); };
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t), clamp01 = (x) => Math.min(1, Math.max(0, x));
@@ -34,6 +36,8 @@ function belvedere(map) {
 
 for (const id of ids) {
   const map = await loadHeadlessMap(id), j = map.json, n = j.near, NW = (n.w - 1) * n.res, NH = (n.h - 1) * n.res, pad = 0.5 * Math.max(NW, NH) + 200, W = NW + 2 * pad, H = NH + 2 * pad, X0 = n.x0 - pad, Z0 = n.z0 - pad, k = MAX / Math.max(W, H), w = Math.round(W * k), h = Math.round(H * k), step = 1 / k;
+  if (!data || !profiles[id]) picture(); figures(); writeFileSync(file, JSON.stringify(profiles));
+  function picture() {
   const elev = new Float32Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) elev[y * w + x] = map.ground(X0 + x * step, Z0 + y * step);
   // Tree cover on a coarse grid, then smoothed by the bilinear read.
   const C = 24, cw = Math.ceil(NW / C) + 2, ch = Math.ceil(NH / C) + 2, cover = new Float32Array(cw * ch), t = {}; for (let i = 0; i < map.trees.count; i++) { map.tree(i, t); const a = Math.floor((t.x - n.x0) / C), b = Math.floor((t.z - n.z0) / C); if (a >= 0 && b >= 0 && a < cw && b < ch) cover[b * cw + a] += 0.22; }
@@ -46,7 +50,11 @@ for (const id of ids) {
     for (let b = 0; b < 3; b++) rgb[i * 3 + b] = c[b];
   }
   execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${w}x${h}`, '-i', '-', '-c:v', 'libwebp', '-quality', '72', '-compression_level', '6', `${OUT}relief-${id}.webp`], { input: rgb });
-  const lines = {}, add = (key, sel) => { const p = linePoints(j, sel); let len = 0; for (let i = 1; i < p.length; i++) len += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); lines[key] = { len: Math.round(len), h: resample(p, 72).map(([x, z]) => Math.round(map.ground(x, z) * 10) / 10) }; };
-  for (const p of j.pistes) add(p.id, { piste: p.id }); for (const c of j.courses) add(c.id, { course: c.id }); profiles[id] = { view: belvedere(map), area: [Math.round(X0), Math.round(Z0), Math.round(W), Math.round(H)], lines }; console.log(id, `${w}x${h}`, Object.keys(lines).join(' ')); writeFileSync(file, JSON.stringify(profiles));
+  profiles[id] = { view: belvedere(map), area: [Math.round(X0), Math.round(Z0), Math.round(W), Math.round(H)] };
+  }
+  function figures() {
+    const lines = {}, runs = {}, add = (key, sel) => { const p = linePoints(j, sel, runs); let len = 0; for (let i = 1; i < p.length; i++) len += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); lines[key] = { len: Math.round(len), h: resample(p, 72).map(([x, z]) => Math.round(map.ground(x, z) * 10) / 10) }; };
+    for (const p of j.pistes) add(p.id, { piste: p.id }); for (const c of j.courses) add(c.id, { course: c.id }); for (const sel of [{ mode: 'school' }, ...escapes(j).map((p) => ({ mode: 'avalanche', piste: p.id }))]) { runs[partKey(sel)] = part(map, sel); add(partKey(sel), sel); }
+    const all = j.pistes.flatMap((p) => lines[p.id].h); Object.assign(profiles[id], { drop: Math.round(Math.max(...all) - Math.min(...all)), lines, runs }); console.log(id, data ? 'figures only' : `${w}x${h}`, profiles[id].drop, 'm', Object.keys(lines).join(' '), JSON.stringify(runs));
+  }
 }
-

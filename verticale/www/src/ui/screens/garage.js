@@ -1,7 +1,7 @@
 /** Equipment: skis and outfits, tried on the live skier. */
 import { el, icon, clear, flag, svgEl, reveal } from '../dom.js';
 import { header, button, seg, bar } from '../parts.js';
-import { career, catalog, loadOutfits } from '../data.js';
+import { career, catalog, loadOutfits, lockText } from '../data.js';
 import { storage } from '../../core/storage.js';
 import { metres } from '../format.js';
 
@@ -29,14 +29,14 @@ export function garage(ui) {
     clear(strip); clear(detail); strip.setAttribute('aria-label', tab === 'skis' ? 'Skis' : 'Tenues');
     if (tab === 'skis') {
       for (const s of catalog.SKI_SETS) { const lock = !career.isUnlocked('skis', s.id), on = s.id === cur; strip.append(el(`button.item.ski${on ? '.on' : ''}${lock ? '.locked' : ''}`, { role: 'radio', 'aria-checked': String(on), 'data-first': on ? '' : null, onclick: () => { cur = s.id; ride(cur); if (!lock) ui.select({ skis: s.id }); render(); strip.querySelector('.on')?.focus({ preventScroll: true }); } }, skiDrawing(s, outfits[fit]?.ski?.colors), el('span', null, s.name), lock ? el('small', null, icon('lock'), `Niv. ${s.unlock.level}`) : null)); }
-      const s = catalog.find(catalog.SKI_SETS, cur); detail.append(el('div.dsc', null, el('h2', null, s.name), el('p', null, s.text), el('p.spec', null, `${s.length} cm, ${s.waist} mm au patin, rayon ${s.radius} m`)), el('dl.bars', null, Object.entries(STATS).map(([k, l]) => el('div', null, el('dt', null, l), el('dd', null, bar(s.stats[k] / 10), el('b', null, String(s.stats[k]))))))); const lock = !career.isUnlocked('skis', cur); if (lock) detail.append(el('p.locked', null, icon('lock'), `S’ouvre au niveau ${s.unlock.level}`));
+      const s = catalog.find(catalog.SKI_SETS, cur); detail.append(el('div.dsc', null, el('h2', null, s.name), el('p', null, s.text), el('p.spec', null, `${s.length} cm, ${s.waist} mm au patin, rayon ${s.radius} m`)), el('dl.bars', null, Object.entries(STATS).map(([k, l]) => el('div', null, el('dt', null, l), el('dd', null, bar(s.stats[k] / 10), el('b', null, String(s.stats[k]))))))); const lock = !career.isUnlocked('skis', cur); if (lock) detail.append(el('p.locked', null, icon('lock'), lockText(career.lock('skis', cur))));
     } else {
       for (const o of outfits) { const lock = !career.isUnlocked('outfit', o.id), on = o.index === fit;
         strip.append(el(`button.item.fit${on ? '.on' : ''}${lock ? '.locked' : ''}`, { role: 'radio', 'aria-checked': String(on), onclick: () => { fit = o.index; wear(fit); if (!lock) { storage.set('outfit', fit); ui.select({ outfit: fit }); } render(); strip.querySelector('.on')?.focus({ preventScroll: true }); } }, figure(o), el('span', null, o.name), lock ? el('small', null, icon('lock'), career.unlockText(career.item('outfit', o.id)).replace('Niveau', 'Niv.')) : null)); }
-      const o = outfits[fit]; detail.append(el('div.dsc', null, el('h2', null, o?.name ?? 'Tenue de course'), el('p', null, o?.text ?? 'Combinaison, casque, masque et gants assortis.'))); if (o && !career.isUnlocked('outfit', o.id)) detail.append(el('p.locked', null, icon('lock'), `S’ouvre au ${career.unlockText(career.item('outfit', o.id)).toLowerCase()}`));
+      const o = outfits[fit]; detail.append(el('div.dsc', null, el('h2', null, o?.name ?? 'Tenue de course'), el('p', null, o?.text ?? 'Combinaison, casque, masque et gants assortis.'))); if (o && !career.isUnlocked('outfit', o.id)) detail.append(el('p.locked', null, icon('lock'), lockText(career.lock('outfit', o.id))));
     }
     if (scroll) strip.scrollLeft = 0; reveal(strip.querySelector('.on'), { centre: true });
   }
-  loadOutfits().then((l) => { outfits = l; tabs.hidden = !l.length; render(); }); ui.stage.bind(view); render();
+  loadOutfits().then((l) => { outfits = l; if (!l[fit]) fit = 0; tabs.hidden = !l.length; render(); }); ui.stage.bind(view); render();
   return { root, title: 'Matériel', enter() { ui.stage.begin({ stand: true, auto: true, dist: innerWidth > innerHeight ? 4.9 : 6.3, min: 2.4, max: 9, fov: 30, shift: (wide) => (wide ? [-0.46, 0.02] : [0, -0.35]) }); ride(cur); }, update(dt) { ui.stage.update(dt); }, leave() { ui.stage.end(); wear(storage.get('outfit', 0)); ride(ui.sel.skis); ui.backdrop(); } };
 }

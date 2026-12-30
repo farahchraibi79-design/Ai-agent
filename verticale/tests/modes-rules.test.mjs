@@ -3,9 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { game } from '../tools/headless-map.mjs';
 
-const { Referee, prepareGate, cross, splitGates, paceTime, PENALTY } = await game('modes/gates.js'), { judge, landing, AirTracker } = await game('modes/tricks.js'), { StyleScorer, Combo, TurnCounter, NearMiss, COMBO_LIFE } = await game('modes/scoring.js');
+const { Referee, prepareGate, cross, splitGates, paceTime, paceSplits, raceRule, rowLimit, PENALTY } = await game('modes/gates.js'), { judge, landing, AirTracker } = await game('modes/tricks.js'), { StyleScorer, Combo, TurnCounter, NearMiss, COMBO_LIFE } = await game('modes/scoring.js');
 const { Path } = await game('modes/path.js'), { pickCourse, layCourse } = await game('modes/courses.js'), { Pursuit, frontLead } = await game('modes/pursuit.js'), { Governor, LEVELS } = await game('modes/governor.js');
-const { GhostRecorder, GhostPlayer, GhostStore, decode, GHOST_HZ } = await game('modes/ghost.js'), { Recorder } = await game('modes/recorder.js'), { createSkierState } = await game('player/physics.js'), { GapMeter } = await game('modes/duel.js');
+const { GhostRecorder, GhostPlayer, GhostStore, ghostPenalties, decode, GHOST_HZ } = await game('modes/ghost.js'), { Recorder } = await game('modes/recorder.js'), { createSkierState } = await game('player/physics.js'), { GapMeter } = await game('modes/duel.js');
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) <= e, `${a} is not within ${e} of ${b}`);
 const TAU = Math.PI * 2;
 /** Straight course down +z: heading 180, right-hand side = -x. */
@@ -87,7 +87,9 @@ test('the lobes flank the skier and leave his line free', () => { for (let t = 0
 test('governor: silent at first, steps down when slow, back up slowly, gives up on a capped display', () => {
   const feed = (g, dt, sec) => { let n = 0; for (let t = 0; t < sec; t += dt) if (g.sample(dt)) n++; return n; }; let g = new Governor(); assert.equal(feed(g, 1 / 30, 4.5), 0); assert.ok(feed(g, 1 / 38, 3) >= 1); assert.ok(g.level > 0);
   g = new Governor(); assert.equal(feed(g, 1 / 60, 120), 0, 'a smooth game is left alone'); g = new Governor(); for (let i = 0, t = 0; t < 40; i++) { const dt = [1 / 50, 1 / 55, 1 / 60.2, 1 / 60.2, 1 / 60.2][g.level]; g.sample(dt); t += dt; } assert.ok(g.level >= 1 && g.level <= 3, `level ${g.level}`); const down = g.level; feed(g, 1 / 60, 20); assert.ok(g.level <= down);
-  g = new Governor(); feed(g, 1 / 30, 60); assert.ok(g.level <= 2 && g.blocked, 'a 30 Hz cap is not worth a blurry picture'); assert.equal(LEVELS[0], 1);
+  g = new Governor(); feed(g, 1 / 30, 60); assert.ok(g.level === 0 && g.cap > 0.03, 'a 30 Hz cap is not worth a blurry picture'); assert.equal(LEVELS[0], 1);
+  g.settle(); feed(g, 1 / 60, 30); assert.equal(g.cap, 0, 'the cap is forgotten when it goes'); assert.ok(g.clean > 15); feed(g, 1 / 38, 2); assert.ok(g.level > 0, 'and the governor works again');
+  g = new Governor({ target: 1 / 30 }); assert.ok(g.hold(2)); feed(g, 1 / 60, 300); assert.equal(g.level, 2, 'a hot phone stays at half load'); g.hold(0); g.target = 1 / 60; feed(g, 1 / 60, 120); assert.equal(g.level, 0);
 });
 
 test('ghost: round trip, size and smooth playback', () => {
@@ -100,5 +102,11 @@ test('ghost store is bounded and drops the oldest', () => {
 test('tape: replays every field with interpolation, wraps in fixed memory', () => {
   const s = createSkierState(), r = new Recorder({ hz: 40, seconds: 5, extra: 2 }); r.bind(s); for (let i = 0; i < 120 * 8; i++) { const t = i / 120; s.pos.set(t * 10, 5, 0); s.heading = ((t * 2 + Math.PI) % TAU) - Math.PI; s.airborne = Math.floor(t) % 2 === 1; s.grab = s.airborne ? 'mute' : null; s.skis[1].load = t; r.sample(1 / 120, [t, 1]); }
   assert.ok(r.data.length <= 200 * 140); near(r.duration, 5, 0.05); const x = [0, 0]; r.read(2, x); near(s.pos.x, (r.offset + 2) * 10, 0.3); near(x[0], r.offset + 2, 0.03); assert.equal(s.grab, s.airborne ? 'mute' : null); near(s.skis[1].load, r.offset + 2, 0.03); r.read(99); assert.ok(Number.isFinite(s.heading));
+});
+test('the gold pace: measured shares when the course has them, null when it does not', () => { const c = course(4); assert.equal(paceSplits(c, [1], 100), null); c.pace = [2000, 4500, 7000, 9000]; assert.deepEqual(paceSplits(c, [1, 2], 80), [36, 56]); });
+test('the rule told on the course screen is the rule applied', () => { for (const a of [0, 0.49, 0.5, 1]) assert.ok(raceRule(a).includes(rowLimit(a) === 5 ? 'Cinq portes manquées de suite' : 'Trois portes manquées de suite')); assert.match(raceRule(1), new RegExp(`coûte ${{ 2: 'deux' }[PENALTY]} secondes`)); });
+test('a ghost keeps his penalties: found again on his path, as many as in his official time', () => {
+  const c = course(6), rec = new GhostRecorder(), s = createSkierState(); let t = 0; for (let z = 0; z <= 140; z += 20 / 120, t += 1 / 120) { s.pos.set(z > 30 && z < 50 ? 9 : 0, 0, z); rec.sample(t, s); } const d = decode(rec.encode()), raw = (d.n - 1) / d.hz;
+  const at = ghostPenalties(d, c, raw + PENALTY); assert.equal(at.length, 1); assert.ok(Math.abs(at[0] - 2) < 0.1, `gate 2 is passed at 2 s, not ${at[0]}`); assert.deepEqual(ghostPenalties(d, c, raw), [], 'the official time decides'); assert.equal(ghostPenalties(d, c, raw + 2 * PENALTY).length, 2);
 });
 test('duel gap in seconds', () => { const g = new GapMeter(500); let d = 0; for (let t = 0; t < 20; t += 1 / 60) d = g.update(t * 20, Math.max(0, t - 0.5) * 20, t); near(d, -0.5, 0.05); });

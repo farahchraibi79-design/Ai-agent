@@ -1,7 +1,7 @@
 // Simulated people with a thumb (tools/feel) on the real mountain, through the real touch layer. What they need to have fun, with the help at its default.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { play, phone } from '../tools/feel/play.mjs';
+import { play, phone, load } from '../tools/feel/play.mjs';
 
 const median = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
 
@@ -14,6 +14,10 @@ test('first run: somebody who has never played links turns within twenty seconds
 test('a beginner finishes his first giant slalom; a good player skis it clean and is clearly faster', async () => {
   const G = await phone('chamonix'), run = (who, seed) => play('chamonix', { mode: 'gs', course: 'gs1' }, who, { G, seconds: 330, seed }), a = await run('beginner', 11), b = await run('good', 11), c = await run('expert', 11);
   assert.ok(a.results && !a.results.dnf, `beginner: ${a.results?.dnf ?? 'no result'}`); assert.equal(b.missed + b.crashes.length, 0, 'the good player is clean'); assert.ok(b.results.medal === 'silver' || b.results.medal === 'gold', `good: ${b.results.total.toFixed(1)} s, ${b.results.medal}`); assert.equal(c.results.medal, 'gold', `expert: ${c.results.total.toFixed(1)} s`); assert.ok(c.results.total < b.results.total && b.results.total < a.results.total * 0.75);
+});
+
+test('gold pace is the pace of the people who win gold: at that speed the gap stays under a second at every intermediate', async () => {
+  const { splitGates, paceSplits } = await load('modes/gates.js'); for (const id of ['gs1', 'sl1', 'dh1']) { const G = await phone('chamonix'), c = G.map.json.courses.find((q) => q.id === id), r = (await play('chamonix', { mode: c.discipline, course: id }, 'good', { G, seconds: 330, seed: 7, attempt: 3 })).results, ref = paceSplits(c, splitGates(c.gates.length), c.medals.gold), k = c.medals.gold / r.total; assert.equal(r.missed, 0); r.splits.forEach((s, i) => assert.ok(Math.abs(s.time * k - ref[i]) < 0.6, `${id} inter ${i + 1}: ${(s.time * k - ref[i]).toFixed(2)} s`)); }
 });
 
 test('anybody can stop, and go again', async () => {

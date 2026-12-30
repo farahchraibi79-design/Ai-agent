@@ -9,7 +9,7 @@ inertia, a top speed, tremor and an arc (`human.mjs`). `beginner` pushes in prop
 node tools/feel/report.mjs [first stop free race park avalanche school latency] [--seeds=3] [--who=...] [--assist=0.7] [--maps=...]   # the tables below
 node tools/feel/risk.mjs       # speed against falls and points
 node tools/feel/browser.mjs    # real touch events in Chromium: every gesture must be obeyed
-node tools/calibrate.mjs       # medals, from the same people. After any change of physics, controls or courses; then tools/ui/bake.mjs
+node tools/calibrate.mjs       # medals and gold pace of every gate, from the same people. After any change of physics, controls or courses; then tools/ui/bake.mjs
 node --test tests/feel.test.mjs tests/physics.test.mjs
 ```
 

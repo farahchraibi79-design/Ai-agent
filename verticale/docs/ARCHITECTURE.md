@@ -64,7 +64,7 @@ Grids: `near` = 1 m Float32 heights (`data,w,h,res,x0,z0,normals(Uint8 xz),masks
 ### Files in `assets/maps/<id>/`
 * `map.json`: `id name peak region country lat lon`, `near{x0,z0,res:2,w,h,min,q,file,masks,maskSize,sky}`, `far{…,color,masks}`,
   `outer{…}`, `trees{file,count}`, `pistes[{id,name,level:'verte'|'bleue'|'rouge'|'noire',points:[[x,z,width]]}]`,
-  `courses[{id,name,discipline:'sl'|'gs'|'dh'|'park'|'free',piste,start:[x,z,heading°],finish:[x,z,heading°],gates:[{x,z,heading,width,color:'rouge'|'bleu',turn:1|-1}],medals:{gold,silver,bronze}}]`
+  `courses[{id,name,discipline:'sl'|'gs'|'dh'|'park'|'free',piste,start:[x,z,heading°],finish:[x,z,heading°],gates:[{x,z,heading,width,color:'rouge'|'bleu',turn:1|-1}],medals:{gold,silver,bronze},pace:[share of the race time at each gate, 1/10000]}]`
   (gate `x,z` = centre of the passage, `width` = opening, line of poles ⟂ heading; `turn` +1 = the racer turns right
   there, around the *turning pole*, which stands at the right-hand end of the opening; -1 mirrored),
   `features[{type:'kicker',x,z,heading,length,height,width}]`, `lifts[{type:'chair'|'gondola',from:[x,z],to:[x,z]}]`,
@@ -74,7 +74,7 @@ Grids: `near` = 1 m Float32 heights (`data,w,h,res,x0,z0,normals(Uint8 xz),masks
 * `far_color.webp` sRGB ground albedo (de-lit). `far_masks.webp` RGB = snow, rock, forest (lossless).
 * `python tools/geo/pack.py` turns the output of a bake into these files (`tools/geo/bake.py` calls it).
 * `trees.bin`: per tree Int16 x*10, Int16 z*10, Uint8 height*10, Uint8 seed.
-* Optional fields: `pistes[].length`, `pistes[].drop` (m), `lifts[].name`. Height samples sit exactly at `x0 + i*res`; texel `i` of every mask, colour and aux image covers
+* Optional fields: `pistes[].length`, `pistes[].drop` (m), `pistes[].moguls` [from, to] (m from the top), `lifts[].name`. Height samples sit exactly at `x0 + i*res`; texel `i` of every mask, colour and aux image covers
   `[x0 + i*res, x0 + (i+1)*res)` (its own `res` when the image is smaller than the grid). `near_sky` already includes the shade of the real forest canopy.
 * `tools/geo/bake.py [ids]` rebuilds the maps from open data (layout in `tools/geo/sites.py`), `tools/geo/check.py` validates them. A bake writes rough medal times: run `node tools/calibrate.mjs` after it, then
   `node tools/geo/ride.mjs "map=chamonix&course=dh1"` (autopilot in the real game, props included) and `node tools/ui/bake.mjs` (menu data).
@@ -110,15 +110,27 @@ nearest tree and drops its snow (called by itself on a `crash` with cause `tree`
 ## Loading
 Nothing waits for something it does not need. `core/early.js` (first module of the page) guesses the mountain and starts `openMountain(id, quality)` while the rest
 of the code arrives; `index.html` lists every module (`node tools/preload.mjs` after adding or renaming a file, checked by `tests/boot.test.mjs`).
-* `core/pool.js`: up to 4 workers, `run(task, data, {transfer, lane, last, urgent, on})`; the jobs are pure functions in `core/jobs/*`. Heavy work belongs there.
+* `core/pool.js`: up to 4 workers, `run(task, data, {transfer, lane, last, urgent, on, group})`; the jobs are pure functions in `core/jobs/*`. Heavy work belongs there.
+  Every job ends: a worker that does not start is replaced, one that dies rejects its job, `cancel(group)` ends the jobs of a group.
+* The decoding of the heights, the relief and the far mesh run in WebAssembly (`core/jobs/ground.js`, source `tools/wasm/ground.c`), bit for bit like the JavaScript they stand
+  for, which Node uses and which takes over where WebAssembly cannot start: change both together (`tests/ground.test.mjs` compares them).
 * `core/mountain.js`: everything a mountain gives, as promises: `json meta map shape mesh lateral nature shade layers(astc)`; `ctx.load` = these + `lit` (the sky is
-  ready), `sunDir`. The near grid stays in its worker until the forest, the rocks, the old tracks and the jumps are placed on it.
-* `core/bytes.js`: every binary file (.bin, .glb) and every picture read by a worker is fetched by `bytes()` / `unpacked()` (gzip is recognised by its first bytes, whatever the name). `core/gltf.js` sends three's own `GLTFLoader.load()` there too.
+  ready), `sunDir`. The near grid stays in its worker until the forest, the rocks, the old tracks and the jumps are placed on it. One mountain at a time: opening
+  another one, or `giveUp(m)`, ends its downloads and jobs. After the load `ctx.load` only keeps `map json nature sunDir`: do not look for the arrays later.
+* `core/bytes.js`: every binary file (.bin, .glb) and every picture read by a worker is fetched by `bytes()` / `unpacked()` (gzip is recognised by its first bytes, whatever the name), JSON of the mountains by `json()`. A download that fails or receives nothing for 20 s is tried twice more; then a `LoadError`. `core/gltf.js` sends three's own `GLTFLoader.load()` there too.
 * `core/textures.js`: `shared()` / `packed()` / `drawn()` return the THREE texture at once (materials can compile) and fill it from a worker. With `encode: 'rgb' | 'rgba'`
   it is packed in ASTC 4x4 there (`core/jobs/astc.js`, SIMD version `astc.wasm` built by `tools/wasm/build.sh`): a quarter of the memory. `?tex=plain` switches it off.
 * `core/warmup.js`: `ctx.warm(objects)` requests the programs of new materials, shadow pass included, as soon as they exist; the loading screen goes away once all are
   ready and everything has been drawn once. Programs stay for the session. A mode that brings its own materials should call it too.
 * The same mountain at another time or in another weather only rebuilds sky, props and particles (`Terrain.relight()` recomputes the shadows of the mountains).
+* **When it fails.** `game.loadWorld()` rejects with a `LoadError` (`core/errors.js`) whose `kind` is `network` (a file did not arrive), `stalled` (nothing has moved for a
+  minute), `worker`, `internal`, or `aborted` after `game.cancelLoad()` (say nothing then). `startRun()` and `attract()` reject the same way when they had a mountain to load.
+  The same call can simply be made again. The world on the screen stays until every file of the new one has arrived: up to there a failure or a cancel leaves
+  `game.world` as it was; after that it is null and a world must be loaded before anything else. `onProgress` goes from 0 to 1 and never back.
+* `await game.relight(time)`: another hour over the frozen picture (photo mode); sky, lights, mountain shadows and windows change, the run stays. Same errors; a file that does
+  not arrive changes nothing. The loop draws nothing meanwhile.
+* Lost graphics memory (`webglcontextlost`): the page starts again one tier lower (`strain` in `core/quality.js`); after three losses in two minutes it shows the splash with its
+  button instead. A memory warning of iOS (`native:memory`) drops decoded music, photo targets and one level of the governor, and counts as strain too.
 * Measures: `?perf=1` prints one line `[verticale] load ...` (name start+duration, `(w)` = in a worker). `node tools/download.mjs` (weight of a first visit, 25 MB at most),
   `node tools/gpumem.mjs [query] [--all] [--switch]` (GPU memory by system), `node tools/frame.mjs [query] [--objects]` (calls and triangles by pass),
   `node tools/reads.mjs [query]` (fragments and texture reads per pixel, by system), `node tools/glcheck.mjs` (samplers left unset, GL errors: run it after any shader change, WebKit is stricter than Chrome).
@@ -157,7 +169,7 @@ Input state: `{steer -1..1, tuck 0..1, brake 0..1, jump bool (hold to load, rele
 ## Props (`ctx.props`)
 `setCourse(course|null)`, `hitGate(i, side -1|1, speed m/s)`, `startWand(open)` (also follows `run:countdown` / `run:go`; `openGate()` = `startWand(true)`), `setLabels(bool)` peak
 names (`?labels=1` in captures). The crowd reacts to the distance of the skier and to `run:finish`; the timing board shows `game.mode.hud().time`. Everything solid is one
-`BatchedMesh`, the people another; poles, cloth, nets, dye, ropes, halos and smoke are one draw each. Models are written in Python: `tools/props/build.py` (textures: `textures.py`).
+`BatchedMesh`, the people another; poles, cloth, nets, dye, ropes, halos and smoke are one draw each. Models are written in Python: `tools/props/build.py` (textures: `textures.py`). After any bake of models (props, nature, skier): `python tools/squeeze.py`, a lossless recompression that keeps the first visit under its budget.
 While the camera is behind the racer in the start hut only its low walls are drawn. Obstacles of gates carry `gate` (index) and `side`; nets and boards are `net`, pylons, masts and signs `post`.
 
 ## Events (`ctx.bus`)

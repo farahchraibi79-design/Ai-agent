@@ -70,8 +70,8 @@ export class Terrain {
   #conditions() { const { env } = this.ctx, c = CONDITION[env.time] ?? CONDITION.noon, v = this.condition.value; v.set(c[0], c[1], c[2], 0); if (env.weather === 'snow') v.set(0.35, 1, 0.1, 0); if (env.weather === 'fog') v.y = 0.6; }
   /** The same mountain at another time of day or in another weather: snow condition and shadows of the mountains. */
   async relight(first = false) {
-    const { env, u, load } = this.ctx, { map, tier } = this, { near, far } = map, { span } = extents(map.json); this.#conditions(); await load.sunDir; const dir = env.sunDir.toArray(), key = dir.join(); if (this.sunKey === key) return; this.sunKey = key;
-    const data = await sunVisibility(map, this.low, dir, tier.sun, first), old = this.sun, sun = this.sun = new THREE.DataArrayTexture(data, tier.sun, tier.sun, 2); Object.assign(sun, { format: THREE.RGFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, needsUpdate: true }); sun.onUpdate = () => { sun.image.data = null; sun.onUpdate = null; };
+    const { env, u, load } = this.ctx, { map, tier } = this, { near, far } = map, { span } = extents(map.json); this.#conditions(); await load.sunDir; const dir = env.sunDir.toArray(), key = dir.join(); if (this.sunKey === key) return;
+    const data = await sunVisibility(map, this.low, dir, tier.sun, first ? load : null); this.sunKey = key; const old = this.sun, sun = this.sun = new THREE.DataArrayTexture(data, tier.sun, tier.sun, 2); Object.assign(sun, { format: THREE.RGFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, needsUpdate: true }); sun.onUpdate = () => { sun.image.data = null; sun.onUpdate = null; };
     u.uSunMap.value = sun; u.uSunNear.value.set(near.x0, near.z0, 1 / span, 0); u.uSunFar.value.set(far.x0, far.z0, 1 / (far.w * far.res), 0); old?.dispose();
   }
 

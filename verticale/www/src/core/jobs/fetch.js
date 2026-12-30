@@ -1,4 +1,6 @@
-/** Pictures, decoded in a worker. Binary files: core/bytes.js. */
+/** Pictures, decoded in a worker. */
+import { bytes } from '../bytes.js';
+
 /** Pixels of a picture as {width, height, data: RGBA}, optionally resampled (h left out: same proportions). */
 export async function pixels(file, w = 0, h = 0) {
   const bmp = await bitmap(file);
@@ -6,5 +8,5 @@ export async function pixels(file, w = 0, h = 0) {
 }
 /** file: url, or the bytes of a picture that is already here. */
 export async function bitmap(file) {
-  let blob; if (typeof file === 'string') { const r = await fetch(file); if (!r.ok) throw new Error(`${r.status} ${file}`); blob = await r.blob(); } else blob = new Blob([file]); return createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+  const blob = new Blob([typeof file === 'string' ? await bytes(file) : file]); return createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
 }

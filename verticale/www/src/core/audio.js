@@ -56,6 +56,8 @@ export class Audio {
   #volumes() { const e = this.engine; if (!e) return; const s = clamp01(this.vol.sound ?? 0.8), m = this.outside ? 0 : clamp01(this.vol.music ?? 0.5); e.f.sfx.to((s / 0.8) ** 1.5 * (1 - 0.22 * Math.min(1, m * 2)), e.now, 0.05); e.f.music.to(0.52 * (m / 0.5) ** 1.5, e.now, 0.08); }
 
   // ---- public ----
+  /** Memory warning: decoded music that is not playing goes; its compressed bytes stay. */
+  trim() { const e = this.engine; if (e) for (const n of [...e.buffers.keys()]) if (n.startsWith('music_') && !this.score.on.has(n.slice(6))) e.drop(n); }
   setExternalMusic(on) { this.outside = Boolean(on); this.#volumes(); }
   setDanger(level) { this.linked = 0; if (this.mixer) this.mixer.dangerTo = clamp01(level); }
   duck(amount = 0.5, seconds = 0.4) { this.ducked = Math.max(this.ducked, amount); this.duckHold = Math.max(this.duckHold ?? 0, seconds); }

@@ -1,29 +1,22 @@
 /** The slab breaks above the skier: reach the valley before the powder front does. Rules here, pursuit in pursuit.js, picture in avalancheFx.js. */
 import * as THREE from 'three';
 import { Mode } from './base.js';
-import { Path } from './path.js';
-import { chainPistes } from './courses.js';
+import { SAFE, escapeLine, escapes, slabAt } from './courses.js';
 import { Pursuit, frontLead } from './pursuit.js';
 import { AvalancheFx } from './avalancheFx.js';
 import { AirTracker, judge } from './tricks.js';
 import { SCORE_MEDALS } from './catalog.js';
 import { clamp, clamp01, damp, smoothstep, DEG } from '../core/math.js';
 
-const CROWN = 62, REACH = 2500, INTRO = 4.4;       // m from the skier up to the fracture, longest escape in m, s of opening shot
+const CROWN = 62, INTRO = 4.4;       // m from the skier up to the fracture, s of opening shot
 const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3();
 
 export class AvalancheMode extends Mode {
   constructor(game, opts) {
-    super(game, opts, 'avalanche'); const list = this.map.json.pistes; this.piste = list.find((p) => p.id === opts.piste) ?? this.#steepest(list); let line = chainPistes(this.map.json, this.piste, 1500); if (new Path(line).length < 900) { this.piste = this.#steepest(list); line = chainPistes(this.map.json, this.piste, 1500); } this.path = Path.smooth(line, 5); this.title = `Avalanche, ${this.piste.name}`; this.defaultSki = 'freeride';
-    this.where = { s: 0, lateral: 0, width: 0, heading: 0, dist: 0, index: 0 }; this.end = this.path.length - 14; this.top = this.#slab(); this.pursuit = new Pursuit({ start: this.top - CROWN, length: this.path.length - 90, difficulty: opts.difficulty ?? 1 }); this.fx = new AvalancheFx(this.ctx, this.path);
+    super(game, opts, 'avalanche'); const list = escapes(this.map.json); this.piste = list.find((p) => p.id === opts.piste) ?? list[0] ?? this.map.json.pistes[0]; this.path = escapeLine(this.map.json, this.piste); this.title = `Avalanche, ${this.piste.name}`; this.defaultSki = 'freeride';
+    this.where = { s: 0, lateral: 0, width: 0, heading: 0, dist: 0, index: 0 }; this.end = this.path.length - SAFE; this.top = slabAt(this.map, this.path); this.pursuit = new Pursuit({ start: this.top - CROWN, length: this.path.length - 90, difficulty: opts.difficulty ?? 1 }); this.fx = new AvalancheFx(this.ctx, this.path);
     this.st = { s: this.pursuit.start, v: 0, t: 0, axis: 0, danger: 0, heading: 0, playerV: 0, live: true, buried: 0 }; this.extra = [0, 0, 0, 0, 0, 0]; this.introT = 0; this.tmp = { x: 0, z: 0, heading: 0, width: 0 }; this.buried = 0; this.warnT = 0; this.air = new AirTracker(); this.bonus = 0; this.tricks = [];
   }
-  /** Steepest long piste: that is where slabs break. */
-  #steepest(list) { let best = list[0], bv = -1; for (const p of list) { const P = new Path(p.points), a = p.points[0], b = p.points.at(-1), g = (this.map.height(a[0], a[1]) - this.map.height(b[0], b[1])) / P.length, v = g * Math.min(1, P.length / 1500); if (v > bv) { bv = v; best = p; } } return best; }
-
-  /** Where the slab lies: the steepest slope right above and around the start, with a fair distance left to the valley. */
-  #slab() { const L = this.path.length, a = {}, b = {}, from = Math.max(100, L - REACH), to = Math.max(from, L - 1300); let best = from, bv = -1; for (let s = from; s <= to; s += 25) { this.path.at(s - 90, a); this.path.at(s + 60, b); const drop = this.map.height(a.x, a.z) - this.map.height(b.x, b.z); if (drop > bv) { bv = drop; best = s; } } return best; }
-
   enter() {
     super.enter(); this.ctx.props.setCourse?.(null); const P = {}; this.path.at(this.top, P); this.place(P.x, P.z, P.heading / DEG, this.opts.skipCountdown ? 7 : 0); this.ready = this.fx.init().then(() => { if (this.pre) this.prewarm(this.pre); });
     if (this.opts.skipCountdown) { this.pursuit.release(); this.pursuit.v = 9; this.pre = 2; this.go(); this.ctx.bus.emit('avalanche:start', {}); } else { this.holding = true; this.game.setPhase('countdown'); this.shot = true; if (this.opts.restarted) this.introT = 0.8; }
@@ -78,7 +71,7 @@ export class AvalancheMode extends Mode {
     const parts = [{ label: 'Distance', points: Math.round(this.stats.distance * 2) }, { label: 'Survie', points: Math.round(this.time * 20) }, { label: 'Figures', points: Math.round(this.bonus) }, { label: 'Vallée atteinte', points: survived ? 2000 : 0 }].filter((p) => p.points);
     return { scored: true, score: parts.reduce((n, p) => n + p.points, 0), parts, survived, medal, tricks: this.tricks.slice().sort((a, b) => b.points - a.points).slice(0, 8), course: this.piste.id, key: `${this.map.id}/avalanche-${this.piste.id}`, progress: part };
   }
-  finishNow() { this.finish({ ...this.#results(false), dnf: 'Abandon' }, 0.05); }
+  finishNow() { this.finish({ ...this.#results(false), dnf: 'Abandon', medal: null }, 0.05); }
   /** Replay: the recorded front drives the picture. extra = this.extra at that moment. */
   replayFrame(dt, x, s, restarted) { const w = this.path.project(s.pos.x, s.pos.z, -1, this.where); if (x[3] <= 0) { this.fx.group.visible = false; return; } if (restarted) this.st.axis = w.lateral; Object.assign(this.st, { s: x[0], v: x[1], danger: x[2] * 0.8, t: x[3], axis: damp(this.st.axis, w.lateral, 0.6, dt), heading: w.heading, playerV: s.speed, buried: x[4], live: x[5] > 0.5 }); if (restarted) { this.fx.clear(); for (let i = 0; i < 40; i++) this.fx.update(1 / 20, this.st); } this.fx.update(dt, this.st); this.game.fx.impact = 0; this.#flee(dt, s, w, restarted); }
   /** Replay shot no television camera could dare: racing down in front of the skier, looking back at the cloud. Alternates with the TV cameras. */

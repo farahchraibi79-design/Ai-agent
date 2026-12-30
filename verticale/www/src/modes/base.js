@@ -5,6 +5,7 @@
  */
 import { career, medalFor } from './career.js';
 import { SKI_SETS, find } from './catalog.js';
+import { TurnCounter } from './scoring.js';
 import { clamp, damp } from '../core/math.js';
 
 /** What a run was made of. Fed at every physics step. */
@@ -21,7 +22,8 @@ export class RunStats {
 export class Mode {
   constructor(game, opts, id) {
     this.game = game; this.ctx = game.ctx; this.map = game.ctx.map; this.opts = opts; this.id = id; this.stats = new RunStats(); this.off = [];
-    this.countdown = 0; this.holding = false; this.over = false; this.time = 0; this.clock = false; this.extra = null; this.settle = 0; this.course = null; this.piste = null;
+    this.countdown = 0; this.holding = false; this.over = false; this.time = 0; this.clock = false; this.extra = null; this.settle = 0; this.course = null; this.piste = null; this.goAt = null;
+    /** Turns of the run, whatever the mode: the challenges and the results count them. Modes that mark style count their own. */ this.turnCount = 0; this.bends = new TurnCounter(() => { this.turnCount++; });
     this.h = { time: undefined, countdown: undefined, speed: 0, altitude: 0, progress: undefined, gate: undefined, gates: undefined, missed: undefined, penalty: undefined, total: undefined, split: null, position: null, score: undefined, combo: undefined,
       trick: null, message: null, danger: undefined, gap: undefined, distance: undefined, phase: 'run', title: '', medalNext: null, rival: null, piste: null, turns: undefined, air: null, lesson: null, wrongWay: false };
     this.msg = { text: '', kind: 'info', t: 0, life: 0 }; this.trk = { name: '', points: 0, t: 0, life: 0 }; this.spl = { delta: 0, label: '', t: 0, life: 0 }; this.airOut = { height: 0, time: 0 }; this.timers = [this.msg, this.trk, this.spl];
@@ -55,7 +57,7 @@ export class Mode {
   /** Common per-step work. Subclasses call super.fixedUpdate first. */
   fixedUpdate(dt, s) {
     if (this.kick > 0) { const k = Math.min(dt, this.kick) * 6.2 * (this.boost ?? 1); this.kick -= dt; s.vel.x += Math.sin(s.heading) * k; s.vel.z -= Math.cos(s.heading) * k; } // push out of the hut
-    if (this.clock && !this.over) { this.time += dt; this.stats.update(dt, s); }
+    if (this.clock && !this.over) { this.goAt ??= this.game.recorder?.clock ?? 0; this.time += dt; this.stats.update(dt, s); if (!this.style) this.bends.update(dt, s); }
   }
   update(dt) {
     if (this.holding) this.#hold(dt); for (const e of this.timers) if (e.life > 0) { e.t += dt; if (e.t > e.life) e.life = 0; }
@@ -76,8 +78,11 @@ export class Mode {
   hud() {
     const h = this.h, s = this.game.physics?.state; if (!s) return h; h.phase = this.game.phase; h.countdown = this.holding && this.countdown > 0 && this.countdown <= this.count ? Math.ceil(this.countdown) : undefined;
     h.speed = s.speed * 3.6; h.altitude = s.pos.y; h.distance = this.stats.distance; h.message = this.msg.life > 0 ? this.msg : null; h.trick = this.trk.life > 0 ? this.trk : null; h.split = this.spl.life > 0 ? this.spl : null;
-    if (s.airborne && s.airTime > 0.25) { this.airOut.height = s.pos.y - this.map.height(s.pos.x, s.pos.z); this.airOut.time = s.airTime; h.air = this.airOut; } else h.air = null; this.fillHud?.(h, s); return h;
+    if (s.airborne && s.airTime > 0.25) { this.airOut.height = s.pos.y - this.map.height(s.pos.x, s.pos.z); this.airOut.time = s.airTime; h.air = this.airOut; } else h.air = null; this.fillHud?.(h, s);
+    if (this.game.replay && h.time !== undefined) h.time = this.tapeTime(); return h;
   }
+  /** Race clock at the moment shown by the replay: the timing board runs again, from 0 at the start. */
+  tapeTime() { const g = this.game; return clamp(g.replay.t + g.recorder.offset - (this.goAt ?? 0), 0, this.time); }
 
   // ---- end of the run ----
   /** The skier brakes by himself, then the results are shown. extra: fields merged into the results. */
@@ -98,7 +103,7 @@ export class Mode {
   makeResults(extra) {
     const t = this.stats, v = (x) => Math.round(x * 36) / 10, json = this.map.json;
     const r = { mode: this.id, map: this.map.id, course: this.course?.id ?? this.piste?.id ?? this.id, name: this.title ?? '', mountain: json.name, time: this.time, penalty: 0, total: this.time, splits: [], record: null, medal: null, medals: null, scored: false, score: undefined, tricks: [],
-      topSpeed: v(t.top), avgSpeed: t.time > 0 ? v(t.distance / t.time) : 0, distance: Math.round(t.distance), drop: Math.round(t.drop), maxG: Math.round(t.maxG * 10) / 10, airTime: Math.round(t.air * 100) / 100, bestAir: Math.round(t.bestAir * 100) / 100, missed: 0, crashed: t.crashes > 0, crashes: t.crashes, dnf: null, skis: this.skis, race: false, turns: 0, ...extra };
+      topSpeed: v(t.top), avgSpeed: t.time > 0 ? v(t.distance / t.time) : 0, distance: Math.round(t.distance), drop: Math.round(t.drop), maxG: Math.round(t.maxG * 10) / 10, airTime: Math.round(t.air * 100) / 100, bestAir: Math.round(t.bestAir * 100) / 100, missed: 0, crashed: t.crashes > 0, crashes: t.crashes, dnf: null, skis: this.skis, race: false, turns: this.turnCount, ...extra };
     r.key ??= `${r.map}/${r.course}`; const old = career.profile.records[r.key]; r.record = old ? (r.scored ? old.score : old.time) ?? null : null;
     if (r.medals && !r.dnf) r.medal = medalFor(r.scored ? r.score : r.total, r.medals, r.scored); return r;
   }

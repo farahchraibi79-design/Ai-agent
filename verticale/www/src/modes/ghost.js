@@ -3,6 +3,7 @@
  * 20 kB for a two-minute race), base64 in storage. A small index keeps the total under a fixed budget by dropping the oldest runs.
  */
 import { wrapAngle } from '../core/math.js';
+import { PENALTY, Referee } from './gates.js';
 
 export const GHOST_HZ = 20;
 const VERSION = 1, INDEX = 'ghosts', BUDGET = 700_000, MAX_TIME = 420;
@@ -52,11 +53,21 @@ export class GhostPlayer {
   }
 }
 
+/** Race times at which the ghost took a penalty: the referee judges his recorded path again. The number of misses is that of his official time. */
+export function ghostPenalties(data, course, total) {
+  const at = [], raw = (data.n - 1) / data.hz, R = new Referee(course, { onGate: (i, ok, t) => { if (!ok) at.push(t); } }); R.maxRow = Infinity; for (let i = 1; i < data.n; i++) { const a = (i - 1) * N, b = i * N, r = data.rows; R.advance(r[a], r[a + 2], r[b], r[b + 2], (i - 1) / data.hz, i / data.hz); }
+  const n = Math.max(0, Math.round((total - raw) / PENALTY)); while (at.length < n) at.push(raw); at.length = n; return at;
+}
+
 /** Size-bounded store: one ghost per course. */
 export class GhostStore {
   constructor(store, budget = BUDGET) { this.store = store; this.budget = budget; }
   #index() { const l = this.store.get(INDEX, []); return Array.isArray(l) ? l.filter((e) => e && typeof e.key === 'string') : []; }
   get(key) { const t = this.store.get(`ghost.${key}`, null); return typeof t === 'string' ? decode(t) : null; }
+  /** Official time of the stored run, penalties included. */
+  time(key) { const t = this.#index().find((e) => e.key === key)?.time; return Number.isFinite(t) ? t : null; }
+  /** Forgets every ghost. */
+  clear() { for (const e of this.#index()) this.store.set(`ghost.${e.key}`, null); this.store.set(INDEX, []); }
   has(key) { return this.#index().some((e) => e.key === key); }
   put(key, text, time) {
     if (text.length > this.budget) return false; const list = this.#index().filter((e) => e.key !== key); list.push({ key, size: text.length, time, at: Date.now() });

@@ -29,17 +29,22 @@ export class Touch {
   build() {
     this.knob = el('i.knob'); this.ring = el('div.stick', null, el('i.v.up', null, icon('tuck')), el('i.v.down', null, icon('brake')), this.knob);
     this.fill = el('i.fill'); this.jumpRing = el('div.jump', null, this.fill, this.jumpIcon = el('span.gl', null, icon('jump')), this.jumpAir = el('span.gl.air', null, icon('rotate')));
-    this.hintL = el('div.ghost.steer', { 'aria-hidden': 'true' }, el('i.ring', null, icon('left'), icon('right')), el('span', null, 'Tourner')); this.hintR = el('div.ghost.pop', { 'aria-hidden': 'true' }, el('i.ring', null, icon('jump')), this.hintRText = el('span', null, 'Sauter'));
+    // Resting labels of the two zones. Each leaves once its own gesture has been made, and comes back when a lesson asks for it.
+    this.hintL = el('div.ghost.steer', { 'aria-hidden': 'true' }, el('i.ring', null, icon('left'), icon('right')), el('span', null, 'Tourner')); this.hintV = el('div.ghost.steer.pace', { 'aria-hidden': 'true' }, el('i.ring', null, icon('tuck'), icon('brake')), el('span', null, 'Freiner')); this.hintR = el('div.ghost.pop', { 'aria-hidden': 'true' }, el('i.ring', null, icon('jump')), el('span', null, 'Sauter'));
     const b = (name, ic, label) => { const n = el(`div.tb.${name}`, { role: 'button', 'aria-label': label }, icon(ic)); n.dataset.b = name; return n; };
     this.btn = { left: b('left', 'left', 'Tourner à gauche'), right: b('right', 'right', 'Tourner à droite'), tuck: b('tuck', 'tuck', 'Schuss'), brake: b('brake', 'brake', 'Freiner'), jump: b('jumpb', 'jump', 'Sauter') }; this.btn.jump.dataset.b = 'jump'; this.held = {}; this.rects = null;
-    this.root.append(this.ring, this.jumpRing, this.hintL, this.hintR, this.btnL = el('div.btns.l', null, this.btn.left, this.btn.right), this.btnR = el('div.btns.r', null, this.btn.tuck, this.btn.brake, this.btn.jump));
+    this.root.append(this.ring, this.jumpRing, this.hintL, this.hintV, this.hintR, this.btnL = el('div.btns.l', null, this.btn.left, this.btn.right), this.btnR = el('div.btns.r', null, this.btn.tuck, this.btn.brake, this.btn.jump));
     addEventListener('resize', () => { this.rects = null; });
   }
   show(on) {
     this.on = on; flag(this.root, 'on', on); this.reset(); if (!on) return;
     this.scheme = settings.get('control'); this.root.dataset.scheme = this.scheme; this.root.dataset.hand = settings.get('leftHanded') ? 'left' : 'right'; this.rects = null; this.R = radiusFor(settings.get('sensitivity'));
-    const coached = this.learned.steer >= 3; flag(this.root, 'known', coached); flag(this.root, 'used', false); this.used = false;
+    const coached = this.learned.steer >= 3; flag(this.root, 'known', coached); this.done('steered', false); this.done('jumped', false); this.used = false;
   }
+  /** A gesture has been made ('steered', 'jumped'): its label may go. */
+  done(what, on = true) { flag(this.root, what, on); }
+  /** The gesture a lesson is asking for: its zone lights up, whatever the player has done before. */
+  ask(step) { const zone = step === 'jump' ? 'jump' : ['steer', 'turn', 'carve', 'brake', 'tuck'].includes(step) ? 'steer' : ''; if (zone !== this.asked) { this.asked = zone; this.root.dataset.ask = zone; } }
   reset() { this.pts.clear(); this.stick = this.act = null; this.sx = this.sy = this.spin = this.flip = 0; this.load = 0; this.held = {}; flag(this.ring, 'on', false); flag(this.jumpRing, 'on', false); const t = this.input.touch; t.active = false; t.steer = t.tuck = t.brake = t.spin = t.flip = 0; t.jump = false; t.grab = null; if (this.btn) for (const k in this.btn) flag(this.btn[k], 'on', false); }
 
   isStickSide(x) { const w = innerWidth, split = innerWidth > innerHeight ? 0.5 : 0.58, left = settings.get('leftHanded') ? x > w * (1 - split) : x < w * split; return left; }
@@ -91,7 +96,8 @@ export class Touch {
   /** What is drawn under the thumbs; once per picture, after the simulation. */
   update(dt) {
     if (!this.on) return; flag(this.root, 'air', this.air); flag(this.ring, 'on', Boolean(this.stick) && this.scheme !== 'buttons'); flag(this.jumpRing, 'on', Boolean(this.act)); const s = this.stick;
-    if (s) { this.place(this.ring, s.x0, s.y0); this.knob.style.transform = `translate3d(${(s.x - s.x0).toFixed(1)}px,${(s.y - s.y0).toFixed(1)}px,0)`; if (!this.used && s.t > 0.6) { this.used = true; flag(this.root, 'used', true); } }
+    if (s) { this.place(this.ring, s.x0, s.y0); this.knob.style.transform = `translate3d(${(s.x - s.x0).toFixed(1)}px,${(s.y - s.y0).toFixed(1)}px,0)`; if (s.t > 0.6) { this.used = true; this.done('steered'); } }
+    if (this.act?.jumping || this.tap > 0) { this.used = true; this.done('jumped'); }
     if (this.act && !this.air) this.fill.style.transform = `scale(${this.load.toFixed(3)})`;
   }
   action(dt, t, air) {

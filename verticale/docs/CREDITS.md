@@ -13,9 +13,12 @@
 * Particle atlas (`www/assets/fx/snow_*.webp`): volumetric renders made by `tools/fx/bake_atlas.py`, no third-party source.
 
 ## Mountains (`www/assets/maps/*`, baked by `tools/geo/`)
-All sources allow commercial redistribution with attribution; the short form is in every `map.json` (`attribution`) and must stay visible in the game's credits.
+All sources allow commercial redistribution with attribution; the short form is in every `map.json` (`attribution`, written by `tools/geo/sites.py` and `finish.py`) and must stay
+visible in the game's credits. All of them were **changed** for the game (snow cover, groomed runs, resampling, colours), and the credits say so. Full licence texts, shown in the game
+(`www/assets/ui/credits.json`): `www/assets/ui/licences/cc-by-4.0.txt` (https://creativecommons.org/licenses/by/4.0/) and `licence-ouverte-2.0.txt` (Etalab). The years are those of
+the catalogue of Mapterhorn; the mosaic files read were dated 27 and 28 October 2026. The game has no link with the resorts and says so.
 * Terrain models, read from the **Mapterhorn** mosaic (mapterhorn.com, hosted on Source Cooperative):
-  * France: *RGE ALTI® 1 m* and *MNT LiDAR HD*, © IGN, Licence Ouverte / Etalab 2.0.
+  * France: *RGE ALTI® 1 m* (2025) and *MNT LiDAR HD* (2026), © IGN, Licence Ouverte / Etalab 2.0.
   * Switzerland: *swissALTI3D*, © Federal Office of Topography swisstopo, open government data.
   * Italy: *DTM*, extracted from the Modello Digitale del Terreno of Regione Autonoma Valle d'Aosta, and *DTM 5*, Regione Piemonte, CC BY 4.0.
   * Austria and Bavaria: *ALS-DGM*, © BEV; *DEM Austria*, geoland.at; *DGM 1 m*, Land Salzburg; *DGM1*, Bayerische Vermessungsverwaltung (geodaten.bayern.de), CC BY 4.0.

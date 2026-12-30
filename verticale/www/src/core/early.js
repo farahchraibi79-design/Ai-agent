@@ -2,9 +2,9 @@
 import { openMountain } from './mountain.js';
 import { note } from './perf.js';
 import { guard, pickQuality } from './quality.js';
-import { storage } from './storage.js';
+import { loadSelection } from '../ui/data.js';
 
 try {
-  const params = new URLSearchParams(location.search), shot = params.has('shot'), id = shot ? params.get('map') ?? 'chamonix' : storage.get('last', null)?.map ?? 'chamonix';
-  note('early', 0, performance.now()); if (!shot) guard.start(); if (!params.has('noearly')) openMountain(id, pickQuality(params));
+  const params = new URLSearchParams(location.search), shot = params.has('shot'), id = shot ? params.get('map') ?? 'chamonix' : loadSelection().map;      // the very choice of the menu: unlocked, existing
+  note('early', 0, performance.now()); if (!shot) guard.start(); if (!params.has('noearly') && !guard.tired) openMountain(id, pickQuality(params));
 } catch (e) { console.warn('early', e); }

@@ -1,5 +1,6 @@
 /** Tiny DOM helpers. No framework: screens are plain functions that build nodes once and mutate them. */
 import { ICONS } from './icons.js';
+import { typo } from './format.js';
 
 /** el('button.btn.primary', { onclick, 'aria-label': '…' }, ...children). Children: node | string | null | array. */
 export function el(spec, props, ...kids) {
@@ -15,7 +16,7 @@ export function el(spec, props, ...kids) {
   if (tag === 'button' && !props?.type) n.type = 'button';
   add(n, kids); return n;
 }
-function add(n, kids) { for (const k of kids) { if (k == null || k === false) continue; if (Array.isArray(k)) add(n, k); else n.append(k); } }
+function add(n, kids) { for (const k of kids) { if (k == null || k === false) continue; if (Array.isArray(k)) add(n, k); else n.append(typeof k === 'string' ? typo(k) : k); } }
 
 const NS = 'http://www.w3.org/2000/svg';
 export function svgEl(tag, attrs, ...kids) {
@@ -27,7 +28,7 @@ export function icon(name, size) {
   s.innerHTML = ICONS[name] ?? ''; return s;
 }
 /** Sets text only when it changed: the HUD calls this every frame. */
-export function text(n, s) { if (n.__t !== s) { n.__t = s; n.textContent = s; } }
+export function text(n, s) { if (n.__t !== s) { n.__t = s; n.textContent = typo(s); } }
 /** Toggles a class only when it changed. */
 export function flag(n, c, on) { const k = `__${c}`; if (n[k] !== on) { n[k] = on; n.classList.toggle(c, on); } }
 export const clear = (n) => { n.replaceChildren(); return n; };
@@ -36,6 +37,11 @@ export const put = (n, ...kids) => { n.replaceChildren(); add(n, kids); return n
 /** Resolves on the next painted frame (never hangs when the page is hidden). */
 export const nextFrame = () => new Promise((ok) => { let done = false; const f = () => { if (!done) { done = true; ok(); } }; requestAnimationFrame(() => requestAnimationFrame(f)); setTimeout(f, 80); });
 export const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+/** Class `more` on a scrolling box while something is hidden below: the style sheet fades its lower edge. Returns a function that stops watching. */
+export function hintMore(n, onChange) {
+  const f = () => { const room = n.scrollHeight - n.clientHeight; flag(n, 'more', room - n.scrollTop > 6 && /auto|scroll/.test(getComputedStyle(n).overflowY)); onChange?.(room > 6); }; n.addEventListener('scroll', f, { passive: true }); if (!globalThis.ResizeObserver) { f(); return () => {}; }
+  const ro = new ResizeObserver(f); ro.observe(n); for (const k of n.children) ro.observe(k); return () => ro.disconnect();
+}
 /** Brings a control into view inside its own scrolling lists only. (scrollIntoView also shifts clipped ancestors, which moves whole screens.) */
 export function reveal(n, { centre = false, smooth = false } = {}) {
   if (!n) return; for (let p = n.parentElement; p && !p.classList.contains('screens'); p = p.parentElement) {

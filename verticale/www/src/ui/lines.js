@@ -1,6 +1,19 @@
 /** Plan geometry of runs. Pure functions, shared with tools/ui/bake.mjs. */
-/** The point list of a course or a piste: [x, z, …]. Race lines go through the gates and are rounded by the drawing code. */
-export function linePoints(json, sel) {
+import { LESSON_LENGTH, SAFE, escapeLine, slabAt, lessonSlope } from '../modes/courses.js';
+import { Path } from '../modes/path.js';
+
+/** The part of a line between two distances, every 12 m. */
+const cut = (path, from, to) => { const o = {}, n = Math.max(1, Math.round((to - from) / 12)); return Array.from({ length: n + 1 }, (_, i) => { path.at(from + ((to - from) * i) / n, o); return [o.x, o.z]; }); };
+/** Modes that ski only a part of a piste: its name in profiles.json `runs`, else null. */
+export const partKey = (sel) => (sel.mode === 'avalanche' && sel.piste ? `avalanche-${sel.piste}` : sel.mode === 'school' ? 'school' : null);
+/** Where that part lies: {piste, from, to} in metres along the line of the mode. Needs the relief, hence baked by tools/ui/bake.mjs. */
+export function part(map, sel) {
+  if (sel.mode === 'school') { const { p, s } = lessonSlope(map); return { piste: p.id, from: s, to: s + LESSON_LENGTH }; }
+  const path = escapeLine(map.json, map.json.pistes.find((p) => p.id === sel.piste)); return { piste: sel.piste, from: Math.round(slabAt(map, path)), to: Math.round(path.length - SAFE) };
+}
+/** The point list of a course or a piste: [x, z, …]. Race lines go through the gates and are rounded by the drawing code. runs: baked parts, see part(). */
+export function linePoints(json, sel, runs = null) {
+  const r = runs?.[partKey(sel)], own = r && json.pistes.find((k) => k.id === r.piste); if (own) return cut(sel.mode === 'school' ? Path.smooth(own.points, 5) : escapeLine(json, own), r.from, r.to);
   const c = sel.course && json.courses.find((k) => k.id === sel.course); if (c?.gates?.length) return [[c.start[0], c.start[1]], ...c.gates.map((g) => [g.x, g.z]), [c.finish[0], c.finish[1]]];
   const p = json.pistes.find((k) => k.id === (sel.piste ?? c?.piste)) ?? json.pistes[0]; if (!p) return []; if (!c) return p.points.map((q) => [q[0], q[1]]);
   // A course without gates: the stretch of its piste between start and finish.

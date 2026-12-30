@@ -41,6 +41,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#0d1b2a;color:#f4f8fb}
 <link rel="modulepreload" href="src/core/bus.js">
 <link rel="modulepreload" href="src/core/bytes.js">
 <link rel="modulepreload" href="src/core/early.js">
+<link rel="modulepreload" href="src/core/errors.js">
 <link rel="modulepreload" href="src/core/gltf.js">
 <link rel="modulepreload" href="src/core/input.js">
 <link rel="modulepreload" href="src/core/map.js">
@@ -73,9 +74,11 @@ html,body{margin:0;height:100%;overflow:hidden;background:#0d1b2a;color:#f4f8fb}
 <link rel="modulepreload" href="src/modes/courses.js">
 <link rel="modulepreload" href="src/modes/duel.js">
 <link rel="modulepreload" href="src/modes/free.js">
+<link rel="modulepreload" href="src/modes/gamecenter.js">
 <link rel="modulepreload" href="src/modes/gates.js">
 <link rel="modulepreload" href="src/modes/ghost.js">
 <link rel="modulepreload" href="src/modes/governor.js">
+<link rel="modulepreload" href="src/modes/howto.js">
 <link rel="modulepreload" href="src/modes/index.js">
 <link rel="modulepreload" href="src/modes/park.js">
 <link rel="modulepreload" href="src/modes/path.js">
@@ -144,6 +147,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#0d1b2a;color:#f4f8fb}
 <link rel="modulepreload" href="src/ui/screens/mountain.js">
 <link rel="modulepreload" href="src/ui/screens/pause.js">
 <link rel="modulepreload" href="src/ui/screens/photo.js">
+<link rel="modulepreload" href="src/ui/screens/privacy.js">
 <link rel="modulepreload" href="src/ui/screens/replay.js">
 <link rel="modulepreload" href="src/ui/screens/results.js">
 <link rel="modulepreload" href="src/ui/screens/settings.js">
@@ -227,7 +231,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#0d1b2a;color:#f4f8fb}
   img.src = 'assets/ui/still-' + map + (innerWidth > innerHeight ? '-l' : '-p') + '.webp';
   function fail(e) { if (!document.getElementById('boot') || boot.classList.contains('out')) return; boot.classList.add('fail');
     var gl = false; try { gl = !!document.createElement('canvas').getContext('webgl2'); } catch (x) {}
-    document.getElementById('boot-text').textContent = gl ? 'Le chargement a échoué. Vérifier la connexion, puis réessayer.' : 'Cet appareil ne permet pas la 3D (WebGL 2).'; }
+    document.getElementById('boot-text').textContent = (e && e.text) || (gl ? 'Le chargement a échoué. Vérifiez la connexion, puis réessayez.' : 'Cet appareil ne permet pas la 3D (WebGL 2).'); }
   addEventListener('error', function (e) { if (e.message || (e.target && e.target.tagName === 'SCRIPT')) fail(e); }, true); addEventListener('unhandledrejection', fail);
   window.__bootFail = fail;
 })();

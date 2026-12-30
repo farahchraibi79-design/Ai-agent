@@ -17,7 +17,7 @@ export class Hud {
     // timing plate
     this.clock = d('clock'); this.penalty = d('pen'); this.gate = s('n'); this.gates = s('of'); this.missN = s('mn'); this.missed = s('miss', icon('close'), this.missN); this.gateRow = d('gates', icon('gs'), this.gate, this.gates, this.missed);
     this.splitLabel = s('l'); this.splitDelta = s('d'); this.split = d('split', this.splitLabel, this.splitDelta); this.posLabel = s('l'); this.posDelta = s('d'); this.pos = d('split.pos', this.posLabel, this.posDelta);
-    this.score = d('score'); this.combo = s('combo'); this.scoreRow = d('scorerow', this.score, this.combo);
+    this.score = d('score'); this.scoreU = s('pts', 'pts'); this.combo = s('combo'); this.scoreRow = d('scorerow', this.score, this.scoreU, this.combo);
     this.targetL = s('l'); this.targetV = s('d'); this.target = d('split.target', this.targetM = s('m'), this.targetL, this.targetV);
     this.bug = d('bug', d('plate', this.clock, this.penalty), this.scoreRow, this.gateRow, this.split, this.pos, this.target);
     // speed
@@ -28,7 +28,7 @@ export class Hud {
     // descent line
     this.dot = el('i.dot'); this.done = el('i.done'); this.ticks = el('div.ticks'); this.line = d('fall', this.done, this.ticks, this.dot);
     // call-outs
-    this.msg = d('msg'); this.trickName = s('name'); this.trickPts = s('pts'); this.trick = d('trick', this.trickName, this.trickPts); this.gap = d('gap'); this.count = d('count', this.countN = s('n')); this.danger = d('danger'); this.lesson = d('coach.lesson', d('txt', this.lesN = el('b'), this.lesT = el('p'), this.lesH = el('small'), d('meter', this.lesBar = el('i'))));
+    this.msg = d('msg'); this.trickName = s('name'); this.trickPts = s('pts'); this.trick = d('trick', this.trickName, this.trickPts); this.gap = d('gap'); this.count = d('count', this.countN = s('n')); this.danger = d('danger'); this.lesson = d('coach.lesson', d('txt', this.lesN = el('b'), this.lesT = el('p'), this.lesH = el('small'), d('meter', this.lesBar = el('i')), this.lesSkip = el('button.pass', { onclick: () => ui.game.mode?.skip?.() }, 'Passer cet exercice', icon('next'))));
     this.keys = d('keys'); this.live = el('div.sr', { 'aria-live': 'polite' });
     this.root.append(this.danger, this.bug, this.corner, this.line, d('calls', this.gap, this.msg, this.trick), this.lesson, this.count, this.keys, this.live);
     this.reset();
@@ -55,7 +55,7 @@ export class Hud {
     this.plate(this.split, this.splitLabel, this.splitDelta, h.split, 'Inter'); this.plate(this.pos, this.posLabel, this.posDelta, h.position, h.rival?.name ?? 'Rival');
     // the time to beat, shown around the start only
     const tg = h.medalNext, early = Boolean(tg) && !h.split && (h.phase === 'countdown' || h.time < 7); flag(this.target, 'on', early); if (early && this.targetK !== tg.medal) { this.targetK = tg.medal; this.targetM.replaceChildren(medal(tg.medal, 20)); text(this.targetL, MEDALS[tg.medal]); text(this.targetV, fmt.time(tg.target)); }
-    const L = h.lesson; flag(this.lesson, 'on', Boolean(L)); if (L) { flag(this.lesson, 'ok', Boolean(L.done)); text(this.lesN, `${L.step}/${L.steps}`); text(this.lesT, L.text ?? L.title); text(this.lesH, L.hint ?? ''); const p = Math.round(clamp01(L.progress) * 100); if (p !== this.lesP) { this.lesP = p; this.lesBar.style.transform = `scaleX(${p / 100})`; } }
+    const L = h.lesson; flag(this.lesson, 'on', Boolean(L)); if (L) { flag(this.lesson, 'ok', Boolean(L.done)); flag(this.lesSkip, 'on', Boolean(L.stuck)); text(this.lesN, `${L.step}/${L.steps}`); text(this.lesT, L.text ?? L.title); text(this.lesH, L.hint ?? ''); const p = Math.round(clamp01(L.progress) * 100); if (p !== this.lesP) { this.lesP = p; this.lesBar.style.transform = `scaleX(${p / 100})`; } }
     // speed
     const kmh = h.speed ?? (s ? s.speed * 3.6 : 0), vi = Math.round(kmh); if (vi !== this.vi) { this.vi = vi; text(this.speed, String(vi)); }
     const a = Math.round(clamp01(kmh / 140) * 200) / 200; if (a !== this.arcV) { this.arcV = a; this.arc.setAttribute('stroke-dashoffset', (ARC * (1 - a)).toFixed(1)); }
@@ -63,7 +63,7 @@ export class Hud {
     const p = h.progress; flag(this.line, 'on', p != null); if (p != null) { const q = Math.round(clamp01(p) * 1000); if (q !== this.prog) { this.prog = q; this.dot.style.transform = `translate3d(0,${(q / 10).toFixed(1)}cqh,0)`; this.done.style.transform = `scaleY(${q / 1000})`; } }
     // call-outs
     const t = h.trick; if (t) { const k = t.name + t.points; if (k !== this.trickKey) { this.trickKey = k; text(this.trickName, t.name); text(this.trickPts, t.points ? `+${fmt.int(t.points)}` : ''); this.pop(this.trick); this.live.textContent = t.name; } } flag(this.trick, 'on', Boolean(t)); if (!t) this.trickKey = null;
-    const m = h.message; if (m) { const k = m.text + m.kind; if (k !== this.msgKey) { this.msgKey = k; text(this.msg, m.text); this.msg.dataset.kind = m.kind ?? 'info'; this.pop(this.msg); this.live.textContent = m.text; } } flag(this.msg, 'on', Boolean(m) && !this.ui.coach?.active && !(L && L.done)); if (!m) this.msgKey = null;
+    const m = h.message; if (m) { const k = m.text + m.kind; if (k !== this.msgKey) { this.msgKey = k; text(this.msg, m.text); this.msg.dataset.kind = m.kind ?? 'info'; this.pop(this.msg); this.live.textContent = m.text; } } flag(this.msg, 'on', Boolean(m) && (!this.ui.coach?.active || m.kind === 'bad') && !(L && L.done)); if (!m) this.msgKey = null;
     const c = h.countdown, show = c != null && c !== false && c > 0; if (show && c !== this.countKey) { this.countKey = c; text(this.countN, String(Math.ceil(c))); flag(this.count, 'go', false); this.pop(this.countN); } if (this.goT > 0) this.goT = h.time > 1.2 ? 0 : this.goT - dt; flag(this.count, 'on', show || this.goT > 0); if (!show) this.countKey = null;
     // avalanche front
     const dg = clamp01(h.danger ?? 0); this.dangerV = damp(this.dangerV, dg, 6, dt); const o = Math.round(this.dangerV * 50) / 50; if (o !== this.dangerO) { this.dangerO = o; this.danger.style.opacity = o; }

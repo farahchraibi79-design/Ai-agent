@@ -37,6 +37,14 @@
     [
       "d3-celestial (BSD)",
       "assets/ui/licences/d3-celestial.txt"
+    ],
+    [
+      "CC BY 4.0 (relief, forêts)",
+      "assets/ui/licences/cc-by-4.0.txt"
+    ],
+    [
+      "Licence Ouverte 2.0 (relief de l’IGN)",
+      "assets/ui/licences/licence-ouverte-2.0.txt"
     ]
   ]
 }
